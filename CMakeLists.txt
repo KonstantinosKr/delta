@@ -189,6 +189,18 @@ add_executable(delta_narrowphase_test "${PROJECT_SOURCE_DIR}/tests/narrowphase_t
 target_link_libraries(delta_narrowphase_test PRIVATE delta3d_core)
 add_test(NAME narrowphase COMMAND delta_narrowphase_test)
 
+add_executable(delta_broadphase_test "${PROJECT_SOURCE_DIR}/tests/broadphase_test.cpp")
+target_link_libraries(delta_broadphase_test PRIVATE delta3d_core)
+add_test(NAME broadphase COMMAND delta_broadphase_test)
+
+add_executable(delta_bvh_test "${PROJECT_SOURCE_DIR}/tests/bvh_test.cpp")
+target_link_libraries(delta_bvh_test PRIVATE delta3d_core)
+add_test(NAME bvh COMMAND delta_bvh_test)
+
+add_executable(delta_convex_narrowphase_test "${PROJECT_SOURCE_DIR}/tests/convex_narrowphase_test.cpp")
+target_link_libraries(delta_convex_narrowphase_test PRIVATE delta3d_core)
+add_test(NAME convex_narrowphase COMMAND delta_convex_narrowphase_test)
+
 # Latent-bug regression guards.
 add_executable(delta_regression_test "${PROJECT_SOURCE_DIR}/tests/regression_test.cpp")
 target_link_libraries(delta_regression_test PRIVATE delta3d_core)
