@@ -183,6 +183,12 @@ if(VTK_FOUND)
 endif()
 add_test(NAME dem2d_viz COMMAND delta_dem2d_viz_test)
 
+# Direct tri-tri narrowphase suite: hybrid/penalty vs brute force, unequal
+# triangle counts, degenerate and touching configurations.
+add_executable(delta_narrowphase_test "${PROJECT_SOURCE_DIR}/tests/narrowphase_test.cpp")
+target_link_libraries(delta_narrowphase_test PRIVATE delta3d_core)
+add_test(NAME narrowphase COMMAND delta_narrowphase_test)
+
 # Latent-bug regression guards.
 add_executable(delta_regression_test "${PROJECT_SOURCE_DIR}/tests/regression_test.cpp")
 target_link_libraries(delta_regression_test PRIVATE delta3d_core)

@@ -5,10 +5,14 @@ Bodies*, PhD thesis, Durham University, 2018. Page/line references are to the lo
 text dump `/tmp/thesis.txt`; section numbers are the thesis' own.
 
 This document maps **implementation units to thesis sections and algorithm numbers**.
-It deliberately describes the *contract* in `include/contact/*.hpp` plus the modules in
-`src/scenario/` (shapes, scenarios) and `tools/bench.py`, because those are the parts
-that exist as code at the time of writing. It states plainly which claims are
-replicated, which are approximated, and which are out of scope.
+It was originally written against the experiment tree; the live paths are now
+`tests/thesis/include/contact/*.hpp` and `tests/thesis/{grid,physics}/` for the
+reference implementation, `src/dim3/contact/detection/` for the engine
+narrowphase, `src/dim3/{world/scenario,backends,geometry,dynamics}/` for the
+engine, and `tools/bench/bench.py`. It states plainly which claims are replicated,
+which are approximated, and which are out of scope. Some historical rows below
+still name the old experiment paths; treat the live paths in this paragraph and
+`docs/SPEC.md` as authoritative.
 
 ---
 
@@ -39,11 +43,11 @@ replicated, which are approximated, and which are out of scope.
 | `DtController::update`, `DtState{dt_min=1e-4, inc=1.1, dt_max}` | 7.1 *Particle-to-Grid Relationship*, 7.2 *Particle-to-Particle Relationship* | Algorithm 11 (multiscale grid DEM dynamic dt), Algorithm 12 (dt variance & bookkeeping) | Faithful in structure (see §5 D2, D4 for the two constants that differ) |
 | `DtController::stateOf` (`v_BA`, `gap`, separation/non-critical/critical) | 7.2: `v_BA = (v_A · d_AB) - (v_B · d_AB)`, positive ⇒ separation; critical when predicted halo overlap | Algorithm 11 lines 13–24 | Faithful |
 | `Dynamics`/`Diagnostics` (`kinetic_linear`, `kinetic_angular`, `momentum`, `max_penetration`, `contacts`, `tri_pairs`) | 7.3 metrics; 4.3/8.4 performance discussion | — | Faithful as diagnostics |
-| `src/scenario/Shapes.cpp` — `makeShape` (tetra, octa, icosa, random hull) | 2.1 (triangulated rigid bodies; chapter 3 varies triangle count 10–40); 5.3 (triangle meshes as the collision primitive) | — | Faithful in spirit: convex closed meshes; triangle counts differ from chapter 3's 10–40 (see §6) |
-| `src/scenario/Scenario.cpp` — `buildScenario` (lattice-jittered placement) | chapter 3 initial drop configuration (Figure 3.1: particles above the hopper); 6.4.1 "on simulation initiation all particles placed in the hierarchy are dropped …" | Algorithm 1, initialisation phase | Approximated: no hopper/funnel/floor geometry, uniform box domain |
-| `src/scenario/Scenario.cpp` — `buildTwoBodyCollision` | **7.3** *Particles that Reside on Different Grid Levels*, p. 111: unit cube, centres `(0.2,0.2,0.2)` and `(0.8,0.8,0.8)`, velocities `(0.1,0.1,0.1)` and `(-0.1,-0.1,-0.1)`, diameters 0.02 vs 0.2 | — | Faithful (exact coordinates, velocities, diameters) |
-| `tools/bench.py` | 7.3 Figure 7.3: comparisons vs time (top), step size vs time (middle), wall time (bottom); 3.1 Table 3.1 symmetry metrics analogue | — | Faithful as a reporting tool; no run-time measurement of its own |
-| `tests/test_scenario.cpp` | — | — | Test harness, no thesis counterpart |
+| `src/dim3/geometry/mesh/{cube,hopper}.cpp`, hull/`granulate.cpp` — shape generation | 2.1 (triangulated rigid bodies; chapter 3 varies triangle count 10–40); 5.3 (triangle meshes as the collision primitive) | — | Convex closed meshes and hopper wall meshes exist; triangle counts still differ from chapter 3's 10–40 |
+| `src/dim3/world/scenario/scenarios.cpp` + `configuration.cpp` — lattice/scenario placement | chapter 3 initial drop configuration (Figure 3.1: particles above the hopper); 6.4.1 drop at initiation | Algorithm 1, initialisation phase | Lattice validation + meshes; `scenarios::hopper` path is not wired into `World`, hopper meshes exist in `input/dim3/hopper.mbfcp` |
+| `src/dim3/world/scenario/scenarios.cpp` — `twoParticlesCrashDiagonal` / `delta --scenario diagonal` | **7.3** *Particles that Reside on Different Grid Levels*, p. 111: unit cube, centres `(0.2,0.2,0.2)` and `(0.8,0.8,0.8)`, velocities `(0.1,0.1,0.1)` and `(-0.1,-0.1,-0.1)`, diameters 0.02 vs 0.2 | — | Faithful sphere branch; the app can run it with `--scenario diagonal` |
+| `tools/bench/bench.py` | 7.3 Figure 7.3: comparisons vs time (top), step size vs time (middle), wall time (bottom); 3.1 Table 3.1 symmetry metrics analogue | — | Reporting tool; current numbers in `docs/RESULTS.md` are marked stale |
+| `tests/narrowphase_test.cpp`, `tests/grid_modes_test.cpp`, `tests/dt_controller_test.cpp` | chapter 5–7 validation | — | Direct suites added; see `docs/THESIS-MATCH-PLAN.md` for still-open validation gaps |
 
 ---
 
@@ -151,23 +155,19 @@ double every body.
 
 ## 6. Scenario generation: what it is and what it is not
 
-`buildScenario` is a **lattice-jittered hard-sphere insertion**, not a deposition
-simulation:
+The old `src/scenario/Scenario.cpp` / `buildScenario` lattice-jittered insertion
+does not exist in this tree. Current scenario construction lives in
+`src/dim3/world/scenario/{scenarios,configuration}.cpp`:
 
-* the domain is cut into `nside³` cells, `nside₀ = floor(cbrt(count/2))`, so cells hold
-  ~2 bodies on average;
-* bodies are assigned to distinct cells from a deterministically shuffled list and
-  jittered inside their cell (kept fully inside the cell, hence inside the domain);
-* acceptance requires `|c_i - c_j| ≥ r_i + r_j` for every pair, checked with a uniform
-  hash grid and re-verified exhaustively; up to 200 jitter attempts, then the lattice
-  is grown (`nside += 1`), up to 8 growth steps, after which the scenario is reported
-  as infeasible instead of silently overlapping;
-* sizes are uniform in `[size_min, size_max]` (diameters); shapes are rebuilt per body
-  from `seed` (so `RandomHull` bodies differ);
-* `fill_fraction` is advisory — the achieved solid fraction is `Σ V_i / V_domain`,
-  determined by `count` and the size range, and is *not* enforced;
-* `gravity`, `gravity_g`, `ground_plane` are flags only: `buildScenario` never writes
-  `Particle::force`; the driver applies them.
+* `scenarios::twoParticlesCrashDiagonal` implements the 7.3 two-body setup;
+* `configuration.cpp` builds lattice grids, computes body mass/radius, rescales
+  mesh mass to the requested total mass, and now rejects invalid mass/radius,
+  duplicate-index inputs and initial overlap (`validateScene`);
+* the old hash-grid jittered insertion, `fill_fraction` enforcement and
+  `ground_plane` flags are gone; `gravity`/`gravityVector` live in simulation meta
+  and are applied by the engine;
+* hopper wall meshes exist in `input/dim3/hopper.mbfcp` and `mesh/hopper.cpp`;
+  the chapter 3 1000-particle/symmetry-metrics study remains out of scope.
 
 Differences from chapter 3: no hopper/funnel/floor geometry, no drop height, no
 10–40-triangle particles, no mass-distribution study, no symmetry metrics. It produces
@@ -192,15 +192,14 @@ tri_pairs,contact_checks,kinetic,penetration,wall_time_ms`:
 | `contacts`, `tri_pairs`, `contact_checks` | 5.4/5.6 cost model (15 primitive evaluations per triangle pair, fallback frequency) |
 | `kinetic`, `penetration` | physics sanity checks of `SPEC.md` §4.5 (momentum/energy, `depth ~ m g / kn`) |
 
-Reproduction commands:
+Reproduction commands (current tree):
 
 ```bash
-g++ -std=c++17 -O2 -Iinclude src/scenario/*.cpp tests/test_scenario.cpp -o /tmp/test_scenario
-/tmp/test_scenario
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+(cd build && ctest)
 
-python3 tools/bench.py --help
-python3 tools/bench.py 'runs/*.csv' --verify --histogram
-python3 tools/bench.py 'runs/*.csv' --verify --plots runs/plots
+python3 tools/bench/bench.py --help
 ```
 
 ---
@@ -216,4 +215,7 @@ python3 tools/bench.py 'runs/*.csv' --verify --plots runs/plots
 * GJK narrowphase of Appendix A.4 (Algorithm 14) — the iterative solver here is the
   penalty solver of 5.5.1 (Algorithm 5).
 * Multi-contact manifolds, contact-point de-duplication, full inertia tensors.
-* Hopper/floor triangulated geometry and the chapter 3 symmetry metrics.
+* Chapter 3's 1000-particle study, 10–40-triangle particle distribution and
+  symmetry metrics (`IEx`, `IEmass`, `Mx`, `Mm`, `Varx`, `Varm`). Triangulated
+  hopper/floor meshes themselves already exist in `mesh/hopper.cpp` and
+  `input/dim3/hopper.mbfcp`.

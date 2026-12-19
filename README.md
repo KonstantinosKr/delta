@@ -4,10 +4,11 @@
 
 ```
 src/core/     shared platform: ParticleRecord, State, FrameStaging, mbcfp/STL readers
+              (read.cpp; there is no separate geometry/loaders directory)
 src/dim2/     the 2D solver (circles and triangles, SAT narrowphase)
 src/dim3/     the 3D solver
   contact/    broad + narrow phase, contact forces
-  geometry/   mesh/ (exact) hull/ (approximate) loaders/ (imported files)
+  geometry/   mesh/ (exact), hull/ (approximate), structure/ and operators/
   dynamics/   integration, inertia, rotation
   world/      objects, scenarios, obstacles
   io/         VTU writer
@@ -38,7 +39,8 @@ cmake --build build -j && (cd build && ctest)
 
 Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.
 
-`delta` runs either 3D backend from the same binary:
+`delta` runs either 3D backend from the same binary (`--scenario diagonal` runs
+the thesis 7.3 two-body setup):
 
 ```sh
 ./build/delta --backend serial              # default
@@ -63,15 +65,19 @@ asserts. `adaptive`/`reluctant` are single-rank only: they replace AMReX's
 neighbour list with the hierarchy, so there is no cross-rank ghost exchange.
 
 `--dt-source grid` hands the step to the chapter-7 controller
-(`tests/dt_controller_test.cpp`). It only tightens the step you asked for, since
-that value carries the explicit-stability limit of the contact spring.
+(`tests/dt_controller_test.cpp`). It is supported for `adaptive` and `reluctant`
+only; the app rejects it for `nogrid`/`regular`, whose engine paths use the
+uniform AMReX neighbour list rather than `GridHierarchy`. The controller only
+tightens the step you asked for, since that value carries the explicit-stability
+limit of the contact spring.
 
-One CMake project builds the core, `apps/dem3d` (`delta`), every test, and
-the thesis suites in `tests/thesis/` when an AMReX install exists. The AMReX backend is
-built by default whenever that install is found; a machine without one builds
-serial-only instead of failing. Options: `-DDELTA_USE_AMREX=OFF` forces the
-serial build, `-DDELTA_BUILD_AMREX_CONTACT=OFF` skips the experiment tree. The
-AMReX install is built by `tools/build_amrex.sh`.
+One CMake project builds the core, `apps/dem3d` (`delta`), and the default test
+suites. The AMReX backend is built whenever an AMReX install is found; a machine
+without one builds serial-only instead of failing. The thesis reference suites
+in `tests/thesis/` are opt-in (`-DDELTA_BUILD_AMREX_CONTACT=ON`, default OFF) and
+nothing in the core links them. Options: `-DDELTA_USE_AMREX=OFF` forces the
+serial build, `-DDELTA_BUILD_AMREX_CONTACT=OFF` keeps the experiment tree out.
+The AMReX install is built by `tools/build_amrex.sh`.
 
 The MPI test (`dem_phase1_amrex`, run at 1 and 2 ranks) is only configured when
 AMReX itself was built with MPI; the vendored 25.11 install is built with

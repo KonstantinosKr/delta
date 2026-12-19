@@ -9,14 +9,14 @@ This file is the contract all modules implement. Keep the thesis vocabulary.
 ## 0. Common conventions
 
 * Domain: unit cube `[0,1]^3`, AMReX `Geometry` with `BoxArray` covering it.
-* `Particle::radius` is the **real geometry bounding radius** `rr` (thesis 7.2);
-  `Particle::halo = 1.1 * radius` is the epsilon-expanded halo used by the
-  broadphase pre-check and by the dt scheme.
-* All geometry is in **world frame** when the narrowphase runs: transform body
-  vertices with `Particle::rotate(quat, v) + pos` (`Particle::worldVertex`).
+* A body's **real radius** is `rr = diameter / 2` (thesis 7.2). The engine stores
+  `haloDiameter = (diameter + 2*epsilon) * 1.1` and `GridBody::reach =
+  0.5*diameter + epsilon`; broadphase pre-checks use the halo radius/diameter
+  consistently where noted, and the dt controller uses `GridBody::reach`.
+* All geometry is in **world frame** when the narrowphase runs.
 * Canonical pair ordering `i < j` everywhere.
-* No global state; one `GridHierarchy`, one `Narrowphase`, one `ContactDynamics`
-  per simulation, all deterministic for a fixed seed.
+* State is per simulation except the process-wide `ContactParams` store
+  (`setParams`/`params`), which is the contact-law configuration.
 
 ## 1. Broadphase: four grid morphologies (thesis 6.3)
 
@@ -64,24 +64,29 @@ Adaptive, with the refinement criterion of 6.3 replaced by:
 
 > Refine the neighbourhood of a body only when the cell holds **at least two**
 > bodies that are **approaching**, i.e. `v_BA < 0` with
-> `v_BA = (v_A · d_BA) - (v_B · d_BA)`, `d_BA = c_B - c_A`.
+> `v_BA = (v_B - v_A) · (c_B - c_A)` (closing pairs are negative).
 
 Concretely, for each cell at each level: if it holds < 2 bodies, or all body
 pairs in the cell+neighbourhood are separating (`v_BA >= 0`), the cell is *not*
-refined (`cells_refused++`), and its bodies stay on the coarser level — even if
-they are small enough to be dropped further. A cell is refined when it holds a
-pair with `v_BA < 0` and `gap < approach_gap * h_L` (gap = centre distance -
-radii sum). This keeps the grid as coarse as possible so `h_min` (and therefore
-`dt_max`, section 3) stays large.
+refined (`cells_refused++` for refinable cells), and its bodies stay on the
+coarser level — even if they are small enough to be dropped further. A cell is
+refined when it holds a pair with `v_BA < 0` and `gap < approach_gap * h_L`
+(gap = centre distance - radii sum). Rest (`|v_BA| <= 1e-12`) deliberately
+counts as approaching so a static pile can refine; this is a documented
+deviation from the strict sign test. This keeps the grid as coarse as possible
+so `h_min` (and therefore `dt_max`, section 3) stays large.
 
 ### Candidate pair contract
 `GridHierarchy::candidatePairs()` returns each unordered pair **at most once**,
 sorted by `(i, j)`, and it must be a **superset of the true contact set**
 (no false negatives) in every mode. Broadphase may be conservative (false
 positives are fine, they are filtered by the halo-sphere test in the
-narrowphase). `stats()` must report `raw_pairs`, `unique_pairs`, `cell_pair_checks`,
-`virtual_links`, `cells_total`, `cells_occupied`, `levels`, `refinements`,
-`coarsenings`, `cells_refused`.
+narrowphase). `GridStats` reports `rawPairs`, `uniquePairs`, `cellPairs`
+(`cell_pair_checks`), `virtualLinks`, `cellsTotal`, `cellsOccupied`, `cells`,
+`levels`, `finestLevel`, `minCellEdge`, `refinements`, `coarsenings`,
+`cellsRefused`/`refused`. The AMReX engine still uses its uniform neighbour list
+for `NoGrid`/`Regular`; `GridHierarchy` provides the four morphologies for
+direct/oracle tests and for `Adaptive`/`Reluctant`.
 
 ## 2. Narrowphase (thesis 5.4–5.6)
 
@@ -113,43 +118,52 @@ back to brute force **for that pair** (`TriDist::fallback = true`,
 to brute force in the unit tests (that is the robustness claim) while using the
 iterative path for the majority of pairs.
 
-**Contact decision.** Bodies `a,b` contact when the minimum triangle-pair
-distance `d < margin` (default `0.0`, i.e. touching counts). Normal =
-`normalized(p - q)` pointing from `a` to `b` (flip when `d == 0` and the
-centroids decide the side). Contact point = midpoint of `(p,q)`.
-`depth = margin - d` (>= 0).
+**Contact decision.** Triangle pair `(a,b)` is in contact when the minimum
+triangle-pair distance `d <= epsilonA + epsilonB` (touching counts). Normal is
+`normalized(P - Q)`, oriented from B toward A (the master-A convention; the
+second body's copy is negated). At `d == 0`, `hardenNormal` uses the triangle
+winding/centroid direction, never the SoA coordinate slice. Contact point is
+the midpoint of `(P,Q)`. Triangle contacts use a zero-depth/contact-only policy
+(`depth = 0`; no constant epsilon pre-load), while sphere contacts use real
+overlap `max(0, -gap)`. Signed penetration depth for triangle meshes is not yet
+available at this layer.
 
 Bounding-sphere filter before any triangle work (7.2: halos are an explicit
 pre-check): reject when `|c_b - c_a| > halo_a + halo_b + margin`.
 
 ## 3. Contact response and time integration
 
-**Penalty model (2.3).** Normal force magnitude `fn = kn * depth` (linear
-penalty spring), clamped to `fn >= 0`; tangential force from the relative
-tangential velocity with `ft = clamp(-kt * |vt| * dt - gamma_t * vt, -mu*fn, mu*fn)`.
-Apply equal-and-opposite forces at the contact point, split into centre force
-and torque `r x f`. `SpringDashpot` uses
-`fn = kn*depth - gamma_n * v_n` (restitution-controlled) instead.
-Under-relaxation is not allowed to change the sign of `fn`.
+**Penalty model (2.3).** Normal force magnitude is the clamped linear spring–
+dashpot law `fn = max(0, kn*depth + 2*dashpot*sqrt(kn*ma)*v_n)`; `dashpot = 0`
+gives the pure linear penalty spring `fn = kn*depth` and `dashpot > 0` gives the
+SpringDashpot response. Tangential force uses relative contact velocity,
+`params().friction` as the Coulomb coefficient, magnitude clamped to `mu*fn`,
+and is included in the torque `r x (f + ft)`. Obstacles have zero inverse mass
+(`mass <= 0`), so reduced mass/dashpot uses the finite partner mass. Apply
+equal-and-opposite forces at the contact point; under-relaxation never changes
+the sign of `fn`.
 
 **Integration (5.1).** Semi-implicit Euler:
-`v += dt * f/m`, `x += dt * v`, `omega += dt * tau/I`,
-`q += dt * 0.5 * omega_quat * q`, renormalise `q`.
+`v += dt * f/m`, `x += dt * v`, `omega += dt * tau/I`.
+The engine stores a rotation matrix with an exponential-map update and
+re-orthonormalises it onto SO(3) after each update (the quaternion state form
+in the reference tree is not the production representation).
 
 **Dynamic Δt (chapter 7, Algorithms 11–12).**
-* `inc = 1.1`, `dt_min = 1e-4`, `dt_max = h_min / (2 * inc * v_max)`.
+* `inc = 1.1`, `dt_min = 1e-4` (`DtState` default), `dt_max = h_min / (2 * inc * v_max)`. `_hMin` comes from the actual finest created hierarchy level (`GridHierarchy::minCellEdge()`).
 * Pair state from the sign of `v_BA` (separation when `>= 0`).
 * A **critical approach** is predicted by extrapolating both bodies by
   `pdt = dt * (1 + inc)`; if the halos then overlap, restrict
   `dt_local = 0.5 * gap / |v_BA|` (guard `|v_BA| > eps`).
 * Global `dt` at the end of the step: if any critical pair, `dt = min(dt_local)`
   (never below `dt_min`); else `dt *= inc`; finally `dt = min(dt, dt_max)`.
+  The controller is seeded once from the first step and self-advances; it is not
+  reset every force pass. It is gated to `adaptive`/`reluctant` in the app.
 * The dt must additionally respect the no-tunnelling rule of 7.1
   (iii): `v_max * dt <= 0.5 * h_min`.
-* The `NoGrid` mono-cell has no meaningful cell cutoff, so its `h_min` for the
-  step bound is taken as the smallest body diameter (`2 * min(radius)`). This
-  keeps the oracle mode physically safe and comparable with the gridded modes
-  instead of letting it take arbitrarily large steps.
+* `NoGrid`/`Regular` currently use the AMReX uniform neighbour grid rather than
+  the hierarchy controller; `--dt-source grid` is rejected for those modes. The
+  hierarchy `NoGrid` oracle reports `minCellEdge = h0` for direct callers.
 
 ## 4. Validation protocol
 

@@ -86,6 +86,8 @@ struct GridStats
   long refinements   = 0;    /* bodies/levels moved deeper vs previous build */
   long coarsenings   = 0;    /* bodies/levels moved shallower vs previous build */
   long cellsRefused  = 0;    /* reluctant: refinable cells failing approach */
+  int  finestLevel   = -1;   /* deepest created level (-1 if empty) */
+  iREAL minCellEdge  = 0.0;  /* smallest created cell edge (0 if empty) */
 };
 
 class GridHierarchy

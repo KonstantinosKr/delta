@@ -172,6 +172,8 @@ void GridHierarchy::buildNoGrid(const std::vector<GridBody>& bodies)
   _stats.uniquePairs = static_cast<long>(raw);
   _finestLevel = 0;
   _minCellEdge = _h0;
+  _stats.finestLevel = _finestLevel;
+  _stats.minCellEdge = _minCellEdge;
 
   Level mono;
   mono.level = 0;
@@ -435,6 +437,8 @@ void GridHierarchy::collectPairs(const std::vector<GridBody>& bodies,
 
   _stats.levels = created;
   _stats.cells = _stats.cellsOccupied;
+  _stats.finestLevel = _finestLevel;
+  _stats.minCellEdge = _minCellEdge;
   _pairs.assign(unique.begin(), unique.end());
   _stats.uniquePairs = static_cast<long>(_pairs.size());
   _stats.refused = _stats.cellsRefused;
