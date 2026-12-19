@@ -66,6 +66,11 @@ static void addQuad(Mesh& m, int a, int b, int c, int d)
   m.triangles.push_back(a); m.triangles.push_back(c); m.triangles.push_back(d);
 }
 
+static void addTri(Mesh& m, int a, int b, int c)
+{
+  m.triangles.push_back(a); m.triangles.push_back(b); m.triangles.push_back(c);
+}
+
 static void addVertex(Mesh& m, iREAL x, iREAL y, iREAL z)
 {
   m.vertices.push_back(x);
@@ -199,19 +204,37 @@ static Mesh makeNotchedCube()
   return m;
 }
 
-/* Cube whose top face is split into four coplanar triangles around a centre
- * vertex: closed, convex, and vertex 8 lies on the hull boundary. */
+/* Cube with one top corner cut off by a slanted plane: closed, convex, 10
+ * hull vertices. The resulting pentagonal top face is split into three
+ * coplanar triangles fanning from vertex 4, so the coplanar patch is
+ * asymmetric and its extra boundary vertices 7/8 are support-extreme (unlike
+ * an interior face-centre vertex, which strict '>' support selection never
+ * returns). */
 static Mesh makeFaceSplitCube()
 {
-  Mesh m = makeCube(0.5);
-  addVertex(m, 0, 0, 0.5); /* 8: top face centre */
-  /* Replace the top quad (the second addQuad in makeCube: triangle array
-   * entries 6..11) with four coplanar triangles around vertex 8. */
-  m.triangles.erase(m.triangles.begin() + 6, m.triangles.begin() + 12);
-  m.triangles.push_back(4); m.triangles.push_back(5); m.triangles.push_back(8);
-  m.triangles.push_back(5); m.triangles.push_back(6); m.triangles.push_back(8);
-  m.triangles.push_back(6); m.triangles.push_back(7); m.triangles.push_back(8);
-  m.triangles.push_back(7); m.triangles.push_back(4); m.triangles.push_back(8);
+  Mesh m;
+  addVertex(m, -0.5, -0.5, -0.5); /* 0 */
+  addVertex(m,  0.5, -0.5, -0.5); /* 1 */
+  addVertex(m,  0.5,  0.5, -0.5); /* 2 */
+  addVertex(m, -0.5,  0.5, -0.5); /* 3 */
+  addVertex(m, -0.5, -0.5,  0.5); /* 4 */
+  addVertex(m,  0.5, -0.5,  0.5); /* 5 */
+  addVertex(m, -0.5,  0.5,  0.5); /* 6 */
+  addVertex(m,  0.5, 0.25,  0.5); /* 7 cut vertex on top edge */
+  addVertex(m, 0.25,  0.5,  0.5); /* 8 cut vertex on top edge */
+  addVertex(m,  0.5,  0.5, 0.25); /* 9 cut vertex on vertical edge */
+
+  addQuad(m, 0, 3, 2, 1); /* bottom */
+  addQuad(m, 0, 1, 5, 4); /* front */
+  addQuad(m, 3, 0, 4, 6); /* left */
+  /* right pentagon 1,2,9,7,5 */
+  addTri(m, 1, 2, 9); addTri(m, 1, 9, 7); addTri(m, 1, 7, 5);
+  /* back pentagon 2,3,6,8,9 */
+  addTri(m, 2, 3, 6); addTri(m, 2, 6, 8); addTri(m, 2, 8, 9);
+  /* top pentagon 4,5,7,8,6, fan from 4 */
+  addTri(m, 4, 5, 7); addTri(m, 4, 7, 8); addTri(m, 4, 8, 6);
+  /* cut face */
+  addTri(m, 7, 9, 8);
   orientOutward(m);
   return m;
 }
@@ -383,7 +406,7 @@ static void testConvexity()
   CHECK(si.consistentWinding);
   CHECK(!si.degenerate);
   CHECK(si.convex);
-  CHECK(si.hullVertices.size() == 9u);
+  CHECK(si.hullVertices.size() == 10u);
   CHECK(std::find(si.hullVertices.begin(), si.hullVertices.end(), 8) !=
         si.hullVertices.end());
 
@@ -645,8 +668,8 @@ static void testMakeConvexBodyTriangleConvention()
 
 static void testLargeCoordinates()
 {
-  const iREAL offsets[2] = {1e6, 1e8};
-  for (int oi = 0; oi < 2; ++oi)
+  const iREAL offsets[3] = {1e6, 1e8, 1e9};
+  for (int oi = 0; oi < 3; ++oi)
   {
     const iREAL off = offsets[oi];
     const ConvexBody a = bodyOf(translated(makeCube(0.5), off, off, off));
@@ -703,6 +726,54 @@ static void testLargeCoordinates()
   }
 }
 
+static void testNearFloorGap()
+{
+  /* Offset-relative contact floor (8*eps*max|vertex|): at 1e9 this is ~3e-6,
+   * so a representable 1e-5 gap must stay separated while a 1e-5 overlap is
+   * still detected, and exact touching at the large offset stays touching. */
+  const iREAL offsets[2] = {1e8, 1e9};
+  for (int oi = 0; oi < 2; ++oi)
+  {
+    const iREAL off = offsets[oi];
+    const ConvexBody a = bodyOf(translated(makeCube(0.5), off, off, off));
+
+    {
+      const ConvexBody b = bodyOf(
+          translated(makeCube(0.5), off + 1.0 + 1e-5, off, off));
+      const ConvexContact g = gjkDistance(a, b);
+      CHECK(!g.intersecting);
+      CHECK(!g.touching);
+      CHECK_NEAR(g.distance, 1e-5, 1e-6);
+      checkUnitNormal(g.normal);
+      const ConvexContact r = convexContact(a, b);
+      CHECK(!r.intersecting);
+      CHECK(!r.touching);
+      CHECK_NEAR(r.distance, 1e-5, 1e-6);
+    }
+
+    {
+      const ConvexBody b = bodyOf(
+          translated(makeCube(0.5), off + 1.0 - 1e-5, off, off));
+      const ConvexContact r = convexContact(a, b);
+      checkCoverage(r, "near-floor overlap");
+      CHECK(r.intersecting);
+      CHECK(!r.touching);
+      CHECK_NEAR(r.depth, 1e-5, 1e-6);
+      CHECK(r.normal[0] < -0.999);
+    }
+
+    {
+      const ConvexBody b = bodyOf(
+          translated(makeCube(0.5), off + 1.0, off, off));
+      const ConvexContact r = convexContact(a, b);
+      CHECK(r.intersecting);
+      CHECK(r.touching);
+      CHECK_NEAR(r.depth, 0.0, 1e-9);
+      checkUnitNormal(r.normal);
+    }
+  }
+}
+
 static void checkWitnessInvariant(const ConvexContact& r, iREAL tol,
                                   const char* what)
 {
@@ -743,11 +814,13 @@ static void testWitnessInvariant()
     checkWitnessInvariant(r, 1e-6, "rotated boxes overlap");
   }
   {
-    /* Box with split coplanar face against a translated box covers the
-     * coplanar multi-triangle EPA face case. */
+    /* Split coplanar top face against a box translated sideways and up: q
+     * lands strictly inside one coplanar split triangle rather than on its
+     * edge, so clamping q to the selected face alone (old finish logic)
+     * violates the witness invariant while the coplanar-patch search holds. */
     const Mesh split = makeFaceSplitCube();
     const ConvexContact r = convexContact(
-        bodyOf(split), bodyOf(translated(box, 0.0, 0.0, 0.8)));
+        bodyOf(split), bodyOf(translated(box, -0.25, -0.10, 0.8)));
     checkWitnessInvariant(r, 1e-6, "coplanar split face overlap");
   }
 }
@@ -903,6 +976,7 @@ int main()
   testTouching();
   testOverlap();
   testLargeCoordinates();
+  testNearFloorGap();
   testWitnessInvariant();
   testEngineConvexCubes();
   testEngineNonConvexPair();

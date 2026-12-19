@@ -66,7 +66,15 @@ ConvexContact gjkDistance(const ConvexBody& a, const ConvexBody& b);
 
 /* GJK followed by EPA when the bodies intersect: closest points and distance
  * for separated bodies, signed depth and unit normal for overlapping ones.
- * Touching and degenerate configurations report depth == 0 with a unit normal. */
+ * Touching and degenerate configurations report depth == 0 with a unit normal.
+ *
+ * Contact/touch classification has an offset-relative floor: a body-relative
+ * term (1e-10 * characteristic body diameter, independent of world offset)
+ * plus a coordinate-cancellation term (8 * epsilon * max vertex distance from
+ * the origin, ~3e-7 at offset 1e8 and ~3e-6 at offset 1e9 for doubles). Gaps
+ * below this floor are reported as touching; the floor is not scaled by the
+ * world offset itself, so representable small gaps (e.g. 1e-5 at 1e9) remain
+ * separated. */
 ConvexContact convexContact(const ConvexBody& a, const ConvexBody& b);
 
 }  // namespace detection
