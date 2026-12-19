@@ -33,8 +33,15 @@ struct ConvexBody
 /* Interleaved xyz with stride 3. */
 ConvexBody makeConvexBody(const std::vector<iREAL>& xyz);
 
-/* Structure-of-arrays geometry, as used by the triangle detection kernels. */
+/* Structure-of-arrays geometry. `count` is the number of vertices pointed to
+ * by each array, NOT the number of triangles (a triangle soup has 3 vertices
+ * per triangle). */
 ConvexBody makeConvexBody(const iREAL* x, const iREAL* y, const iREAL* z, int count);
+
+/* Triangle-soup convenience: x, y, z each contain `numTriangles * 3` vertices
+ * (three corners per triangle, e.g. straight from the triangle kernels). */
+ConvexBody makeConvexBodyFromTriangles(const iREAL* x, const iREAL* y,
+                                       const iREAL* z, int numTriangles);
 
 /* Vertex of `body` maximising dot(vertex, direction). Returns zero for an
  * empty body. */
@@ -52,8 +59,9 @@ struct ConvexContact
 };
 
 /* GJK only: closest points and distance. When the bodies touch or overlap,
- * intersecting is set, distance is zero and normal is a best-effort unit
- * direction (EPA is not run here). */
+ * intersecting is set, distance is zero, touching stays false (GJK cannot
+ * measure penetration) and normal is a best-effort unit direction (EPA is not
+ * run here). */
 ConvexContact gjkDistance(const ConvexBody& a, const ConvexBody& b);
 
 /* GJK followed by EPA when the bodies intersect: closest points and distance
