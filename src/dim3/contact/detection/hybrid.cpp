@@ -35,6 +35,24 @@ static int 		_numberOfBatchFails;
 static int 		_batchSize;
 static iREAL		_batchError;
 
+/* Reused per-thread scratch for the outer-triangle loops; see penalty.cpp. */
+struct Scratch {
+  std::vector<iREAL> xPA, yPA, zPA, xPB, yPB, zPB, d;
+  std::unique_ptr<bool[]> failed;
+  int failedCapacity = 0;
+  void ensure(int n) {
+    if (static_cast<int>(xPA.size()) < n) {
+      xPA.resize(n); yPA.resize(n); zPA.resize(n);
+      xPB.resize(n); yPB.resize(n); zPB.resize(n); d.resize(n);
+    }
+    if (n > failedCapacity) {
+      failed.reset(new bool[n]);
+      failedCapacity = n;
+    }
+  }
+};
+thread_local Scratch threadScratch;
+
 }
 
 void delta::contact::detection::cleanHybridStatistics() {
@@ -104,12 +122,16 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
   {
-    /* Heap, not 560 KB of stack: this runs inside a parallel region and the
-     * fixed [10000] bound was never checked against the partner mesh. */
-    const int scratch = numberOfTrianglesB + 3;
-    std::vector<iREAL> xPA(scratch), yPA(scratch), zPA(scratch);
-    std::vector<iREAL> xPB(scratch), yPB(scratch), zPB(scratch), d(scratch);
-    std::unique_ptr<bool[]> failed(new bool[scratch]());
+    const int scratchSize = numberOfTrianglesB + 3;
+    threadScratch.ensure(scratchSize);
+    iREAL* xPA = threadScratch.xPA.data();
+    iREAL* yPA = threadScratch.yPA.data();
+    iREAL* zPA = threadScratch.zPA.data();
+    iREAL* xPB = threadScratch.xPB.data();
+    iREAL* yPB = threadScratch.yPB.data();
+    iREAL* zPB = threadScratch.zPB.data();
+    iREAL* d = threadScratch.d.data();
+    bool* failed = threadScratch.failed.get();
 
     DELTA_OMP_SIMD
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
@@ -164,7 +186,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
     int hits = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (d[iB] <= epsilonMargin) hits++;
+      hits += (d[iB] <= epsilonMargin);
     }
     nearestContactPoint.resize(hits);
 
@@ -222,19 +244,24 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
   #ifdef OMPTriangle
     #pragma omp parallel for schedule(static)
   #endif
+  const int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
   for (int iA=0; iA<numberOfPointsOfGeometryA*3; iA+=3)
   {
     __attribute__ ((aligned(byteAlignment))) iREAL epsilonMargin = (epsilonA+epsilonB);
     __attribute__ ((aligned(byteAlignment))) contactpoint *nearestContactPoint = nullptr;
     __attribute__ ((aligned(byteAlignment))) const iREAL MaxErrorOfPenaltyMethod = (epsilonA+epsilonB)/16;
-
-    /* Heap, not 560 KB of stack: this runs inside a parallel region and the
-     * fixed [10000] bound was never checked against the partner mesh. */
-    const int scratch = numberOfPointsOfGeometryB * 3 + 3;
-    std::vector<iREAL> xPA(scratch), yPA(scratch), zPA(scratch);
-    std::vector<iREAL> xPB(scratch), yPB(scratch), zPB(scratch), d(scratch);
-    std::unique_ptr<bool[]> failed(new bool[scratch]());
     __attribute__ ((aligned(byteAlignment))) iREAL dd = epsilonA+epsilonB;
+
+    const int scratchSize = numberOfTrianglesB + 3;
+    threadScratch.ensure(scratchSize);
+    iREAL* xPA = threadScratch.xPA.data();
+    iREAL* yPA = threadScratch.yPA.data();
+    iREAL* zPA = threadScratch.zPA.data();
+    iREAL* xPB = threadScratch.xPB.data();
+    iREAL* yPB = threadScratch.yPB.data();
+    iREAL* zPB = threadScratch.zPB.data();
+    iREAL* d = threadScratch.d.data();
+    bool* failed = threadScratch.failed.get();
 
     #ifdef OMPTriangle
       #pragma omp critical
@@ -247,8 +274,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
     #if defined(__INTEL_COMPILER)
       #pragma forceinline recursive
     #endif
-	#pragma omp simd
-    for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3)
+    DELTA_OMP_SIMD
+    for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
         penaltySolver(	xCoordinatesOfPointsOfGeometryA+(iA),
 						yCoordinatesOfPointsOfGeometryA+(iA),
@@ -262,7 +289,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
     }
 
     int counter=0;
-    for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3)
+    for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
       if (failed[iB])
       {
@@ -288,12 +315,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
     }
 
     __attribute__ ((aligned(byteAlignment))) iREAL minD = 1E99;
-    for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3) {
+    for (int iB=0; iB<numberOfTrianglesB; iB+=3) {
       minD          = std::min( d[iB], minD );
     }
 
     // Grab the closest one and insert it into the result
-    for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3) {
+    for (int iB=0; iB<numberOfTrianglesB; iB+=3) {
       if ( d[iB] <= minD && d[iB] <= epsilonMargin) {
         contactpoint nearestContactPoint(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
         hardenNormal(nearestContactPoint,
@@ -351,12 +378,16 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
   {
-    /* Heap, not 560 KB of stack: this runs inside a parallel region and the
-     * fixed [10000] bound was never checked against the partner mesh. */
-    const int scratch = numberOfTrianglesB + 3;
-    std::vector<iREAL> xPA(scratch), yPA(scratch), zPA(scratch);
-    std::vector<iREAL> xPB(scratch), yPB(scratch), zPB(scratch), d(scratch);
-    std::unique_ptr<bool[]> failed(new bool[scratch]());
+    const int scratchSize = numberOfTrianglesB + 3;
+    threadScratch.ensure(scratchSize);
+    iREAL* xPA = threadScratch.xPA.data();
+    iREAL* yPA = threadScratch.yPA.data();
+    iREAL* zPA = threadScratch.zPA.data();
+    iREAL* xPB = threadScratch.xPB.data();
+    iREAL* yPB = threadScratch.yPB.data();
+    iREAL* zPB = threadScratch.zPB.data();
+    iREAL* d = threadScratch.d.data();
+    bool* failed = threadScratch.failed.get();
 
     DELTA_OMP_SIMD
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
@@ -411,7 +442,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
     int hits = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (d[iB] <= epsilonMargin) hits++;
+      hits += (d[iB] <= epsilonMargin);
     }
     nearestContactPoint.resize(hits);
 
@@ -469,6 +500,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
   #ifdef OMPTriangle
     #pragma omp parallel for schedule(static)
   #endif
+  const int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
   for (int iA=0; iA<numberOfPointsOfGeometryA*3; iA+=3)
   {
     __attribute__ ((aligned(byteAlignment))) iREAL epsilonMargin = (epsilonA+epsilonB);
@@ -476,12 +508,16 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
     __attribute__ ((aligned(byteAlignment))) const iREAL MaxErrorOfPenaltyMethod = (epsilonA+epsilonB)/16;
     __attribute__ ((aligned(byteAlignment))) iREAL dd = epsilonA+epsilonB;
 
-    /* Heap, not 560 KB of stack: this runs inside a parallel region and the
-     * fixed [10000] bound was never checked against the partner mesh. */
-    const int scratch = numberOfPointsOfGeometryB * 3 + 3;
-    std::vector<iREAL> xPA(scratch), yPA(scratch), zPA(scratch);
-    std::vector<iREAL> xPB(scratch), yPB(scratch), zPB(scratch), d(scratch);
-    std::unique_ptr<bool[]> failed(new bool[scratch]());
+    const int scratchSize = numberOfTrianglesB + 3;
+    threadScratch.ensure(scratchSize);
+    iREAL* xPA = threadScratch.xPA.data();
+    iREAL* yPA = threadScratch.yPA.data();
+    iREAL* zPA = threadScratch.zPA.data();
+    iREAL* xPB = threadScratch.xPB.data();
+    iREAL* yPB = threadScratch.yPB.data();
+    iREAL* zPB = threadScratch.zPB.data();
+    iREAL* d = threadScratch.d.data();
+    bool* failed = threadScratch.failed.get();
 
     #ifdef OMPTriangle
       #pragma omp critical
@@ -493,13 +529,10 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
 
     #if defined(__INTEL_COMPILER)
       #pragma forceinline recursive
-      #pragma omp simd
-    #else
-      #pragma omp simd
     #endif
-    for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3)
+    DELTA_OMP_SIMD
+    for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-        failed[iB] = 0;
         penaltySolver(	xCoordinatesOfPointsOfGeometryA+(iA),
 						yCoordinatesOfPointsOfGeometryA+(iA),
 						zCoordinatesOfPointsOfGeometryA+(iA),
@@ -512,7 +545,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
     }
 
     int counter=0;
-    for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3)
+    for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
       if (failed[iB])
       {
@@ -538,12 +571,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
     }
 
     __attribute__ ((aligned(byteAlignment))) iREAL minD = 1E99;
-    for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3) {
+    for (int iB=0; iB<numberOfTrianglesB; iB+=3) {
       minD          = std::min( d[iB], minD );
     }
 
     // Grab the closest one and insert it into the result
-    for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3) {
+    for (int iB=0; iB<numberOfTrianglesB; iB+=3) {
       if ( d[iB] <= minD && d[iB] <= epsilonMargin) {
         contactpoint nearestContactPoint(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
         hardenNormal(nearestContactPoint,
