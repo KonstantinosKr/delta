@@ -7,6 +7,9 @@
 
 #include "physics.h"
 
+#include <algorithm>
+#include <cmath>
+
 iREAL delta::geometry::operators::physics::computeVolume(
 	std::vector<iREAL>& xCoordinates,
 	std::vector<iREAL>& yCoordinates,
@@ -98,20 +101,44 @@ void delta::geometry::operators::physics::computeInertia(
     euler[8] += simplex_zz (J, zero, a, b, c);
   }
 
-  mass = me;
-
-  /* A flat mesh - a floor made of one quad, a single triangle - encloses no
-   * volume, so the simplex integral above sums to zero. Dividing the first
-   * moments by it would produce 0/0 everywhere and the NaN would then spread
-   * through euler[] into every inertia component, into ParticleRecord, and from
-   * there into the torque integration, which poisons the body's position on the
-   * first contact.
-   *
-   * Such a body cannot rotate meaningfully anyway. Report a well-defined
-   * centroid (the mean of the vertices) and zero inertia, and leave it to the
-   * caller to treat it as infinite mass - which is what an obstacle is. */
-  if (!(me > 0.0))
+  /* Distinguish a flat (zero-volume) shell from a reversed-winding mesh: a
+   * negative signed volume used to fall into the same mass=0 branch and silently
+   * turn a reversed closed body into an immovable obstacle. Near-zero volume is
+   * the flat-mesh case; a genuinely negative signed volume is normalized by
+   * flipping the signed integrals so the body keeps positive mass and inertia
+   * (inward-wound container shells are common and have negative signed volume).
+   */
+  /* Tolerance follows the mesh extent, not its distance from the origin, so a
+   * small body far from the origin is not mistaken for a flat shell. */
+  iREAL lo[3] = {0.0, 0.0, 0.0};
+  iREAL hi[3] = {0.0, 0.0, 0.0};
+  const std::size_t nPoints = std::min(xCoordinates.size(),
+      std::min(yCoordinates.size(), zCoordinates.size()));
+  for (std::size_t v = 0; v < nPoints; ++v)
   {
+    const iREAL p[3] = {xCoordinates[v], yCoordinates[v], zCoordinates[v]};
+    for (int d = 0; d < 3; ++d)
+    {
+      if (v == 0) {lo[d] = hi[d] = p[d];}
+      else {lo[d] = std::min(lo[d], p[d]); hi[d] = std::max(hi[d], p[d]);}
+    }
+  }
+  iREAL span = 0.0;
+  for (int d = 0; d < 3; ++d) span = std::max(span, hi[d] - lo[d]);
+  const iREAL volumeTol = 1e-12 * rho * span * span * span;
+
+  if (std::fabs(me) <= volumeTol)
+  {
+    /* A flat mesh - a floor made of one quad, a single triangle - encloses no
+     * volume, so the simplex integral above sums to zero. Dividing the first
+     * moments by it would produce 0/0 everywhere and the NaN would then spread
+     * through euler[] into every inertia component, into ParticleRecord, and from
+     * there into the torque integration, which poisons the body's position on the
+     * first contact.
+     *
+     * Such a body cannot rotate meaningfully anyway. Report a well-defined
+     * centroid (the mean of the vertices) and zero inertia, and leave it to the
+     * caller to treat it as infinite mass - which is what an obstacle is. */
     mass = 0.0;
     center[0] = center[1] = center[2] = 0.0;
     for (std::size_t v = 0; v < xCoordinates.size(); ++v)
@@ -127,6 +154,17 @@ void delta::geometry::operators::physics::computeInertia(
     for (int k = 0; k < 9; ++k) inertia[k] = 0.0;
     return;
   }
+
+  if (me < 0.0)
+  {
+    me = -me;
+    sx = -sx;
+    sy = -sy;
+    sz = -sz;
+    for (int k = 0; k < 9; ++k) euler[k] = -euler[k];
+  }
+
+  mass = me;
 
   //printf("mass:%f\n", mass);
 //#ifdef STATS
@@ -182,7 +220,7 @@ iREAL delta::geometry::operators::physics::computeMass(
   zero[1] = 0;
   zero[2] = 0;
 
-  int rho= int(delta::geometry::material::materialToDensitymap.find(material)->second);
+  const iREAL rho = delta::geometry::material::materialToDensitymap.find(material)->second;
 
   for (unsigned i=0;i<xCoordinates.size(); i+=3)
   {
@@ -202,7 +240,7 @@ iREAL delta::geometry::operators::physics::computeMass(
     me += simplex_1 (J, zero, a, b, c);
   }
 
-  return me;
+  return (me < 0.0) ? -me : me;
 }
 
 void delta::geometry::operators::physics::computeInverseInertia(
@@ -217,10 +255,20 @@ void delta::geometry::operators::physics::computeInverseInertia(
   for (int j = 0; j < 9; j++)
   {
     a[j] = inertia[j];
+    x[j] = 0.0;  /* INVERT leaves x untouched when det == 0 */
   }
 
   INVERT (a, x, det);
-	//INVERT (inertia, inverse, det);
+
+  /* A singular inertia tensor (e.g. a flat/zero-volume shell) has no inverse;
+   * use the zero matrix rather than copying uninitialised stack values. */
+  if (det == 0.0 || !std::isfinite(det))
+  {
+    for (int j = 0; j < 9; j++)
+    {
+      x[j] = 0.0;
+    }
+  }
 
   //zero inverse because it is an object
   if(isObject)

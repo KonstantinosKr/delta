@@ -22,6 +22,51 @@
 #include <vector>
 #include <cmath>
 
+namespace {
+
+/* Keep the orientation matrix on SO(3): re-orthonormalise its columns after
+ * every expmap update. The matrix is stored column-major (index = 3*col+row),
+ * and setting the third column from c0 x c1 also fixes the determinant at +1.
+ * This avoids switching the state to a quaternion, which would require
+ * changing ParticleRecord and every consumer of _orientation. */
+void orthonormalizeRotation(iREAL R[9])
+{
+  iREAL c0[3] = {R[0], R[1], R[2]};
+  iREAL c1[3] = {R[3], R[4], R[5]};
+
+  const iREAL n0 = std::sqrt(c0[0]*c0[0] + c0[1]*c0[1] + c0[2]*c0[2]);
+  if (!(n0 > 0.0))
+  {
+    const iREAL I[9] = {1,0,0, 0,1,0, 0,0,1};
+    for (int k = 0; k < 9; ++k) R[k] = I[k];
+    return;
+  }
+  for (int d = 0; d < 3; ++d) c0[d] /= n0;
+
+  const iREAL d01 = c0[0]*c1[0] + c0[1]*c1[1] + c0[2]*c1[2];
+  for (int d = 0; d < 3; ++d) c1[d] -= d01 * c0[d];
+  const iREAL n1 = std::sqrt(c1[0]*c1[0] + c1[1]*c1[1] + c1[2]*c1[2]);
+  if (!(n1 > 0.0))
+  {
+    const iREAL I[9] = {1,0,0, 0,1,0, 0,0,1};
+    for (int k = 0; k < 9; ++k) R[k] = I[k];
+    return;
+  }
+  for (int d = 0; d < 3; ++d) c1[d] /= n1;
+
+  const iREAL c2[3] = {
+    c0[1]*c1[2] - c0[2]*c1[1],
+    c0[2]*c1[0] - c0[0]*c1[2],
+    c0[0]*c1[1] - c0[1]*c1[0]
+  };
+
+  R[0] = c0[0]; R[1] = c0[1]; R[2] = c0[2];
+  R[3] = c1[0]; R[4] = c1[1]; R[5] = c1[2];
+  R[6] = c2[0]; R[7] = c2[1]; R[8] = c2[2];
+}
+
+}  // namespace
+
 /* vectorizable exponential map */
 void expmap (iREAL Omega1, iREAL Omega2, iREAL Omega3,
                 iREAL &Lambda1, iREAL &Lambda2, iREAL &Lambda3,
@@ -130,6 +175,8 @@ void expmap (iREAL Omega1, iREAL Omega2, iREAL Omega3,
   rotation[6] = rot0[0]*DL[6]+rot0[3]*DL[7]+rot0[6]*DL[8];
   rotation[7] = rot0[1]*DL[6]+rot0[4]*DL[7]+rot0[7]*DL[8];
   rotation[8] = rot0[2]*DL[6]+rot0[5]*DL[7]+rot0[8]*DL[8];
+
+  orthonormalizeRotation(rotation);
 
   //NVMUL (rotation, refAngular, angular);
   angular[0] = rotation[0]*refAngular[0]+rotation[3]*refAngular[1]+rotation[6]*refAngular[2];
