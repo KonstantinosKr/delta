@@ -234,6 +234,8 @@ void delta::core::parallel::DemAmrexEngine::initFrom(
   _hMin = 0.0;
   _bodies.clear();
   _hierarchyPairs.clear();
+  _dtControllerSeeded = false;
+  _dtController = DtController(_config.dtState);
   _minReach = std::numeric_limits<iREAL>::max();
   _maxHalo = 0.0;
 
@@ -430,11 +432,23 @@ long long delta::core::parallel::DemAmrexEngine::particleCount() const
   return static_cast<long long>(_pc->TotalNumberOfParticles(true, false));
 }
 
+void delta::core::parallel::DemAmrexEngine::seedDtController()
+{
+  if (!_config.dynamicDt || _dtControllerSeeded) {return;}
+  DtState state = _config.dtState;
+  /* Align the controller with the actual current step; the caller may pass a
+   * dt different from the config default on its first step. */
+  if (_currentDt > 0.0) {state.dt = _currentDt;}
+  _dtController.setState(state);
+  _dtControllerSeeded = true;
+}
+
 void delta::core::parallel::DemAmrexEngine::step(iREAL dt, const std::array<iREAL, 3>& gravity)
 {
   /* With the chapter-7 controller the engine owns the step: the first call seeds
    * it with the caller's dt, later calls use the decision of the last pass. */
   if (_config.dynamicDt && _currentDt <= 0.0) {_currentDt = dt;}
+  if (_config.dynamicDt) {seedDtController();}
   const iREAL useDt = (_config.dynamicDt && _currentDt > 0.0) ? _currentDt : dt;
   _lastDt = useDt;
 
@@ -444,6 +458,10 @@ void delta::core::parallel::DemAmrexEngine::step(iREAL dt, const std::array<iREA
 
 void delta::core::parallel::DemAmrexEngine::detectAndDeriveForces(iREAL dt)
 {
+  if (_config.dynamicDt) {
+    if (_currentDt <= 0.0) {_currentDt = dt;}
+    seedDtController();
+  }
   _pc->clearNeighbors();
   /* Redistribute() also rebuilds the neighbour machinery, so it has to happen
    * before the halo exchange: a particle that moved to another box would
@@ -663,7 +681,7 @@ void delta::core::parallel::DemAmrexEngine::forcePassByPairs(iREAL dt)
   const std::vector<std::pair<int, int> >& pairs = _hierarchy.candidatePairs();
   _bodies = bodies;
   _hierarchyPairs = pairs;
-  _hMin = (_hierarchy.stats().levels > 0) ? _hierarchy.cellEdge(_hierarchy.stats().levels - 1) : 0.0;
+  _hMin = _hierarchy.minCellEdge();
   for (std::size_t k = 0; k < pairs.size(); ++k)
   {
     const int ia = pairs[k].first;
@@ -788,7 +806,7 @@ void delta::core::parallel::DemAmrexEngine::forcePassByPairs(iREAL dt)
   applyForceCache(dt);
 
   if (_config.dynamicDt) {
-    _dtController.setState(_config.dtState);
+    seedDtController();
     _lastDtDecision = _dtController.update(_bodies, _hierarchyPairs, _hMin);
     _currentDt = _lastDtDecision.dtNext;
   }

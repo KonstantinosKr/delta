@@ -19,7 +19,8 @@ inline int powInt(int base, int exponent)
   return value;
 }
 
-/* Unnormalised gap between surfaces: negative when overlapping. */
+/* Unnormalised gap between surfaces: negative when overlapping. Uses the real
+ * bounding radius (thesis 6.3 reluctant criterion: radii sum, not halos). */
 inline iREAL pairGap(const GridBody& a, const GridBody& b)
 {
   const iREAL dx = b.pos[0] - a.pos[0];
@@ -28,13 +29,13 @@ inline iREAL pairGap(const GridBody& a, const GridBody& b)
   return std::sqrt(dx*dx + dy*dy + dz*dz) - 0.5 * (a.diameter + b.diameter);
 }
 
-/* A pair counts as "approaching" unless it is demonstrably moving apart. At
- * rest the dot product is exactly 0, and the strict test (v < 0) would then
- * never refine a static pile, collapsing reluctant to the mono-cell for every
- * scenario in this repo. Rest therefore counts as approaching. */
+/* Rest policy: at rest the gap is exactly 0 and the strict test would never
+ * refine a static pile, collapsing Reluctant to the mono-cell for every
+ * scenario in this repo. Rest therefore counts as approaching (v < eps), which
+ * is the documented deviation from the strict v_BA < 0 in SPEC 1. */
 constexpr iREAL kRestEps = 1.0e-12;
 
-inline bool nonSeparating(const GridBody& a, const GridBody& b)
+inline bool approachingOrRest(const GridBody& a, const GridBody& b)
 {
   const iREAL dx = a.pos[0] - b.pos[0];
   const iREAL dy = a.pos[1] - b.pos[1];
@@ -42,6 +43,7 @@ inline bool nonSeparating(const GridBody& a, const GridBody& b)
   const iREAL dvx = a.vel[0] - b.vel[0];
   const iREAL dvy = a.vel[1] - b.vel[1];
   const iREAL dvz = a.vel[2] - b.vel[2];
+  /* (v_B - v_A) . (c_B - c_A) = (v_A - v_B) . (c_A - c_B); closing < 0. */
   return (dvx*dx + dvy*dy + dvz*dz) < kRestEps;
 }
 
@@ -80,6 +82,22 @@ GridHierarchy::Cell GridHierarchy::cellOf(const Level& level,
   return cell;
 }
 
+void GridHierarchy::countRefinementDeltas(const std::vector<int>& levelOf)
+{
+  if (!_prevLevelOf.empty() && _prevLevelOf.size() == levelOf.size()) {
+    for (std::size_t b = 0; b < levelOf.size(); ++b) {
+      if (levelOf[b] > _prevLevelOf[b]) {++_stats.refinements;}
+      else if (levelOf[b] < _prevLevelOf[b]) {++_stats.coarsenings;}
+    }
+  } else {
+    /* First build (or a changed body set): count depth relative to mono-cell. */
+    for (std::size_t b = 0; b < levelOf.size(); ++b) {
+      if (levelOf[b] > 0) {++_stats.refinements;}
+    }
+  }
+  _prevLevelOf = levelOf;
+}
+
 void GridHierarchy::build(const std::vector<GridBody>& bodies,
                           const std::array<iREAL, 3>& lo,
                           const std::array<iREAL, 3>& hi,
@@ -89,33 +107,93 @@ void GridHierarchy::build(const std::vector<GridBody>& bodies,
   _pairs.clear();
   _stats = GridStats();
   _lo = lo;
+  _finestLevel = -1;
+  _minCellEdge = 0.0;
 
   iREAL extent = 0.0;
   for (int d = 0; d < 3; ++d) {extent = std::max(extent, hi[d] - lo[d]);}
   _h0 = (extent > 0.0) ? extent : 1.0;
-  _stats.levels = 1;
 
-  if (bodies.empty()) {return;}
+  if (bodies.empty()) {_prevLevelOf.clear(); return;}
 
-  if (_params.mode == HierarchyMode::Reluctant) {buildReluctant(bodies, maxReach);}
-  else                                    {buildAdaptive(bodies, maxReach);}
-}
-
-/* Every body sits at its natural level; a coarser body is inherited downwards
- * into the finer levels it is covered by (6.4.2 virtual particles). */
-void GridHierarchy::buildAdaptive(const std::vector<GridBody>& bodies, iREAL maxReach)
-{
   const int count = static_cast<int>(bodies.size());
   std::vector<int> levelOf(static_cast<std::size_t>(count), 0);
+
+  if (_params.mode == HierarchyMode::NoGrid) {
+    buildNoGrid(bodies);
+    return;
+  }
+
+  if (_params.mode == HierarchyMode::Regular) {
+    for (int b = 0; b < count; ++b) {
+      levelOf[b] = naturalLevel(bodies[b].diameter);
+    }
+    /* L_max is the level of the smallest body. */
+    iREAL smallest = bodies[0].diameter;
+    for (int b = 1; b < count; ++b) {
+      if (bodies[b].diameter < smallest) {smallest = bodies[b].diameter;}
+    }
+    const int lastLevel = naturalLevel(smallest);
+    collectPairs(bodies, levelOf, lastLevel, maxReach, true);
+    countRefinementDeltas(levelOf);
+    return;
+  }
+
   for (int b = 0; b < count; ++b) {levelOf[b] = naturalLevel(bodies[b].diameter);}
-  collectPairs(bodies, levelOf, _params.maxLevel, maxReach);
+
+  if (_params.mode == HierarchyMode::Reluctant) {
+    levelOf = buildReluctant(bodies, maxReach);
+    collectPairs(bodies, levelOf, _params.maxLevel, maxReach, false);
+    countRefinementDeltas(levelOf);
+    return;
+  }
+
+  int deepest = 0;
+  for (int b = 0; b < count; ++b) {deepest = std::max(deepest, levelOf[b]);}
+  collectPairs(bodies, levelOf, deepest, maxReach, false);
+  countRefinementDeltas(levelOf);
 }
 
-void GridHierarchy::buildReluctant(const std::vector<GridBody>& bodies, iREAL maxReach)
+void GridHierarchy::buildNoGrid(const std::vector<GridBody>& bodies)
 {
   const int count = static_cast<int>(bodies.size());
+  const long long raw = static_cast<long long>(count) * (count - 1) / 2;
+  _pairs.clear();
+  _pairs.reserve(static_cast<std::size_t>(raw));
+  for (int i = 0; i < count; ++i)
+    for (int j = i + 1; j < count; ++j)
+      _pairs.push_back(std::make_pair(i, j));
+
+  _stats.levels = 1;
+  _stats.cellsTotal = 1;
+  _stats.cellsOccupied = 1;
+  _stats.cells = 1;
+  _stats.rawPairs = static_cast<long>(raw);
+  _stats.uniquePairs = static_cast<long>(raw);
+  _finestLevel = 0;
+  _minCellEdge = _h0;
+
+  Level mono;
+  mono.level = 0;
+  mono.h = _h0;
+  mono.n = 1;
+  for (int b = 0; b < count; ++b) {mono.occupied[Cell{{0, 0, 0}}].push_back(b);}
+  _levels.push_back(mono);
+
+  std::vector<int> levelOf(static_cast<std::size_t>(count), 0);
+  countRefinementDeltas(levelOf);
+}
+
+/* Reluctant: all bodies start on the mono-cell and a cell is refined one level
+ * only when it holds >= minBodiesToRefine bodies that are approaching (rest
+ * counts as approaching, see approachingOrRest) within approachGap*h. */
+std::vector<int> GridHierarchy::buildReluctant(const std::vector<GridBody>& bodies,
+                                               iREAL maxReach)
+{
+  (void)maxReach;
+  const int count = static_cast<int>(bodies.size());
   std::vector<int> natural(static_cast<std::size_t>(count), 0);
-  std::vector<int> levelOf(static_cast<std::size_t>(count), 0);   /* all on the mono-cell */
+  std::vector<int> levelOf(static_cast<std::size_t>(count), 0);   /* mono-cell */
   for (int b = 0; b < count; ++b) {natural[b] = naturalLevel(bodies[b].diameter);}
 
   for (int level = 0; level < _params.maxLevel; ++level) {
@@ -124,8 +202,6 @@ void GridHierarchy::buildReluctant(const std::vector<GridBody>& bodies, iREAL ma
     current.h = cellEdge(level);
     current.n = powInt(_params.refineFactor, level);
 
-    /* Only the bodies that actually live on this level are candidates for
-     * refinement; inherited ones are already handled one level up. */
     std::map<Cell, std::vector<int> > real;
     for (int b = 0; b < count; ++b) {
       if (levelOf[b] != level) {continue;}
@@ -144,8 +220,9 @@ void GridHierarchy::buildReluctant(const std::vector<GridBody>& bodies, iREAL ma
       for (std::size_t k = 0; k < here.size(); ++k) {
         if (natural[here[k]] > level) {canRefine = true; break;}
       }
+      /* Only refinable cells that fail the approach test are "refused"; cells
+       * with too few bodies or already at their natural level are not counted. */
       if (!canRefine || static_cast<int>(here.size()) < _params.minBodiesToRefine) {
-        ++_stats.refused;
         continue;
       }
 
@@ -167,13 +244,13 @@ void GridHierarchy::buildReluctant(const std::vector<GridBody>& bodies, iREAL ma
                 const int b = other[ib];
                 if (a == b) {continue;}
                 if (neighbour == it->first && b < a) {continue;}   /* each pair once */
-                if (!nonSeparating(bodies[a], bodies[b])) {continue;}
+                if (!approachingOrRest(bodies[a], bodies[b])) {continue;}
                 if (pairGap(bodies[a], bodies[b]) >= _params.approachGap * current.h) {continue;}
                 refine = true;
               }
           }
 
-      if (!refine) {++_stats.refused; continue;}
+      if (!refine) {++_stats.cellsRefused; continue;}
       refined.push_back(it->first);
     }
 
@@ -190,24 +267,24 @@ void GridHierarchy::buildReluctant(const std::vector<GridBody>& bodies, iREAL ma
     }
   }
 
-  collectPairs(bodies, levelOf, _params.maxLevel, maxReach);
+  _stats.refused = _stats.cellsRefused;
+  return levelOf;
 }
 
 /*
- * Shared pair generation. A level's body set is every body that lives on that
- * level or coarser (coarse bodies are inherited downwards), binned at the
- * level's own resolution; pairs come from the 3^3 stencil and are filtered by
- * reach, then deduplicated globally.
- *
- * Completeness: a pair whose two bodies live on different levels is found on
- * the finer of the two, because the coarser body is present there. A pair on
- * the same level is found there. Nothing is lost by not putting a fine body on
- * a coarser level, which is what makes the search local.
+ * Shared pair generation. Active cells are those holding a real body of this
+ * level; a coarser body is inherited (virtual link) into every active cell at
+ * this level whose parent cell overlaps the coarse body's AABB (6.4.2). Pairs
+ * are real-vs-real over the same cell plus forward half-stencil, and
+ * real-vs-virtual inside the cell that inherited the virtual body, filtered by
+ * pair reach and deduplicated globally. A pair is found at the level of its
+ * finest member, so no level-0 claim is needed.
  */
 void GridHierarchy::collectPairs(const std::vector<GridBody>& bodies,
                                  const std::vector<int>& levelOf,
                                  int topLevel,
-                                 iREAL maxReach)
+                                 iREAL maxReach,
+                                 bool allLevels)
 {
   const int count = static_cast<int>(bodies.size());
   int deepest = 0;
@@ -223,54 +300,144 @@ void GridHierarchy::collectPairs(const std::vector<GridBody>& bodies,
     current.h = cellEdge(level);
     current.n = powInt(_params.refineFactor, level);
 
+    std::map<Cell, std::vector<int> > real;
     for (int b = 0; b < count; ++b) {
-      if (levelOf[b] > level) {continue;}     /* finer bodies are not inherited up */
-      current.occupied[cellOf(current, bodies[b].pos)].push_back(b);
+      if (levelOf[b] == level) {real[cellOf(current, bodies[b].pos)].push_back(b);}
     }
-    if (current.occupied.empty()) {continue;}
+    if (real.empty() && !allLevels) {continue;}
+
+    /* Map parent cells at level-1 to their active children at this level. */
+    std::map<Cell, std::vector<Cell> > childrenOfParent;
+    for (std::map<Cell, std::vector<int> >::const_iterator it = real.begin();
+         it != real.end(); ++it) {
+      const Cell parent = {{it->first[0] / _params.refineFactor,
+                            it->first[1] / _params.refineFactor,
+                            it->first[2] / _params.refineFactor}};
+      childrenOfParent[parent].push_back(it->first);
+    }
+
+    std::map<Cell, std::vector<int> > virt;
+    if (level > 0 && !childrenOfParent.empty()) {
+      const int refinement = powInt(_params.refineFactor, level - 1);
+      const iREAL parentH = cellEdge(level - 1);
+      for (int b = 0; b < count; ++b) {
+        if (levelOf[b] >= level) {continue;}
+        /* Conservative virtual inheritance: expand the coarse body AABB by the
+         * pair reach so a fine partner in the parent cell is never missed when
+         * its own radius bridges a parent boundary (SPEC 1 real-radius AABB). */
+        const iREAL half = 0.5 * bodies[b].diameter + (maxReach > 0.0 ? maxReach : 0.0);
+        int pLo[3] = {0, 0, 0};
+        int pHi[3] = {0, 0, 0};
+        for (int d = 0; d < 3; ++d) {
+          const iREAL a0 = bodies[b].pos[d] - half;
+          const iREAL a1 = bodies[b].pos[d] + half;
+          int i0 = static_cast<int>(std::floor((a0 - _lo[d]) / parentH));
+          int i1 = static_cast<int>(std::floor((a1 - _lo[d]) / parentH));
+          if (i0 < 0) {i0 = 0;}
+          if (i1 < 0) {i1 = 0;}
+          if (i0 > refinement - 1) {i0 = refinement - 1;}
+          if (i1 > refinement - 1) {i1 = refinement - 1;}
+          pLo[d] = i0;
+          pHi[d] = i1;
+        }
+        for (int px = pLo[0]; px <= pHi[0]; ++px)
+          for (int py = pLo[1]; py <= pHi[1]; ++py)
+            for (int pz = pLo[2]; pz <= pHi[2]; ++pz) {
+              const Cell parent = {{px, py, pz}};
+              const std::map<Cell, std::vector<Cell> >::const_iterator found =
+                  childrenOfParent.find(parent);
+              if (found == childrenOfParent.end()) {continue;}
+              for (std::size_t c = 0; c < found->second.size(); ++c) {
+                virt[found->second[c]].push_back(b);
+                ++_stats.virtualLinks;
+              }
+            }
+      }
+    }
 
     current.stencil = static_cast<int>(std::ceil(maxReach / current.h));
     if (current.stencil < 1) {current.stencil = 1;}
     if (current.stencil > current.n) {current.stencil = current.n;}
 
-    for (std::map<Cell, std::vector<int> >::const_iterator it = current.occupied.begin();
-         it != current.occupied.end(); ++it) {
-      for (int dx = -current.stencil; dx <= current.stencil; ++dx)
-        for (int dy = -current.stencil; dy <= current.stencil; ++dy)
-          for (int dz = -current.stencil; dz <= current.stencil; ++dz) {
+    auto consider = [&](int i, int j) {
+      if (i == j) {return;}
+      ++_stats.rawPairs;
+      const GridBody& bodyA = bodies[static_cast<std::size_t>(i)];
+      const GridBody& bodyB = bodies[static_cast<std::size_t>(j)];
+      const iREAL reach = bodyA.reach + bodyB.reach;
+      const iREAL distance2 = sqr(bodyA.pos[0] - bodyB.pos[0]) +
+                              sqr(bodyA.pos[1] - bodyB.pos[1]) +
+                              sqr(bodyA.pos[2] - bodyB.pos[2]);
+      if (distance2 > reach * reach) {return;}
+      unique.insert(i < j ? std::make_pair(i, j) : std::make_pair(j, i));
+    };
+
+    /* Real-vs-real: same cell and the forward half-stencil (each unordered
+     * cell pair is visited once; zero offset pairs each unordered body pair
+     * once as well). */
+    const int s = current.stencil;
+    for (std::map<Cell, std::vector<int> >::const_iterator it = real.begin();
+         it != real.end(); ++it) {
+      for (int dx = -s; dx <= s; ++dx)
+        for (int dy = -s; dy <= s; ++dy)
+          for (int dz = -s; dz <= s; ++dz) {
+            const bool forward = (dx > 0) ||
+                                 (dx == 0 && dy > 0) ||
+                                 (dx == 0 && dy == 0 && dz >= 0);
+            if (!forward) {continue;}
             const Cell neighbour = {{it->first[0] + dx, it->first[1] + dy, it->first[2] + dz}};
             const std::map<Cell, std::vector<int> >::const_iterator found =
-                current.occupied.find(neighbour);
-            if (found == current.occupied.end()) {continue;}
+                real.find(neighbour);
+            if (found == real.end()) {continue;}
             ++_stats.cellPairs;
-
-            for (std::size_t a = 0; a < it->second.size(); ++a)
-              for (std::size_t b = 0; b < found->second.size(); ++b) {
-                const int i = it->second[a];
-                const int j = found->second[b];
-                if (i == j) {continue;}
-                ++_stats.rawPairs;
-
-                const GridBody& bodyA = bodies[i];
-                const GridBody& bodyB = bodies[j];
-                const iREAL reach = bodyA.reach + bodyB.reach;
-                const iREAL distance2 = sqr(bodyA.pos[0] - bodyB.pos[0]) +
-                                        sqr(bodyA.pos[1] - bodyB.pos[1]) +
-                                        sqr(bodyA.pos[2] - bodyB.pos[2]);
-                if (distance2 > reach * reach) {continue;}
-                unique.insert(i < j ? std::make_pair(i, j) : std::make_pair(j, i));
-              }
+            if (dx == 0 && dy == 0 && dz == 0) {
+              const std::vector<int>& here = it->second;
+              for (std::size_t a = 0; a < here.size(); ++a)
+                for (std::size_t b = a + 1; b < here.size(); ++b) {
+                  consider(here[a], here[b]);
+                }
+            } else {
+              const std::vector<int>& lhs = it->second;
+              const std::vector<int>& rhs = found->second;
+              for (std::size_t a = 0; a < lhs.size(); ++a)
+                for (std::size_t b = 0; b < rhs.size(); ++b) {
+                  consider(lhs[a], rhs[b]);
+                }
+            }
           }
     }
 
+    /* Real-vs-virtual: the virtual body is compared with the real occupants of
+     * the cell that inherited it. */
+    for (std::map<Cell, std::vector<int> >::const_iterator it = virt.begin();
+         it != virt.end(); ++it) {
+      const std::map<Cell, std::vector<int> >::const_iterator found =
+          real.find(it->first);
+      if (found == real.end()) {continue;}
+      ++_stats.cellPairs;
+      const std::vector<int>& reals = found->second;
+      const std::vector<int>& virtuals = it->second;
+      for (std::size_t a = 0; a < reals.size(); ++a)
+        for (std::size_t b = 0; b < virtuals.size(); ++b) {
+          consider(reals[a], virtuals[b]);
+        }
+    }
+
     ++created;
-    _stats.cells += static_cast<long>(current.occupied.size());
+    _stats.cellsOccupied += static_cast<long>(real.size());
+    _stats.cellsTotal += allLevels ? static_cast<long>(powInt(current.n, 3))
+                                   : static_cast<long>(real.size());
+    current.occupied = real;
     _levels.push_back(current);
+    if (level > _finestLevel) {_finestLevel = level;}
+    if (_minCellEdge <= 0.0 || current.h < _minCellEdge) {_minCellEdge = current.h;}
   }
 
   _stats.levels = created;
+  _stats.cells = _stats.cellsOccupied;
   _pairs.assign(unique.begin(), unique.end());
   _stats.uniquePairs = static_cast<long>(_pairs.size());
+  _stats.refused = _stats.cellsRefused;
 }
 
     }

@@ -4,18 +4,20 @@
  *
  * What it does: pick a cell edge per level (h_L = h0 / refine^L), give every
  * body the deepest level that still resolves it (naturalLevel), and let a level
- * exist cells only where a body of that level or deeper sits. Bodies of coarser
- * levels are inherited downwards -- a coarse body occupies the fine cells it
- * overlaps -- which is the "virtual particle" of 6.4.2. Candidate pairs come
- * from the 3^3 neighbourhood of each occupied cell at every level, then a reach
- * test, then deduplicated.
+ * exist cells only where a body of that level sits. Bodies of coarser levels
+ * are inherited downwards as virtual links (6.4.2) -- a coarse body appears in
+ * the active child cells whose parent cell overlaps its AABB. Candidate pairs
+ * are real-vs-real (same cell plus the forward 13-offset half-stencil) and
+ * real-vs-virtual within the cell that inherited the coarse body, filtered by
+ * the pair reach and deduplicated.
  *
- * Why the level-0 grid alone is already complete: every body has nat >= 0, so
- * every body is present on level 0, and the stencil radius there is
- * ceil(maxReach / h0) >= 1. Finer levels only make the search local; they can
- * never find a pair level 0 would miss. That is what makes this safe to use as
- * a *replacement* for AMReX's neighbour list on a single rank, and why the
- * grid_modes test can demand an identical pair set.
+ * Four morphologies live here (thesis 6.3):
+ *   NoGrid    one mono-cell, all N(N-1)/2 pairs (the oracle);
+ *   Regular   full levels 0..L_max with downward virtual inheritance;
+ *   Adaptive  only active levels/cells, same virtual inheritance;
+ *   Reluctant adaptive refinement gated on approaching pairs (chapter 7).
+ * The AMReX engine still uses its uniform neighbour list for NoGrid/Regular;
+ * see the contract-mismatch note in DemAmrexEngine.h.
  *
  * shortcut: single rank only. AMReX's neighbour list does the cross-rank ghost
  * exchange for the other modes; a hierarchy pair has no notion of a remote
@@ -48,10 +50,14 @@ struct GridBody
 };
 
 /* Adaptive: every body sits as deep as its size allows (6.3).
+ * Regular: uniform full levels 0..L_max with virtual inheritance.
+ * NoGrid: mono-cell oracle, all pairs.
  * Reluctant: everything starts on the mono-cell and a cell is refined only when
  * it holds >= 2 bodies that are approaching (ch. 7), so h_min stays large. */
 enum class HierarchyMode
 {
+  NoGrid,
+  Regular,
   Adaptive,
   Reluctant
 };
@@ -69,11 +75,17 @@ struct GridParams
 struct GridStats
 {
   int  levels        = 0;
-  long cells         = 0;    /* occupied cells over all levels */
-  long refused       = 0;    /* reluctant: cells left coarse on purpose */
-  long cellPairs     = 0;    /* neighbour lookups performed */
-  long rawPairs      = 0;    /* before dedup */
+  long cells         = 0;    /* alias of cellsOccupied (kept for callers) */
+  long refused       = 0;    /* alias of cellsRefused (kept for callers) */
+  long cellPairs     = 0;    /* neighbour lookups performed (cell_pair_checks) */
+  long rawPairs      = 0;    /* pair reach checks before dedup */
   long uniquePairs   = 0;
+  long virtualLinks  = 0;    /* coarse body -> active finer cell inheritances */
+  long cellsTotal    = 0;    /* created cells over all existing levels */
+  long cellsOccupied = 0;    /* created cells holding a real body */
+  long refinements   = 0;    /* bodies/levels moved deeper vs previous build */
+  long coarsenings   = 0;    /* bodies/levels moved shallower vs previous build */
+  long cellsRefused  = 0;    /* reluctant: refinable cells failing approach */
 };
 
 class GridHierarchy
@@ -81,7 +93,8 @@ class GridHierarchy
 public:
   explicit GridHierarchy(const GridParams& params = GridParams());
 
-  /* Builds the levels for these bodies over the given domain. */
+  /* Builds the levels for these bodies over the given domain. maxReach is the
+   * pair reach: max over body pairs of (a.reach + b.reach). */
   void build(const std::vector<GridBody>& bodies,
              const std::array<iREAL, 3>& lo,
              const std::array<iREAL, 3>& hi,
@@ -95,6 +108,11 @@ public:
 
   const GridStats& stats() const { return _stats; }
   iREAL cellEdge(int level) const;
+
+  /* Actual deepest created level (-1 when no level was created) and the
+   * smallest cell edge among created levels (0 when none). */
+  int finestLevel() const { return _finestLevel; }
+  iREAL minCellEdge() const { return _minCellEdge; }
 
 private:
   using Cell = std::array<int, 3>;
@@ -110,12 +128,14 @@ private:
 
   Cell cellOf(const Level& level, const std::array<iREAL, 3>& pos) const;
 
-  void buildAdaptive(const std::vector<GridBody>& bodies, iREAL maxReach);
-  void buildReluctant(const std::vector<GridBody>& bodies, iREAL maxReach);
+  void buildNoGrid(const std::vector<GridBody>& bodies);
+  std::vector<int> buildReluctant(const std::vector<GridBody>& bodies, iREAL maxReach);
   void collectPairs(const std::vector<GridBody>& bodies,
                     const std::vector<int>& levelOf,
                     int topLevel,
-                    iREAL maxReach);
+                    iREAL maxReach,
+                    bool allLevels);
+  void countRefinementDeltas(const std::vector<int>& levelOf);
 
   GridParams _params;
   std::array<iREAL, 3> _lo{{0.0, 0.0, 0.0}};
@@ -123,6 +143,9 @@ private:
   std::vector<Level> _levels;
   std::vector<std::pair<int, int> > _pairs;
   GridStats _stats;
+  std::vector<int> _prevLevelOf;
+  int _finestLevel = -1;
+  iREAL _minCellEdge = 0.0;
 };
 
     }

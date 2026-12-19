@@ -61,6 +61,30 @@ DtState baseState()
 
 int main()
 {
+  // ---- 0. SPEC-aligned defaults ---------------------------------------
+  {
+    const DtState defaults;
+    CHECK(std::fabs(defaults.dtMin - 1.0e-4) < 1e-15);
+    CHECK(std::fabs(defaults.dtMax - 1.0e-2) < 1e-15);
+    CHECK(std::fabs(defaults.inc - 1.1) < 1e-15);
+    CHECK(defaults.dynamic);
+  }
+
+  // ---- 0b. gap uses the halo reach consistently -------------------------
+  {
+    std::vector<GridBody> bodies;
+    GridBody a = body(0.0, 1.0, 0.1);
+    GridBody b = body(0.111, -1.0, 0.1);
+    a.reach = 0.055;   // 0.5*diameter + halo epsilon
+    b.reach = 0.055;
+    bodies.push_back(a);
+    bodies.push_back(b);
+    DtController controller(baseState());
+    iREAL normalVelocity = 0.0, gap = 0.0;
+    controller.stateOf(bodies[0], bodies[1], normalVelocity, gap);
+    CHECK(std::fabs(gap - 1.0e-3) < 1e-12);
+  }
+
   // ---- 1. closing with a positive gap is critical, and the bound is tight ---
   {
     std::vector<GridBody> bodies;
@@ -149,7 +173,23 @@ int main()
     CHECK(decision.criticalPairs == 0);
   }
 
+  // ---- 6. repeated updates compound dt (no per-call state reset) --------
+  {
+    std::vector<GridBody> bodies;
+    bodies.push_back(body(0.0, 0.0));
+    bodies.push_back(body(1.0, 0.0));
+    std::vector<std::pair<int, int> > pairs;
+    DtState state = baseState();
+    state.dt = 1.0e-5;
+    state.dtMin = 1.0e-7;
+    state.dtMax = 1.0e-3;
+    DtController controller(state);
+    CHECK(std::fabs(controller.update(bodies, pairs, 1.0).dtNext - 1.1e-5) < 1e-12);
+    CHECK(std::fabs(controller.update(bodies, pairs, 1.0).dtNext - 1.21e-5) < 1e-12);
+    CHECK(std::fabs(controller.update(bodies, pairs, 1.0).dtNext - 1.331e-5) < 1e-12);
+  }
+
   std::printf("delta_dt_controller_test OK: gap bound, overlap guard, tunnel rule, "
-              "growth cap, separation\n");
+              "growth cap, separation, defaults, compounding\n");
   return 0;
 }
