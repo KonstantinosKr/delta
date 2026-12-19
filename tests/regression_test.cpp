@@ -12,6 +12,8 @@
  *   L8  Object::getNumberOfTriangles() null-derefs a meshless body
  *   I1  readPartGeometry null-derefs Assimp's scene for a missing mesh file
  *   I2  readmbfcp dropped every body's VELOCITY/FORCES and the material block
+ *   S1  Mesh::scaleXYZ double-subtracted the centroid, displacing it by (1-s)*c
+ *   S2  granulate lattice: unique ids, valid mass/rad, mesh follows the lift
  *
  * Run: ctest --test-dir build  (or ./build/delta_regression_test)
  * CHECK() rather than assert() because the default build is Release (-DNDEBUG).
@@ -179,6 +181,65 @@ int main() {
       for (int d = 0; d < 3; ++d) {
         CHECK(std::isfinite(lo[d]) && std::isfinite(hi[d]) && lo[d] <= hi[d]);
       }
+    }
+  }
+
+  // ---- scaleXYZ scales about the centroid; the centroid stays fixed -----
+  {
+    // Asymmetric tetra-ish vertex set so the centroid is not at the origin.
+    std::vector<iREAL> xs = {{1.0, 3.0, 1.0, 1.0}};
+    std::vector<iREAL> ys = {{1.0, 1.0, 3.0, 1.0}};
+    std::vector<iREAL> zs = {{1.0, 1.0, 1.0, 3.0}};
+    delta::geometry::mesh::Mesh m(xs, ys, zs);
+
+    iREAL before[3];
+    m.computeCenterOfGeometry(before);
+
+    m.scaleXYZ(2.0);
+    iREAL after[3];
+    m.computeCenterOfGeometry(after);
+    for (int d = 0; d < 3; ++d) CHECK(close(after[d], before[d], 1e-9));
+
+    // v -> s*(v-c)+c: the vertex that was at (3,1,1) must move outwards.
+    auto hi = m.getBoundaryMaxVertex();
+    for (int d = 0; d < 3; ++d)
+      CHECK(close(hi[d], 2.0 * 3.0 - before[d], 1e-9));
+
+    // Scaling back down must also keep the centroid fixed.
+    m.scaleXYZ(0.5);
+    iREAL again[3];
+    m.computeCenterOfGeometry(again);
+    for (int d = 0; d < 3; ++d) CHECK(close(again[d], before[d], 1e-9));
+  }
+
+  // ---- granulate lattice: unique ids, valid mass/rad, mesh follows lift --
+  {
+    std::vector<delta::world::structure::Object> objects;
+    iREAL pos[3] = {0.0, 0.0, 0.0};
+    const iREAL spacing = 0.2 / 2.0;  // xzcuts == ycuts == 2
+    delta::world::configuration::uniformlyDistributedTotalMass(
+        objects, pos, 2, 2, 0.2, 0.05, 0.25, 0, 0.002, /*isSphereOrNone=*/false, 4);
+    CHECK(objects.size() == 4u);
+    std::set<int> ids;
+    for (auto& o : objects) {
+      CHECK(ids.insert(o.getGlobalParticleId()).second);
+      CHECK(o.getMass() > 0.0 && std::isfinite(o.getMass()));
+      CHECK(o.getRad() > 0.0 && o.getRad() <= spacing);
+
+      // After the lift setCentre moves the mesh with the object, so the mesh
+      // vertex mean must sit at the (lifted) object centre.
+      delta::geometry::mesh::Mesh mesh = o.getMesh();
+      std::vector<iREAL> xs = mesh.getXCoordinatesAsVector();
+      std::vector<iREAL> ys = mesh.getYCoordinatesAsVector();
+      std::vector<iREAL> zs = mesh.getZCoordinatesAsVector();
+      CHECK(!xs.empty());
+      iREAL mean[3] = {0.0, 0.0, 0.0};
+      for (std::size_t k = 0; k < xs.size(); ++k) {
+        mean[0] += xs[k]; mean[1] += ys[k]; mean[2] += zs[k];
+      }
+      auto centre = o.getCentre();
+      for (int d = 0; d < 3; ++d)
+        CHECK(std::abs(mean[d] / xs.size() - centre[d]) < 1e-6);
     }
   }
 

@@ -29,9 +29,10 @@ static void printUsage(const char* program)
 		  << "  --mode nogrid|regular|adaptive|reluctant\n"
 		  << "                           AMReX broadphase grid (default nogrid; amrex only)\n"
 		  << "  --dt-source fixed|grid  fixed meta.dt or chapter-7 controller (default fixed)\n"
-		  << "  --scenario auto|diagonal\n"
+		  << "  --scenario auto|diagonal|two-particles-crash-diagonal\n"
 		  << "                           auto: hopper.mbfcp if present else 10^3 sphere pile;\n"
-		  << "                           diagonal: thesis 7.3 two-body diagonal collision\n"
+		  << "                           diagonal: thesis 7.3 two-body diagonal collision;\n"
+		  << "                           two-particles-crash-diagonal: accepted alias of diagonal\n"
 		  << "  --apply-scenario-contact\n"
 		  << "                           use the contact law declared by hopper.mbfcp\n"
 		  << "  -h, --help              print this help and exit\n";
@@ -171,7 +172,7 @@ int main(int argc, const char *argv[]) {
 	   scenarioName != "two-particles-crash-diagonal")
 	{
 		std::cerr << "unknown --scenario '" << scenarioName
-				  << "' (auto|diagonal)" << std::endl;
+				  << "' (auto|diagonal|two-particles-crash-diagonal)" << std::endl;
 		return 2;
 	}
 

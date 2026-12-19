@@ -10,8 +10,8 @@
  *   - penalty() emits a valid normal at zero distance
  *   - a zero-depth approaching contact can still push through the force path
  *
- * Not wired into CMakeLists (scope forbids editing it), so this is a direct
- * suite; CHECK() is used because Release builds define -DNDEBUG.
+ * Wired into CMakeLists as delta_narrowphase_test (ctest name: narrowphase);
+ * CHECK() is used because Release builds define -DNDEBUG.
  */
 
 #include <algorithm>

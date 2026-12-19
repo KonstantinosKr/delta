@@ -282,7 +282,9 @@ void delta::core::io::writePVD(const std::string& path, const std::string& name)
   std::vector<std::pair<int, std::string> > frames;
 
   glob_t matches;
-  if (glob((path + prefix + "*" + suffix).c_str(), 0, nullptr, &matches) == 0) {
+  const int globStatus = glob((path + prefix + "*" + suffix).c_str(), 0, nullptr, &matches);
+  /* globfree is safe to call even when glob() returned GLOB_NOMATCH. */
+  if (globStatus == 0) {
     for (size_t i = 0; i < matches.gl_pathc; ++i) {
       std::string full(matches.gl_pathv[i]);
       if (full.size() < path.size() + prefix.size() + suffix.size()) continue;
@@ -291,8 +293,8 @@ void delta::core::io::writePVD(const std::string& path, const std::string& name)
                                        base.size() - prefix.size() - suffix.size());
       frames.push_back(std::make_pair(std::atoi(digits.c_str()), base));
     }
-    globfree(&matches);
   }
+  globfree(&matches);
 
   std::sort(frames.begin(), frames.end());
 

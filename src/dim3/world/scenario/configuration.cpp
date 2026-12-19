@@ -336,6 +336,11 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
   delta::geometry::material::MaterialType material = objects[0].getMaterial();
   const iREAL radius = equivalentSphereRadius(totalMass, objects.size(), material);
 
+  /* NOTE: Object::setMesh(Mesh&) stores this raw pointer (_mesh = &mesh), it
+   * does not copy the mesh data. The meshes must therefore outlive the
+   * objects and must NOT be deleted here; ownership is shared by reference,
+   * which currently leaks once the objects die (Object::~Object is empty).
+   * Documented as a known limitation, not fixed by deletion. */
   std::vector<delta::geometry::mesh::Mesh*> meshes;
   iREAL reMassTotal = 0;
 
@@ -393,6 +398,11 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
   delta::geometry::material::MaterialType material = objects[0].getMaterial();
   const iREAL radius = equivalentSphereRadius(totalMass, objects.size(), material);
 
+  /* NOTE: Object::setMesh(Mesh&) stores this raw pointer (_mesh = &mesh), it
+   * does not copy the mesh data. The meshes must therefore outlive the
+   * objects and must NOT be deleted here; ownership is shared by reference,
+   * which currently leaks once the objects die (Object::~Object is empty).
+   * Documented as a known limitation, not fixed by deletion. */
   std::vector<delta::geometry::mesh::Mesh*> meshes;
   iREAL reMassTotal = 0;
 
@@ -496,6 +506,11 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
   iREAL maxdiam = baseRadius*2;
 
   std::vector<iREAL> rad;
+  /* NOTE: Object::setMesh(Mesh&) stores this raw pointer (_mesh = &mesh), it
+   * does not copy the mesh data. The meshes must therefore outlive the
+   * objects and must NOT be deleted here; ownership is shared by reference,
+   * which currently leaks once the objects die (Object::~Object is empty).
+   * Documented as a known limitation, not fixed by deletion. */
   std::vector<delta::geometry::mesh::Mesh*> meshes;
   iREAL reMassTotal = 0;
 
@@ -563,7 +578,12 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
    iREAL maxdiam = baseRadius*2;
 
    std::vector<iREAL> rad;
-   std::vector<delta::geometry::mesh::Mesh*> meshes;
+   /* NOTE: Object::setMesh(Mesh&) stores this raw pointer (_mesh = &mesh), it
+   * does not copy the mesh data. The meshes must therefore outlive the
+   * objects and must NOT be deleted here; ownership is shared by reference,
+   * which currently leaks once the objects die (Object::~Object is empty).
+   * Documented as a known limitation, not fixed by deletion. */
+  std::vector<delta::geometry::mesh::Mesh*> meshes;
    iREAL reMassTotal = 0;
 
    for(unsigned i=0; i<objects.size(); i++)

@@ -439,9 +439,11 @@ void delta::geometry::mesh::Mesh::moveMeshFromOriginToPosition(iREAL center[3])
 void delta::geometry::mesh::Mesh::scaleXYZ(
     iREAL scale)
 {
+  /* Scale about the centroid in place: operators::mesh::scaleXYZ already
+   * subtracts and re-adds `position`, so a pre-move here would subtract the
+   * centroid twice (v -> s*(v-2c)+c) and displace the centroid. */
   iREAL currentPosition[3] = {0,0,0};
   computeCenterOfGeometry(currentPosition);
-  delta::geometry::operators::mesh::moveMeshFromPositionToOrigin(_xCoordinates, _yCoordinates, _zCoordinates, currentPosition);
   delta::geometry::operators::mesh::scaleXYZ(_xCoordinates, _yCoordinates, _zCoordinates, scale, currentPosition);
 }
 

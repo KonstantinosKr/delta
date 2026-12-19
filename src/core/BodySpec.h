@@ -205,9 +205,20 @@ public:
     }
 
     delta::geometry::mesh::Mesh* mesh = nullptr;
+    /* A freshly read mesh has no owner; keep it alive until the Object takes
+     * the raw pointer, so an exception on the way there cannot leak it. */
+    std::unique_ptr<delta::geometry::mesh::Mesh> loaded;
     if (_shape == Mesh)
     {
-      mesh = meshPointer();
+      if (_mesh != nullptr)
+      {
+        mesh = _mesh;
+      }
+      else
+      {
+        loaded.reset(meshPointer());
+        mesh = loaded.get();
+      }
     }
 
     delta::world::structure::Object o =
@@ -218,6 +229,9 @@ public:
           : delta::world::structure::Object(
                 "mesh", _id, mesh, _centre, _material,
                 _obstacle, _friction, _convex, _epsilon, _velocity, _omega);
+    /* Object's mesh ctor stores the pointer, so it now owns the lifetime of
+     * the loaded mesh (Object does not free it in its destructor). */
+    loaded.release();
 
     if (_shape == Sphere)
     {
