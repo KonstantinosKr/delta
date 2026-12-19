@@ -125,6 +125,11 @@ inline std::unique_ptr<Backend> makeBackend(const std::string& name,
 {
 	if (name == "serial")
 	{
+		if (gridDt)
+		{
+			std::cerr << "--dt-source grid is only supported by the amrex backend; ignoring"
+					  << std::endl;
+		}
 		return std::unique_ptr<Backend>(new SerialBackend(std::move(particles), boundary, meta));
 	}
 	if (name == "amrex")

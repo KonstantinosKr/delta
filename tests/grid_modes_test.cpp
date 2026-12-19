@@ -196,7 +196,18 @@ int main(int argc, char** argv)
     GridParams ep; ep.mode = HierarchyMode::Adaptive;
     GridHierarchy empty(ep);
     empty.build(std::vector<GridBody>(), lo, hi, pairReach);
-    CHECK(empty.stats().levels == 0);
+    const GridStats& es = empty.stats();
+    CHECK(es.levels == 0);
+    CHECK(es.cellsTotal == 0);
+    CHECK(es.cellsOccupied == 0);
+    CHECK(es.cells == 0);
+    CHECK(es.virtualLinks == 0);
+    CHECK(es.cellPairs == 0);
+    CHECK(es.rawPairs == 0);
+    CHECK(es.uniquePairs == 0);
+    CHECK(es.refinements == 0);
+    CHECK(es.coarsenings == 0);
+    CHECK(es.cellsRefused == 0);
     CHECK(empty.finestLevel() == -1);
     CHECK(empty.minCellEdge() == 0.0);
     CHECK(empty.candidatePairs().empty());
@@ -225,6 +236,40 @@ int main(int argc, char** argv)
     ghSep.build(separating, lo, hi, 0.4);
     CHECK(ghSep.stats().cellsRefused == 1);
     CHECK(ghSep.stats().uniquePairs == 1);
+    /* Reluctant refused the only refinable cell: the grid stayed coarse. */
+    CHECK(ghSep.stats().finestLevel == 0);
+    CHECK(ghSep.stats().levels == 1);
+    const iREAL h0Sep = std::max(std::max(hi[0] - lo[0], hi[1] - lo[1]),
+                                 hi[2] - lo[2]);
+    CHECK(std::fabs(ghSep.stats().minCellEdge - h0Sep) < 1e-15);
+    /* Approaching bodies do refine past the mono-cell. */
+    CHECK(ghAp.stats().finestLevel > 0);
+  }
+
+  // ---- sequential builds on one member count build-to-build level moves ----
+  {
+    const std::array<iREAL, 3> lo = {{0.0, 0.0, 0.0}};
+    const std::array<iREAL, 3> hi = {{1.0, 1.0, 1.0}};
+    GridParams gp; gp.mode = HierarchyMode::Adaptive; gp.maxLevel = 4;
+    GridHierarchy gh(gp);
+
+    std::vector<GridBody> spread;
+    spread.push_back(makeBody(0.10, 0.10, 0.10, 0.1, 0.0, 0.0, 0.0));
+    spread.push_back(makeBody(0.90, 0.90, 0.90, 0.1, 0.0, 0.0, 0.0));
+    gh.build(spread, lo, hi, 0.2);
+    /* First build counts depth relative to the mono-cell: both at level 2. */
+    CHECK(gh.stats().refinements == 2);
+    CHECK(gh.stats().coarsenings == 0);
+
+    /* Rebuild on the same member: one body grows, dropping it to level 0,
+     * and both move so the rebuild uses fresh positions. */
+    std::vector<GridBody> moved;
+    moved.push_back(makeBody(0.30, 0.10, 0.10, 0.5, 0.0, 0.0, 0.0)); // level 0
+    moved.push_back(makeBody(0.90, 0.90, 0.90, 0.1, 0.0, 0.0, 0.0)); // level 2
+    gh.build(moved, lo, hi, 0.2);
+    CHECK(gh.stats().coarsenings == 1);
+    CHECK(gh.stats().refinements == 0);
+    CHECK(gh.stats().uniquePairs == 0); /* far apart, no reach pairs */
   }
 
   const iREAL epsilon = 0.005;
