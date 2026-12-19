@@ -89,8 +89,10 @@ namespace delta {
 		const int       particleB
 		);
 
-	  #pragma omp declare simd
-	  #pragma omp declare simd linear(xCoordinatesOfTriangleA:3) linear(yCoordinatesOfTriangleA:3) linear(zCoordinatesOfTriangleA:3) linear(xCoordinatesOfTriangleB:3) linear(yCoordinatesOfTriangleB:3) linear(zCoordinatesOfTriangleB:3) notinbranch
+	  /* Same lane layout as bfSolver: the call sites keep A fixed for the whole
+	   * inner loop and walk B in stride-3 triangles. Only the B pointers are
+	   * linear. */
+	  #pragma omp declare simd linear(xCoordinatesOfTriangleB:3) linear(yCoordinatesOfTriangleB:3) linear(zCoordinatesOfTriangleB:3) notinbranch
 	  extern void penaltySolver(
 		const iREAL   *xCoordinatesOfTriangleA,
 		const iREAL   *yCoordinatesOfTriangleA,

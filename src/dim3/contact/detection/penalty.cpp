@@ -32,10 +32,31 @@
 namespace {
   static std::vector<int> _numberOfNewtonIterations(MaxNumberOfNewtonIterations+1);
   static std::vector<std::vector<iREAL>> _errorGlobalTracker;
+
+  /* Reused per-thread scratch for the outer-triangle loops. Each thread only
+   * touches its own buffers and every inner iteration overwrites the slots it
+   * reads, so results stay deterministic while the heap allocations happen at
+   * most once per thread and partner mesh size. */
+  struct Scratch {
+    std::vector<iREAL> xPA, yPA, zPA, xPB, yPB, zPB, d;
+    std::unique_ptr<bool[]> failed;
+    int failedCapacity = 0;
+    void ensure(int n) {
+      if (static_cast<int>(xPA.size()) < n) {
+        xPA.resize(n); yPA.resize(n); zPA.resize(n);
+        xPB.resize(n); yPB.resize(n); zPB.resize(n); d.resize(n);
+      }
+      if (n > failedCapacity) {
+        failed.reset(new bool[n]);
+        failedCapacity = n;
+      }
+    }
+  };
+  thread_local Scratch threadScratch;
 }
 
 void delta::contact::detection::cleanPenaltyStatistics() {
-  #pragma omp simd
+  DELTA_OMP_SIMD
   for(int i=0; i<MaxNumberOfNewtonIterations+1; i++) {
     _numberOfNewtonIterations[i] = 0;
   }
@@ -70,15 +91,19 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penaltyStat
 {
   std::vector<contactpoint> result;
 
+  const int scratchSize = numberOfTrianglesOfGeometryB * 3 + 3;
+  threadScratch.ensure(scratchSize);
+  iREAL* xPA = threadScratch.xPA.data();
+  iREAL* yPA = threadScratch.yPA.data();
+  iREAL* zPA = threadScratch.zPA.data();
+  iREAL* xPB = threadScratch.xPB.data();
+  iREAL* yPB = threadScratch.yPB.data();
+  iREAL* zPB = threadScratch.zPB.data();
+  iREAL* d = threadScratch.d.data();
+
   std::vector<std::vector<iREAL>> v;
   for (int iA = 0; iA<numberOfTrianglesOfGeometryA*3; iA+=3)
   {
-    /* Heap, not 560 KB of stack: this runs inside a parallel region and the
-     * fixed [10000] bound was never checked against the partner mesh. */
-    const int scratch = numberOfTrianglesOfGeometryB * 3 + 3;
-    std::vector<iREAL> xPA(scratch), yPA(scratch), zPA(scratch);
-    std::vector<iREAL> xPB(scratch), yPB(scratch), zPB(scratch), d(scratch);
-    std::unique_ptr<bool[]> failed(new bool[scratch]());
     __attribute__ ((aligned(byteAlignment))) const iREAL MaxError = (epsilonA+epsilonB) / 16.0;
     #if defined(__INTEL_COMPILER)
       #pragma forceinline recursive
@@ -164,12 +189,16 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
   {
-    /* Heap, not 560 KB of stack: this runs inside a parallel region and the
-     * fixed [10000] bound was never checked against the partner mesh. */
-    const int scratch = numberOfTrianglesB + 3;
-    std::vector<iREAL> xPA(scratch), yPA(scratch), zPA(scratch);
-    std::vector<iREAL> xPB(scratch), yPB(scratch), zPB(scratch), d(scratch);
-    std::unique_ptr<bool[]> failed(new bool[scratch]());
+    const int scratchSize = numberOfTrianglesB + 3;
+    threadScratch.ensure(scratchSize);
+    iREAL* xPA = threadScratch.xPA.data();
+    iREAL* yPA = threadScratch.yPA.data();
+    iREAL* zPA = threadScratch.zPA.data();
+    iREAL* xPB = threadScratch.xPB.data();
+    iREAL* yPB = threadScratch.yPB.data();
+    iREAL* zPB = threadScratch.zPB.data();
+    iREAL* d = threadScratch.d.data();
+    bool* failed = threadScratch.failed.get();
 
     #if defined(__INTEL_COMPILER)
       #pragma forceinline recursive
@@ -217,7 +246,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
     int hits = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (d[iB] <= epsilonMargin) hits++;
+      hits += (d[iB] <= epsilonMargin);
     }
     nearestContactPoint.resize(hits);
 
@@ -251,7 +280,9 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
  * the penalised gradient satisfies |g| <= 1e-14 * s2 and all six simplex
  * constraints (-x0 <= 0, -x1 <= 0, x0+x1-1 <= 0, -x2 <= 0, -x3 <= 0,
  * x2+x3-1 <= 0) hold within 1e-15 slack, with s2 the mean squared edge length
- * of the two triangles. Index MaxNumberOfNewtonIterations of the iteration
+ * of the two triangles. Degenerate triangles (zero area, whose barycentric
+ * parameters are not identifiable) are always reported as failed so the hybrid
+ * uses brute force for them. Index MaxNumberOfNewtonIterations of the iteration
  * statistics means the certificate was never reached, i.e. solver failure.
  *
  * @author Konstantinos Krestenitis
@@ -275,11 +306,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
  * @param xPA z coordinate of Point Q on triangle B that define closest distance between triangle B-A
  *
  */
-#if defined(__INTEL_COMPILER)
-  #pragma omp declare simd aligned (xCoordinatesOfTriangleB, yCoordinatesOfTriangleB, zCoordinatesOfTriangleB) nomask notinbranch
-#else
-  #pragma omp declare simd
-#endif
+/* SIMD layout is declared once in penalty.h; a second declare simd on the
+ * definition makes GCC stop selecting the B-linear clone in the callers. */
 extern void delta::contact::detection::penaltySolver(
   const iREAL   *xCoordinatesOfTriangleA,
   const iREAL   *yCoordinatesOfTriangleA,
@@ -356,8 +384,19 @@ extern void delta::contact::detection::penaltySolver(
    iREAL FG[3] = {FD[0]-ED[0], FD[1]-ED[1], FD[2]-ED[2]};
    iREAL s2 = (DOT(BA,BA)+DOT(CA,CA)+DOT(BC,BC)+
                DOT(ED,ED)+DOT(FD,FD)+DOT(FG,FG))/6.0;
-   if (!(s2 > 0.0) || !(s2 == s2))
+   iREAL NA[3] = {BA[1]*CA[2]-BA[2]*CA[1],
+                  BA[2]*CA[0]-BA[0]*CA[2],
+                  BA[0]*CA[1]-BA[1]*CA[0]};
+   iREAL NB[3] = {ED[1]*FD[2]-ED[2]*FD[1],
+                  ED[2]*FD[0]-ED[0]*FD[2],
+                  ED[0]*FD[1]-ED[1]*FD[0]};
+   iREAL area2A = DOT(NA,NA);
+   iREAL area2B = DOT(NB,NB);
+   if (!(s2 > 0.0) || !(s2 == s2) || !(area2A > 0.0) || !(area2B > 0.0))
    {
+     /* Degenerate triangle: barycentric parameters are not identifiable and
+      * the penalty certificate cannot distinguish a valid closest point, so
+      * the caller must fall back to brute force. */
      xPA = xCoordinatesOfTriangleA[0];
      yPA = yCoordinatesOfTriangleA[0];
      zPA = zCoordinatesOfTriangleA[0];
@@ -536,8 +575,16 @@ void delta::contact::detection::penaltySolver(
   iREAL FG[3] = {FD[0]-ED[0], FD[1]-ED[1], FD[2]-ED[2]};
   iREAL s2 = (DOT(BA,BA)+DOT(CA,CA)+DOT(BC,BC)+
               DOT(ED,ED)+DOT(FD,FD)+DOT(FG,FG))/6.0;
+  iREAL NA[3] = {BA[1]*CA[2]-BA[2]*CA[1],
+                 BA[2]*CA[0]-BA[0]*CA[2],
+                 BA[0]*CA[1]-BA[1]*CA[0]};
+  iREAL NB[3] = {ED[1]*FD[2]-ED[2]*FD[1],
+                 ED[2]*FD[0]-ED[0]*FD[2],
+                 ED[0]*FD[1]-ED[1]*FD[0]};
+  iREAL area2A = DOT(NA,NA);
+  iREAL area2B = DOT(NB,NB);
   numberOfNewtonIterationsRequired = MaxNumberOfNewtonIterations;
-  if (!(s2 > 0.0) || !(s2 == s2))
+  if (!(s2 > 0.0) || !(s2 == s2) || !(area2A > 0.0) || !(area2B > 0.0))
   {
     xPA = xCoordinatesOfTriangleA[0];
     yPA = yCoordinatesOfTriangleA[0];

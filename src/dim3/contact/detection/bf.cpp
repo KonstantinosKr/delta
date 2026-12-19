@@ -24,9 +24,24 @@
 
 #include "bf.h"
 
-#include <memory>
 #include "core/Parallel.h"
 #include "dim3/contact/detection/hardennormal.h"
+
+namespace {
+
+/* Reused per-thread scratch for the outer-triangle loop; see penalty.cpp. */
+struct Scratch {
+  std::vector<iREAL> xPA, yPA, zPA, xPB, yPB, zPB, d;
+  void ensure(int n) {
+    if (static_cast<int>(xPA.size()) < n) {
+      xPA.resize(n); yPA.resize(n); zPA.resize(n);
+      xPB.resize(n); yPB.resize(n); zPB.resize(n); d.resize(n);
+    }
+  }
+};
+thread_local Scratch threadScratch;
+
+}
 
 std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
     const iREAL*    xCoordinatesOfPointsOfGeometryA,
@@ -66,11 +81,15 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
   {
-    /* Heap, not 560 KB of stack: this runs inside a parallel region and the
-     * fixed [10000] bound was never checked against the partner mesh. */
-    const int scratch = numberOfTrianglesB + 3;
-    std::vector<iREAL> xPA(scratch), yPA(scratch), zPA(scratch);
-    std::vector<iREAL> xPB(scratch), yPB(scratch), zPB(scratch), d(scratch);
+    const int scratchSize = numberOfTrianglesB + 3;
+    threadScratch.ensure(scratchSize);
+    iREAL* xPA = threadScratch.xPA.data();
+    iREAL* yPA = threadScratch.yPA.data();
+    iREAL* zPA = threadScratch.zPA.data();
+    iREAL* xPB = threadScratch.xPB.data();
+    iREAL* yPB = threadScratch.yPB.data();
+    iREAL* zPB = threadScratch.zPB.data();
+    iREAL* d = threadScratch.d.data();
 
     DELTA_OMP_SIMD
     for(int iB=0; iB<numberOfTrianglesB; iB+=3)
@@ -96,7 +115,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
     int hits = 0;
     for(int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-	  if(d[iB] <= epsilonMargin) hits++;
+	  hits += (d[iB] <= epsilonMargin);
     }
     nearestContactPoint.resize(hits);
 
