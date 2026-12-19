@@ -94,7 +94,13 @@ delta::contact::contactpoint::contactpoint(
 
   iREAL pairDistance = getDistance();
 
-  depth = (epsilonTotal - pairDistance);
+  /* Contact-only policy at the triangle layer: the acceptance skin is not a
+   * penetration depth. Closest-point geometry cannot give a signed overlap for
+   * thin triangles, so do not emit the old constant epsilon preload when the
+   * triangles are separated. A zero-depth contact still carries a valid normal
+   * (hardenNormal in the detection kernels) so approaching bodies can push via
+   * the dashpot; real penetration depth is handled where it is measurable. */
+  depth = 0.0;
 
   //face vector of triangle
   iREAL V[3], W[3], N[3];
@@ -172,7 +178,8 @@ delta::contact::contactpoint::contactpoint(
 
   iREAL pairDistance = getDistance();
 
-  depth = (epsilonTotal - pairDistance);
+  /* Separated triangles carry no invented depth; see the TP overload. */
+  depth = 0.0;
 
   contactNormal(P, Q, pairDistance, normal);
 

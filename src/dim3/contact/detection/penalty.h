@@ -30,7 +30,7 @@
 #include "core/algo.h"
 
 
-#define MaxNumberOfNewtonIterations 16
+#define MaxNumberOfNewtonIterations 8
 
 namespace delta {
   namespace contact {

@@ -1,0 +1,390 @@
+/*
+ * Direct triangle-triangle narrowphase tests (SPEC section 2, thesis 5.4-5.6).
+ *
+ * Checks:
+ *   - unequal triangle counts do not read/write past the SoA arrays
+ *   - hybrid matches brute force bit-for-bit on analytic configurations
+ *     (vertex-face, edge-edge, parallel/coplanar, touching, degenerate)
+ *   - fallback statistics are recorded
+ *   - contact depth carries no constant epsilon preload for separated triangles
+ *   - penalty() emits a valid normal at zero distance
+ *   - a zero-depth approaching contact can still push through the force path
+ *
+ * Not wired into CMakeLists (scope forbids editing it), so this is a direct
+ * suite; CHECK() is used because Release builds define -DNDEBUG.
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include "core/ContactParams.h"
+#include "dim3/contact/contactpoint.h"
+#include "dim3/contact/detection/bf.h"
+#include "dim3/contact/detection/hybrid.h"
+#include "dim3/contact/detection/penalty.h"
+#include "dim3/contact/forces/forces.h"
+
+using delta::contact::contactpoint;
+using delta::contact::detection::bf;
+using delta::contact::detection::penalty;
+using delta::contact::detection::hybridWithPerTriangleFallBack;
+using delta::contact::detection::hybridWithPerBatchFallBack;
+using delta::contact::detection::cleanHybridStatistics;
+using delta::contact::detection::getPenaltyFails;
+using delta::contact::detection::getBatchFails;
+
+typedef std::vector<contactpoint> Contacts;
+
+static int failures = 0;
+
+#define CHECK(cond)                                                            \
+  do {                                                                         \
+    if (!(cond)) {                                                             \
+      std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);              \
+      ++failures;                                                              \
+    }                                                                          \
+  } while (0)
+
+#define CHECK_NEAR(a, b, tol)                                                  \
+  do {                                                                         \
+    const iREAL _a = (a), _b = (b), _t = (tol);                                \
+    if (!(std::fabs(_a - _b) <= _t)) {                                         \
+      std::printf("FAIL %s:%d  |%g - %g| > %g\n", __FILE__, __LINE__, _a, _b, _t); \
+      ++failures;                                                              \
+    }                                                                          \
+  } while (0)
+
+struct Soup
+{
+  std::vector<iREAL> x, y, z;
+  int triangles() const { return static_cast<int>(x.size() / 3); }
+};
+
+static void addTri(Soup& s,
+                   iREAL ax, iREAL ay, iREAL az,
+                   iREAL bx, iREAL by, iREAL bz,
+                   iREAL cx, iREAL cy, iREAL cz)
+{
+  s.x.push_back(ax); s.y.push_back(ay); s.z.push_back(az);
+  s.x.push_back(bx); s.y.push_back(by); s.z.push_back(bz);
+  s.x.push_back(cx); s.y.push_back(cy); s.z.push_back(cz);
+}
+
+static Contacts runBF(const Soup& A, const Soup& B, iREAL epsA, iREAL epsB)
+{
+  return bf(A.x.data(), A.y.data(), A.z.data(), A.triangles(), epsA, true, 1,
+            B.x.data(), B.y.data(), B.z.data(), B.triangles(), epsB, true, 2);
+}
+
+static Contacts runHybrid(const Soup& A, const Soup& B, iREAL epsA, iREAL epsB)
+{
+  return hybridWithPerTriangleFallBack(
+      A.x.data(), A.y.data(), A.z.data(), A.triangles(), epsA, true, 1,
+      B.x.data(), B.y.data(), B.z.data(), B.triangles(), epsB, true, 2);
+}
+
+static Contacts runHybridBatch(const Soup& A, const Soup& B, iREAL epsA, iREAL epsB)
+{
+  return hybridWithPerBatchFallBack(
+      A.x.data(), A.y.data(), A.z.data(), A.triangles(), epsA, true, 1,
+      B.x.data(), B.y.data(), B.z.data(), B.triangles(), epsB, true, 2);
+}
+
+static Contacts runPenalty(const Soup& A, const Soup& B, iREAL epsA, iREAL epsB)
+{
+  return penalty(A.x.data(), A.y.data(), A.z.data(), A.triangles(), epsA, true, 1,
+                 B.x.data(), B.y.data(), B.z.data(), B.triangles(), epsB, true, 2);
+}
+
+static bool sameBits(iREAL a, iREAL b)
+{
+  return std::memcmp(&a, &b, sizeof(iREAL)) == 0;
+}
+
+static bool isFiniteReal(iREAL v)
+{
+  return v == v && v < 1.0e300 && v > -1.0e300;
+}
+
+static void checkUnitNormal(const contactpoint& cp)
+{
+  const iREAL len = std::sqrt(cp.normal[0]*cp.normal[0] +
+                              cp.normal[1]*cp.normal[1] +
+                              cp.normal[2]*cp.normal[2]);
+  CHECK(isFiniteReal(len));
+  CHECK_NEAR(len, 1.0, 1e-9);
+}
+
+static void checkSameFull(const Contacts& a, const Contacts& b, const char* what)
+{
+  if (a.size() != b.size())
+  {
+    std::printf("FAIL %s: count %zu != %zu\n", what, a.size(), b.size());
+    ++failures;
+    return;
+  }
+  for (std::size_t i = 0; i < a.size(); ++i)
+  {
+    CHECK(a[i].master == b[i].master);
+    CHECK(a[i].slave == b[i].slave);
+    CHECK(sameBits(a[i].depth, b[i].depth));
+    CHECK(sameBits(a[i].getDistance(), b[i].getDistance()));
+    for (int d = 0; d < 3; ++d)
+    {
+      CHECK(sameBits(a[i].x[d], b[i].x[d]));
+      CHECK(sameBits(a[i].normal[d], b[i].normal[d]));
+      CHECK(sameBits(a[i].P[d], b[i].P[d]));
+      CHECK(sameBits(a[i].Q[d], b[i].Q[d]));
+    }
+  }
+}
+
+/* Parallel/coplanar penalty solutions need not choose the same point on a flat
+ * face as brute force, but the distance, normal and depth must match. */
+static void checkSameDistanceAndNormal(const Contacts& a, const Contacts& b,
+                                       const char* what)
+{
+  if (a.size() != b.size())
+  {
+    std::printf("FAIL %s: count %zu != %zu\n", what, a.size(), b.size());
+    ++failures;
+    return;
+  }
+  for (std::size_t i = 0; i < a.size(); ++i)
+  {
+    CHECK(a[i].master == b[i].master);
+    CHECK(a[i].slave == b[i].slave);
+    CHECK(sameBits(a[i].depth, b[i].depth));
+    CHECK(sameBits(a[i].getDistance(), b[i].getDistance()));
+    for (int d = 0; d < 3; ++d)
+      CHECK(sameBits(a[i].normal[d], b[i].normal[d]));
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+
+static void testUnequalTriangleCounts()
+{
+  Soup ground;
+  addTri(ground, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+
+  Soup spike;
+  addTri(spike, 0.5, 0.5, 0.001, 0.5, 0.5, 1.0, 0.9, 0.9, 1.0);
+
+  /* A = 1 triangle, B = 4: the old loop walked A with B's count (OOB read). */
+  Soup fourGround;
+  for (int i = 0; i < 4; ++i)
+    addTri(fourGround, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+
+  const iREAL eps = 0.0011;
+  Contacts bf1 = runBF(spike, fourGround, eps, eps);
+  Contacts hy1 = runHybrid(spike, fourGround, eps, eps);
+  Contacts hb1 = runHybridBatch(spike, fourGround, eps, eps);
+  CHECK(bf1.size() == 4u);
+  checkSameFull(bf1, hy1, "unequal A=1 B=4 per-triangle");
+  checkSameFull(bf1, hb1, "unequal A=1 B=4 per-batch");
+
+  /* A = 4 triangles, B = 1: the old loop stopped at B's count and missed A. */
+  Soup fourSpike;
+  for (int i = 0; i < 4; ++i)
+    addTri(fourSpike, 0.5, 0.5, 0.001, 0.5, 0.5, 1.0, 0.9, 0.9, 1.0);
+
+  Contacts bf2 = runBF(fourSpike, ground, eps, eps);
+  Contacts hy2 = runHybrid(fourSpike, ground, eps, eps);
+  Contacts hb2 = runHybridBatch(fourSpike, ground, eps, eps);
+  CHECK(bf2.size() == 4u);
+  checkSameFull(bf2, hy2, "unequal A=4 B=1 per-triangle");
+  checkSameFull(bf2, hb2, "unequal A=4 B=1 per-batch");
+}
+
+static void testVertexFace()
+{
+  Soup B;
+  addTri(B, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+
+  /* Closest point of A is its lower vertex, projecting into B's face. */
+  Soup A;
+  addTri(A, 0.5, 0.5, 0.05, 0.5, 0.5, 0.5, 0.8, 0.8, 0.5);
+
+  const iREAL eps = 0.03;
+  Contacts bfC = runBF(A, B, eps, eps);
+  Contacts hyC = runHybrid(A, B, eps, eps);
+  CHECK(bfC.size() == 1u);
+  if (bfC.size() == 1u)
+  {
+    CHECK_NEAR(bfC[0].getDistance(), 0.05, 1e-12);
+    CHECK(bfC[0].depth == 0.0);                 /* no epsilon preload */
+    checkUnitNormal(bfC[0]);
+    CHECK_NEAR(bfC[0].normal[2], 1.0, 1e-12);   /* B -> A */
+  }
+  checkSameFull(bfC, hyC, "vertex-face");
+}
+
+static void testEdgeEdge()
+{
+  Soup B;
+  addTri(B, 0, -1, 0, 0, 1, 0, 2, 2, 0);
+
+  Soup A;
+  addTri(A, -1, 0, 0.05, 1, 0, 0.05, -2, 2, 0.05);
+
+  const iREAL eps = 0.03;
+  Contacts bfC = runBF(A, B, eps, eps);
+  Contacts hyC = runHybrid(A, B, eps, eps);
+  CHECK(bfC.size() == 1u);
+  if (bfC.size() == 1u)
+  {
+    CHECK_NEAR(bfC[0].getDistance(), 0.05, 1e-12);
+    CHECK(bfC[0].depth == 0.0);
+    checkUnitNormal(bfC[0]);
+  }
+  checkSameFull(bfC, hyC, "edge-edge");
+}
+
+static void testParallelAndCoplanar()
+{
+  /* Parallel overlapping faces, separated by 0.05. */
+  {
+    Soup A, B;
+    addTri(A, 0, 0, 0.05, 2, 0, 0.05, 0, 2, 0.05);
+    addTri(B, 0, 0, 0.0,  2, 0, 0.0,  0, 2, 0.0);
+
+    const iREAL eps = 0.03;
+    Contacts bfC = runBF(A, B, eps, eps);
+    Contacts hyC = runHybrid(A, B, eps, eps);
+    CHECK(bfC.size() == 1u);
+    CHECK(hyC.size() == 1u);
+    if (bfC.size() == 1u)
+    {
+      CHECK_NEAR(bfC[0].getDistance(), 0.05, 1e-12);
+      CHECK(bfC[0].depth == 0.0);
+      checkUnitNormal(bfC[0]);
+      CHECK_NEAR(bfC[0].normal[2], 1.0, 1e-12);
+    }
+    checkSameDistanceAndNormal(bfC, hyC, "parallel faces");
+  }
+
+  /* Coplanar identical triangles: distance zero, winding normal is valid. */
+  {
+    Soup A, B;
+    addTri(A, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+    addTri(B, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+
+    const iREAL eps = 0.01;
+    Contacts bfC = runBF(A, B, eps, eps);
+    Contacts hyC = runHybrid(A, B, eps, eps);
+    CHECK(bfC.size() == 1u);
+    CHECK(hyC.size() == 1u);
+    if (bfC.size() == 1u)
+    {
+      CHECK_NEAR(bfC[0].getDistance(), 0.0, 1e-12);
+      CHECK(bfC[0].depth == 0.0);
+      checkUnitNormal(bfC[0]);
+    }
+    checkSameDistanceAndNormal(bfC, hyC, "coplanar overlap");
+  }
+}
+
+static void testTouching()
+{
+  Soup B;
+  addTri(B, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+
+  Soup A;  /* vertex exactly on B's plane */
+  addTri(A, 0.5, 0.5, 0.0, 0.5, 0.5, 0.5, 0.9, 0.9, 0.5);
+
+  const iREAL eps = 0.001;
+  Contacts bfC = runBF(A, B, eps, eps);
+  Contacts hyC = runHybrid(A, B, eps, eps);
+  CHECK(bfC.size() == 1u);
+  if (bfC.size() == 1u)
+  {
+    CHECK_NEAR(bfC[0].getDistance(), 0.0, 1e-12);
+    CHECK(bfC[0].depth == 0.0);
+    checkUnitNormal(bfC[0]);
+  }
+  checkSameFull(bfC, hyC, "touching vertex-face");
+}
+
+static void testDegenerateAndFallbackStats()
+{
+  Soup B;
+  addTri(B, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+
+  Soup collapsed;
+  addTri(collapsed, 0, 0, 0.05, 0, 0, 0.05, 0, 0, 0.05);
+
+  const iREAL eps = 0.03;
+  cleanHybridStatistics();
+  Contacts bfSep = runBF(collapsed, B, eps, eps);
+  Contacts hySep = runHybrid(collapsed, B, eps, eps);
+  CHECK(bfSep.size() == 1u);
+  if (bfSep.size() == 1u)
+  {
+    CHECK_NEAR(bfSep[0].getDistance(), 0.05, 1e-12);
+    CHECK(bfSep[0].depth == 0.0);
+    checkUnitNormal(bfSep[0]);                 /* B winding fallback normal */
+  }
+  checkSameFull(bfSep, hySep, "degenerate collapsed separated");
+  CHECK(getPenaltyFails() >= 1);
+  CHECK(getBatchFails() >= 1);
+
+  /* Degenerate triangle touching B at a vertex: d == 0, normal still valid. */
+  Soup pointAtVertex;
+  addTri(pointAtVertex, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+  cleanHybridStatistics();
+  Contacts bfTouch = runBF(pointAtVertex, B, 0.001, 0.001);
+  Contacts hyTouch = runHybrid(pointAtVertex, B, 0.001, 0.001);
+  CHECK(bfTouch.size() == 1u);
+  if (bfTouch.size() == 1u) checkUnitNormal(bfTouch[0]);
+  checkSameFull(bfTouch, hyTouch, "degenerate touching");
+  CHECK(getPenaltyFails() >= 1);
+}
+
+static void testPenaltyNormalAtZeroAndForcePush()
+{
+  Soup A, B;  /* identical coplanar: closest distance is exactly zero */
+  addTri(A, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+  addTri(B, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+
+  Contacts pen = runPenalty(A, B, 0.01, 0.01);
+  CHECK(pen.size() == 1u);
+  if (pen.size() == 1u)
+  {
+    CHECK(pen[0].depth == 0.0);
+    checkUnitNormal(pen[0]);                   /* hardenNormal at d == 0 */
+
+    /* Zero depth does not mean zero force on approach: the dashpot term still
+     * pushes along the normal, which is why the normal must stay valid. */
+    iREAL normal[3] = {pen[0].normal[0], pen[0].normal[1], pen[0].normal[2]};
+    iREAL vij[3] = {0.0, 0.0, 1.0};            /* approaching along +normal */
+    iREAL f[3] = {0.0, 0.0, 0.0};
+    iREAL forc = 0.0;
+    delta::contact::forces::springSphere(normal, pen[0].depth, vij, 1.0, 1.0, f, forc);
+    CHECK(forc > 0.0);
+    CHECK(f[0]*normal[0] + f[1]*normal[1] + f[2]*normal[2] > 0.0);
+  }
+}
+
+int main()
+{
+  testUnequalTriangleCounts();
+  testVertexFace();
+  testEdgeEdge();
+  testParallelAndCoplanar();
+  testTouching();
+  testDegenerateAndFallbackStats();
+  testPenaltyNormalAtZeroAndForcePush();
+
+  if (failures == 0)
+  {
+    std::printf("narrowphase_test: all checks passed\n");
+    return 0;
+  }
+  std::printf("narrowphase_test: %d failure(s)\n", failures);
+  return 1;
+}
