@@ -103,9 +103,11 @@ iREAL pairScale(const ConvexBody& a, const ConvexBody& b)
 }
 
 /* Body-relative tolerance plus the cancellation floor of support points at
- * their world-space distance from the origin. The second term stays orders of
- * magnitude below any real separation, unlike scaling the whole tolerance by
- * the body's distance from the origin. */
+ * their world-space distance from the origin: each support coordinate carries
+ * ~eps*|p| rounding, so the Minkowski difference has a noise floor of about
+ * 8*eps*max|vertex|. This is the offset-relative contact floor: at |p|~1e9 it
+ * is ~3e-6 for doubles, well below representable gaps such as 1e-5, yet large
+ * enough that genuine touching is not lost to cancellation noise. */
 iREAL solveTolerance(const ConvexBody& a, const ConvexBody& b, iREAL scale)
 {
   iREAL m2 = 0;
@@ -113,7 +115,7 @@ iREAL solveTolerance(const ConvexBody& a, const ConvexBody& b, iREAL scale)
     m2 = std::max(m2, len2v(p));
   for (const Point3& p : b.vertices)
     m2 = std::max(m2, len2v(p));
-  return 1e-10 * scale + 32 * std::numeric_limits<iREAL>::epsilon() * std::sqrt(m2);
+  return 1e-10 * scale + 8 * std::numeric_limits<iREAL>::epsilon() * std::sqrt(m2);
 }
 
 struct SupportPoint
