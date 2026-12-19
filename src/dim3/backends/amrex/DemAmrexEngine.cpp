@@ -236,6 +236,13 @@ void delta::core::parallel::DemAmrexEngine::initFrom(
   _hierarchyPairs.clear();
   _dtControllerSeeded = false;
   _dtController = DtController(_config.dtState);
+  /* Build the hierarchy once with mode-mapped params so repeated force passes
+   * rebuild on the retained member and countRefinementDeltas sees build-to-build
+   * level moves instead of always taking the first-build branch. */
+  GridParams hierarchyParams = _config.grid;
+  hierarchyParams.mode = (_config.mode == GridMode::Reluctant) ? HierarchyMode::Reluctant
+                                                              : HierarchyMode::Adaptive;
+  _hierarchy = GridHierarchy(hierarchyParams);
   _minReach = std::numeric_limits<iREAL>::max();
   _maxHalo = 0.0;
 
@@ -669,10 +676,6 @@ void delta::core::parallel::DemAmrexEngine::forcePassByPairs(iREAL dt)
   const std::array<iREAL, 3> domLo = {{lo[0], lo[1], lo[2]}};
   const std::array<iREAL, 3> domHi = {{hi[0], hi[1], hi[2]}};
 
-  GridParams gridParams = _config.grid;
-  gridParams.mode = (_config.mode == GridMode::Reluctant) ? HierarchyMode::Reluctant
-                                                         : HierarchyMode::Adaptive;
-  _hierarchy = GridHierarchy(gridParams);
   _hierarchy.build(bodies, domLo, domHi, _reach);
 
   std::vector<iREAL> frc(3 * static_cast<std::size_t>(freeCount), 0.0);
