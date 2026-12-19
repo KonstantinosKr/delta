@@ -93,7 +93,10 @@ public:
 
 	void step()
 	{
-		_engine->step(_meta.dt, _meta.gravityVector);
+		/* Gate on meta.gravity, matching the serial Engine: gravityVector is
+		 * ignored when gravity is off. */
+		const std::array<iREAL, 3> zero = {{0.0, 0.0, 0.0}};
+		_engine->step(_meta.dt, _meta.gravity ? _meta.gravityVector : zero);
 		_engine->syncTo(_state);
 	}
 
@@ -133,13 +136,21 @@ inline std::unique_ptr<Backend> makeBackend(const std::string& name,
 		 * spring, so the controller may only tighten it, never relax it. */
 		config.dtState.dt    = meta.dt;
 		config.dtState.dtMax = meta.dt;
-		config.dtState.dtMin = meta.dt / 100.0;
+		/* dtMin keeps the SPEC 3 default (1e-4); effectiveMin clamps it to dtMax. */
 		if (gridMode == "regular")       {config.mode = delta::core::parallel::GridMode::Regular;}
 		else if (gridMode == "adaptive")  {config.mode = delta::core::parallel::GridMode::Adaptive;}
 		else if (gridMode == "reluctant") {config.mode = delta::core::parallel::GridMode::Reluctant;}
 		else if (gridMode != "nogrid")
 		{
 			std::cerr << "unknown --mode '" << gridMode << "' (nogrid|regular|adaptive|reluctant)" << std::endl;
+			return std::unique_ptr<Backend>();
+		}
+		if (config.dynamicDt &&
+			(config.mode == delta::core::parallel::GridMode::NoGrid ||
+			 config.mode == delta::core::parallel::GridMode::Regular))
+		{
+			std::cerr << "amrex backend: --dt-source grid requires --mode adaptive|reluctant "
+					  << "(mode '" << gridMode << "' has no hierarchy controller)" << std::endl;
 			return std::unique_ptr<Backend>();
 		}
 		return std::unique_ptr<Backend>(

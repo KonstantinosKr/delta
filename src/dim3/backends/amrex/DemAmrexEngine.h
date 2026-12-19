@@ -71,7 +71,13 @@ namespace delta {
 
 /* Which grid the particles are put on. NoGrid is the original uniform tiling;
  * Regular refines to the smallest body so one large body cannot coarsen the
- * grid for everyone (thesis 6.3). Adaptive and Reluctant are not ported yet. */
+ * grid for everyone (thesis 6.3). Adaptive and Reluctant build GridHierarchy.
+ *
+ * Contract mismatch (kept for dem_phase1 sizing tests): the engine routes
+ * NoGrid/Regular through AMReX's uniform neighbour list + CheckPair halo,
+ * not through GridHierarchy's mono-cell/full-level morphologies. GridHierarchy
+ * implements all four morphologies for direct/oracle use; the engine only
+ * switches to it for Adaptive/Reluctant. */
 enum class GridMode
 {
   NoGrid,
@@ -85,7 +91,11 @@ struct DemParallelConfig
   GridMode mode = GridMode::NoGrid;
   GridParams grid;             /* refine factor / depth of the hierarchy modes */
   /* Chapter-7 dynamic step: when set, step() advances with the controller's dt
-   * instead of the caller's, computed from the previous force pass. */
+   * instead of the caller's, computed from the previous force pass. The
+   * controller is seeded once with the caller's first step and then compounds.
+   * shortcut: only Adaptive/Reluctant rebuild the hierarchy and drive the
+   * controller; NoGrid/Regular use AMReX's uniform neighbour list, so the app
+   * backend rejects --dt-source grid for those modes. */
   bool dynamicDt = false;
   DtState dtState;
   int maxGridSize = 32;
@@ -197,6 +207,7 @@ private:
   void buildGrid(const std::vector<const Record*>& freeParticles);
   void seedParticles(const std::vector<const Record*>& freeParticles);
   void checkParticleCount(const char* where) const;
+  void seedDtController();
   void forcePass(iREAL dt);
   void forcePassNeighborList(iREAL dt);
   /* Adaptive mode: candidate pairs from GridHierarchy instead of AMReX's
@@ -233,6 +244,7 @@ private:
   DtDecision   _lastDtDecision;
   iREAL        _currentDt = 0.0;
   iREAL        _lastDt = 0.0;
+  bool         _dtControllerSeeded = false;
   iREAL        _hMin = 0.0;
   std::vector<GridBody> _bodies;                             /* last force pass */
   std::vector<std::pair<int, int> > _hierarchyPairs;          /* last force pass */

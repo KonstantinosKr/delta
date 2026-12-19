@@ -35,7 +35,12 @@ ApproachState DtController::stateOf(const GridBody& a, const GridBody& b,
 
   /* Surface gap along the centre line; for spheres this is exactly
    * |d| - (rA + rB), see the shortcut note in the header. */
-  gap = distance - 0.5 * (a.diameter + b.diameter);
+  /* Halo radius consistently: GridBody::reach is the broadphase halo radius
+   * (0.5*diameter + epsilon in the engine; 1.1*radius in SPEC 0). Fall back to
+   * the real radius when a caller leaves reach unset. */
+  const iREAL reachA = (a.reach > 0.0) ? a.reach : 0.5 * a.diameter;
+  const iREAL reachB = (b.reach > 0.0) ? b.reach : 0.5 * b.diameter;
+  gap = distance - (reachA + reachB);
 
   const std::array<iREAL, 3> dv = {{b.vel[0] - a.vel[0],
                                     b.vel[1] - a.vel[1],
@@ -57,7 +62,7 @@ ApproachState DtController::stateOf(const GridBody& a, const GridBody& b,
   const iREAL by = b.pos[1] + b.vel[1] * probe;
   const iREAL bz = b.pos[2] + b.vel[2] * probe;
   const iREAL probeDistance = std::sqrt((bx-ax)*(bx-ax) + (by-ay)*(by-ay) + (bz-az)*(bz-az));
-  const iREAL contactDistance = distance - gap;   /* centre distance at touch */
+  const iREAL contactDistance = distance - gap;   /* centre distance at touch (halo sum) */
 
   return (probeDistance < contactDistance) ? ApproachState::Critical
                                            : ApproachState::NonCritical;

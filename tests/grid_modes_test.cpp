@@ -34,7 +34,12 @@
 using delta::core::data::ParticleRecord;
 using delta::core::parallel::DemAmrexEngine;
 using delta::core::parallel::DemParallelConfig;
+using delta::core::parallel::GridBody;
+using delta::core::parallel::GridHierarchy;
 using delta::core::parallel::GridMode;
+using delta::core::parallel::GridParams;
+using delta::core::parallel::GridStats;
+using delta::core::parallel::HierarchyMode;
 using delta::world::structure::Object;
 
 #define CHECK(cond)                                                        \
@@ -93,11 +98,134 @@ std::vector<std::pair<long long, long long> > pairsOf(DemAmrexEngine& engine)
   return pairs;
 }
 
+GridBody makeBody(double x, double y, double z, double diameter,
+                  double vx, double vy, double vz)
+{
+  GridBody b;
+  b.pos = {{x, y, z}};
+  b.vel = {{vx, vy, vz}};
+  b.diameter = diameter;
+  b.reach = 0.5 * diameter;
+  return b;
+}
+
+std::vector<std::pair<int, int> > bruteReachPairs(const std::vector<GridBody>& bodies)
+{
+  std::vector<std::pair<int, int> > out;
+  for (int i = 0; i < static_cast<int>(bodies.size()); ++i)
+    for (int j = i + 1; j < static_cast<int>(bodies.size()); ++j) {
+      const double dx = bodies[j].pos[0] - bodies[i].pos[0];
+      const double dy = bodies[j].pos[1] - bodies[i].pos[1];
+      const double dz = bodies[j].pos[2] - bodies[i].pos[2];
+      const double reach = bodies[i].reach + bodies[j].reach;
+      if (dx*dx + dy*dy + dz*dz <= reach*reach) out.push_back(std::make_pair(i, j));
+    }
+  return out;
+}
+
+void checkCanonical(const std::vector<std::pair<int, int> >& pairs)
+{
+  for (std::size_t k = 0; k < pairs.size(); ++k) {
+    CHECK(pairs[k].first >= 0 && pairs[k].first < pairs[k].second);
+    if (k > 0) {CHECK(pairs[k - 1] < pairs[k]);}
+  }
+}
+
+bool containsPair(const std::vector<std::pair<int, int> >& pairs, int a, int b)
+{
+  if (a > b) {const int t = a; a = b; b = t;}
+  return std::binary_search(pairs.begin(), pairs.end(), std::make_pair(a, b));
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
 {
   amrex::Initialize(argc, argv);
+
+  // ---- direct GridHierarchy tests: superset, canonical order, stats ----
+  {
+    const std::array<iREAL, 3> lo = {{0.0, 0.0, 0.0}};
+    const std::array<iREAL, 3> hi = {{1.0, 1.0, 1.0}};
+    std::vector<GridBody> hb;
+    hb.push_back(makeBody(0.50, 0.50, 0.50, 0.10, 0.0, 0.0, 0.0)); // natural L2
+    hb.push_back(makeBody(0.545, 0.50, 0.50, 0.01, 0.0, 0.0, 0.0)); // natural L4
+    hb.push_back(makeBody(0.20, 0.20, 0.20, 0.10, 0.0, 0.0, 0.0)); // far coarse
+    const iREAL pairReach = 0.2;
+    const std::vector<std::pair<int, int> > brute = bruteReachPairs(hb);
+
+    const HierarchyMode modes[4] = {HierarchyMode::NoGrid, HierarchyMode::Regular,
+                                    HierarchyMode::Adaptive, HierarchyMode::Reluctant};
+    for (int m = 0; m < 4; ++m) {
+      GridParams gp;
+      gp.mode = modes[m];
+      GridHierarchy gh(gp);
+      gh.build(hb, lo, hi, pairReach);
+      const std::vector<std::pair<int, int> >& got = gh.candidatePairs();
+      checkCanonical(got);
+      const GridStats& st = gh.stats();
+      CHECK(st.uniquePairs == static_cast<long>(got.size()));
+      CHECK(st.rawPairs >= st.uniquePairs);
+      CHECK(st.levels > 0);
+      CHECK(st.finestLevel >= 0);
+      CHECK(st.minCellEdge > 0.0);
+      CHECK(st.cellsTotal >= st.cellsOccupied);
+      CHECK(st.cellsOccupied > 0);
+      CHECK(st.cells == st.cellsOccupied);
+      for (std::size_t k = 0; k < brute.size(); ++k) {
+        CHECK(containsPair(got, brute[k].first, brute[k].second));
+      }
+      if (modes[m] == HierarchyMode::NoGrid) {
+        CHECK(got.size() == 3);
+        CHECK(st.cellsTotal == 1 && st.cellsOccupied == 1);
+      }
+      if (modes[m] == HierarchyMode::Regular) {
+        CHECK(st.levels == 5);
+        CHECK(st.finestLevel == 4);
+        CHECK(st.cellsTotal > st.cellsOccupied);
+      }
+      if (modes[m] == HierarchyMode::Adaptive) {
+        CHECK(st.finestLevel == 4);
+        CHECK(st.virtualLinks > 0);
+        CHECK(st.minCellEdge < gh.cellEdge(3));
+        CHECK(std::fabs(st.minCellEdge - gh.cellEdge(4)) < 1e-15);
+      }
+    }
+
+    // Empty build must report no levels/cells.
+    GridParams ep; ep.mode = HierarchyMode::Adaptive;
+    GridHierarchy empty(ep);
+    empty.build(std::vector<GridBody>(), lo, hi, pairReach);
+    CHECK(empty.stats().levels == 0);
+    CHECK(empty.finestLevel() == -1);
+    CHECK(empty.minCellEdge() == 0.0);
+    CHECK(empty.candidatePairs().empty());
+  }
+
+  // ---- Reluctant: approaching refines, separating refuses ----
+  {
+    const std::array<iREAL, 3> lo = {{0.0, 0.0, 0.0}};
+    const std::array<iREAL, 3> hi = {{1.0, 1.0, 1.0}};
+    GridBody a = makeBody(0.40, 0.50, 0.50, 0.2, 0.0, 0.0, 0.0);
+    GridBody b = makeBody(0.55, 0.50, 0.50, 0.2, 0.0, 0.0, 0.0);
+    GridParams gp; gp.mode = HierarchyMode::Reluctant; gp.maxLevel = 4;
+
+    GridBody ap = a; ap.vel = {{1.0, 0.0, 0.0}};
+    GridBody bp = b; bp.vel = {{-1.0, 0.0, 0.0}};
+    std::vector<GridBody> approaching; approaching.push_back(ap); approaching.push_back(bp);
+    GridHierarchy ghAp(gp);
+    ghAp.build(approaching, lo, hi, 0.4);
+    CHECK(ghAp.stats().cellsRefused == 0);
+    CHECK(ghAp.stats().uniquePairs == 1);
+
+    GridBody as = a; as.vel = {{-1.0, 0.0, 0.0}};
+    GridBody bs = b; bs.vel = {{1.0, 0.0, 0.0}};
+    std::vector<GridBody> separating; separating.push_back(as); separating.push_back(bs);
+    GridHierarchy ghSep(gp);
+    ghSep.build(separating, lo, hi, 0.4);
+    CHECK(ghSep.stats().cellsRefused == 1);
+    CHECK(ghSep.stats().uniquePairs == 1);
+  }
 
   const iREAL epsilon = 0.005;
   const iREAL dt = 1e-5;
@@ -154,6 +282,39 @@ int main(int argc, char** argv)
   CHECK(pairsNoGrid == pairsRegular);
   CHECK(pairsNoGrid == pairsAdaptive);
   CHECK(pairsNoGrid == pairsReluctant);
+
+  // ---- multi-step dynamicDt on Adaptive: dt compounds from the first step ----
+  {
+    const iREAL zeroG[3] = {0.0, 0.0, 0.0};
+    const std::array<iREAL, 3> zero = {{zeroG[0], zeroG[1], zeroG[2]}};
+    std::vector<Object> far;
+    for (int k = 0; k < 2; ++k) {
+      const std::array<iREAL, 3> c = {{0.10 + 0.70 * k, 0.50, 0.50}};
+      Object o("sphere", 0.01, k, c,
+               delta::geometry::material::MaterialType::WOOD, false, true, true,
+               epsilon, zero, zero);
+      o.setMass(20000.0 * (4.0 / 3.0) * 3.14159265358979323846 * 0.01 * 0.01 * 0.01);
+      far.push_back(o);
+    }
+    std::vector<Object> farSerial = far;
+    delta::core::Engine seedSerial(farSerial, boundary, meta);
+    std::vector<ParticleRecord> dynState = seedSerial.getParticleRecords();
+    DemParallelConfig dynCfg;
+    dynCfg.mode = GridMode::Adaptive;
+    dynCfg.dynamicDt = true;
+    dynCfg.dtState.dt = 1.0e-5;
+    dynCfg.dtState.dtMin = 1.0e-7;
+    dynCfg.dtState.dtMax = 1.0e-3;
+    dynCfg.dtState.inc = 1.1;
+    DemAmrexEngine dyn(dynState, dynCfg);
+    dyn.step(1.0e-5, zero);
+    CHECK(std::fabs(dyn.stepSize() - 1.0e-5) < 1e-12);
+    dyn.step(1.0e-5, zero);
+    CHECK(std::fabs(dyn.stepSize() - 1.1e-5) < 1e-12);
+    dyn.step(1.0e-5, zero);
+    CHECK(std::fabs(dyn.stepSize() - 1.21e-5) < 1e-12);
+    CHECK(dyn.lastDtDecision().dtNext > dyn.lastDtDecision().dtLocal);
+  }
 
   std::printf("delta_grid_modes_test OK: %zu bodies, %zu contacts; "
               "nogrid dx=%g nneighbor=%d, regular dx=%g nneighbor=%d, "

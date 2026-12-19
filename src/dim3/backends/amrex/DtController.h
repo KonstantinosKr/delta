@@ -12,10 +12,11 @@
  * step (the thesis controller is also self-advancing: its decision is the new
  * current step).
  *
- * shortcut: gap and approach use the bounding spheres, which is exact for the
- * Sphere collision model delta runs today. A triangulated body sits inside its
- * circumscribed sphere, so the moment the tri-tri path is used here the gap must
- * become the support function (thesis eq. in 7.2) or dt will be over-tightened.
+ * shortcut: gap and approach use the halo radii (GridBody::reach: 0.5*diameter +
+ * epsilon in the engine), which is exact for the Sphere collision model delta
+ * runs today. A triangulated body sits inside its circumscribed sphere, so the
+ * moment the tri-tri path is used here the gap must become the support function
+ * (thesis eq. in 7.2) or dt will be over-tightened.
  */
 #ifndef DELTA_CORE_PARALLEL_DTCONTROLLER_H_
 #define DELTA_CORE_PARALLEL_DTCONTROLLER_H_
@@ -40,7 +41,7 @@ enum class ApproachState
 struct DtState
 {
   iREAL dt      = 1.0e-3;
-  iREAL dtMin   = 1.0e-5;
+  iREAL dtMin   = 1.0e-4;   /* SPEC 3: dt_min = 1e-4 */
   iREAL dtMax   = 1.0e-2;
   iREAL inc     = 1.1;    /* constant growth factor (Algorithm 12) */
   iREAL safety  = 0.9;
