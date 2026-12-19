@@ -1,0 +1,68 @@
+/*
+ * Narrowphase between convex vertex sets: support mapping, GJK distance and
+ * EPA penetration depth.
+ *
+ * Points are plain std::array<iREAL,3> values; bodies are vertex sets, so any
+ * convex polyhedron (tetrahedron, box, icosahedron, ...) is supported without
+ * topology. The normal convention matches delta::contact::contactpoint: it
+ * points from body B toward body A, i.e. translating A along +normal by `depth`
+ * resolves an overlap.
+ *
+ * This file is part of Delta and is distributed under the MIT license.
+ */
+
+#ifndef delta_dim3_contact_detection_convex_narrowphase_h
+#define delta_dim3_contact_detection_convex_narrowphase_h
+
+#include "core/algo.h"
+
+#include <array>
+#include <vector>
+
+namespace delta {
+namespace contact {
+namespace detection {
+
+using Point3 = std::array<iREAL, 3>;
+
+struct ConvexBody
+{
+  std::vector<Point3> vertices;
+};
+
+/* Interleaved xyz with stride 3. */
+ConvexBody makeConvexBody(const std::vector<iREAL>& xyz);
+
+/* Structure-of-arrays geometry, as used by the triangle detection kernels. */
+ConvexBody makeConvexBody(const iREAL* x, const iREAL* y, const iREAL* z, int count);
+
+/* Vertex of `body` maximising dot(vertex, direction). Returns zero for an
+ * empty body. */
+Point3 supportPoint(const ConvexBody& body, const Point3& direction);
+
+struct ConvexContact
+{
+  bool intersecting = false;  /* touching or overlapping (GJK reached the origin) */
+  bool touching = false;      /* intersecting with zero penetration depth */
+  iREAL distance = 0;         /* closest-point distance when separated, 0 otherwise */
+  iREAL depth = 0;            /* nonnegative penetration depth, 0 when separated/touching */
+  Point3 pointA = {{0, 0, 0}}; /* witness point on A */
+  Point3 pointB = {{0, 0, 0}}; /* witness point on B */
+  Point3 normal = {{0, 0, 0}}; /* unit vector from B toward A */
+};
+
+/* GJK only: closest points and distance. When the bodies touch or overlap,
+ * intersecting is set, distance is zero and normal is a best-effort unit
+ * direction (EPA is not run here). */
+ConvexContact gjkDistance(const ConvexBody& a, const ConvexBody& b);
+
+/* GJK followed by EPA when the bodies intersect: closest points and distance
+ * for separated bodies, signed depth and unit normal for overlapping ones.
+ * Touching and degenerate configurations report depth == 0 with a unit normal. */
+ConvexContact convexContact(const ConvexBody& a, const ConvexBody& b);
+
+}  // namespace detection
+}  // namespace contact
+}  // namespace delta
+
+#endif  // delta_dim3_contact_detection_convex_narrowphase_h
