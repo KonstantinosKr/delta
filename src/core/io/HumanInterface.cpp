@@ -123,6 +123,11 @@ void delta::core::io::HumanInterface::setCollisionScheme(std::string collisionMo
   {
 	_collisionModel = delta::core::data::Meta::CollisionModel::HybridBatchStat;
   }
+  else if((collisionModelID=="convex") || (collisionModelID=="sphere-convex"))
+  {
+	_collisionModel = delta::core::data::Meta::CollisionModel::Convex;
+    if(collisionModelID=="sphere-convex") {_overlapPreCheck = true;}
+  }
   else if (collisionModelID=="gjk") {
 	_collisionModel = delta::core::data::Meta::CollisionModel::GJK;
   }
@@ -151,7 +156,7 @@ void delta::core::io::HumanInterface::printManualDefault()
     << "steps		    		time steps" << std::endl
     << "step-size           triggers static step size" << std::endl
     << "plot                see plot variants below" << std::endl
-    << "collision-model     choose: sphere, bf, penalty, hybrid-on-triangle-pairs, hybrid-on-batches, gjk, add sphere- for sphere check" << std::endl
+    << "collision-model     choose: sphere, bf, penalty, hybrid-on-triangle-pairs, hybrid-on-batches, convex, gjk, add sphere- for sphere check" << std::endl
     << "mesh-density        triangles used to represent one particle" << std::endl
     << std::endl << std::endl << std::endl << std::endl
     << "Usage: ./delta-xxx scenario(string) steps(int) step-size(int) plot(string) collision-model(string) mesh-density(int)" << std::endl  << std::endl
@@ -257,6 +262,7 @@ void printManualPeano()
     << " hybrid-on-triangle-pairs" << std::endl
     << " hybrid-on-batches" << std::endl
     << " hybridStat" << std::endl
+    << " convex" << std::endl
     << " gjk" << std::endl
     << " none" << std::endl << std::endl
 

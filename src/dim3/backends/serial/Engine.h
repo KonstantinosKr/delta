@@ -101,6 +101,11 @@ class delta::core::Engine
 		iREAL 	getMaxForceMagnitude();
 		/* Number of broad-phase candidate cache builds so far. */
 		int 		getBroadphaseRebuildCount();
+		/* Force the obstacle BVH to rebuild on the next contact pass. Required
+		 * after mutating the vertices of an obstacle mesh in place (moving or
+		 * resizing an obstacle through getParticleRecords()); obstacle count and
+		 * triangle-count changes are detected automatically. */
+		void 	invalidateObstacleBvh();
 
 		CollisionModel	_collisionModel;
 		
@@ -150,23 +155,32 @@ class delta::core::Engine
 			bool                                      prepared = false;
 			bool                                      convex = false;
 			bool                                      hasSnapshot = false;
+			bool                                      bvhValid = false;
 			int                                       numTriangles = 0;
+			unsigned long long                        refGeometryHash = 0;
+			unsigned long long                        worldGeometryHash = 0;
 			std::array<iREAL, 3>                      snapCentre = {{0, 0, 0}};
 			std::array<iREAL, 3>                      snapCentreOfMass = {{0, 0, 0}};
 			std::array<iREAL, 9>                      snapOrientation = {{1, 0, 0, 0, 1, 0, 0, 0, 1}};
+			std::vector<int>                          hullSoupPoints;
 			delta::contact::detection::ConvexBody     body;
 			delta::contact::detection::TriBvh         bvh;
 		};
 		void prepareConvexCache();
 		std::vector<ConvexMeshCache> _convexCache;
 
-		/* Static obstacle triangle index, built once from the obstacle meshes. */
+		/* Static obstacle triangle index, built lazily on the first sphere/mesh
+		 * pass that needs it. Rebuilt when the obstacle set or triangle counts
+		 * change, or after invalidateObstacleBvh() following a vertex edit. */
 		void ensureObstacleBvh();
+		void ensureConvexBvh(int index, delta::core::data::ParticleRecord& particle);
 		delta::contact::detection::ObstacleBvh _obstacleBvh;
 		std::vector<int> _obstacleMeshOfParticle;
 		bool _obstacleBvhReady;
 		int  _obstacleBvhParticleCount;
-		unsigned long long _obstacleGeometryHash;
+		int  _obstacleBvhObstacleCount;
+		unsigned long long _obstacleBvhTriangleCount;
+		unsigned long long _obstacleMetaHash;
 
 		bool 							_overlapCheck;
 		bool 							_resolveContacts;

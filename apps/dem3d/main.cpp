@@ -29,7 +29,7 @@ static void printUsage(const char* program)
 		  << "  --mode nogrid|regular|adaptive|reluctant\n"
 		  << "                           AMReX broadphase grid (default nogrid; amrex only)\n"
 		  << "  --collision-model sphere|convex|bruteforce|penalty|hybrid|hybridbatches\n"
-		  << "                           contact model (default sphere)\n"
+		  << "                           contact model (default sphere; amrex: sphere only)\n"
 		  << "  --dt-source fixed|grid  fixed meta.dt or chapter-7 controller (default fixed)\n"
 		  << "  --scenario auto|diagonal|two-particles-crash-diagonal\n"
 		  << "                           auto: hopper.mbfcp if present else 10^3 sphere pile;\n"
@@ -215,6 +215,13 @@ int main(int argc, const char *argv[]) {
 	{
 		std::cerr << "unknown --collision-model '" << collisionModelName
 				  << "' (sphere|convex|bruteforce|penalty|hybrid|hybridbatches)" << std::endl;
+		return 2;
+	}
+	if(backendName == "amrex" && modelScheme != delta::core::data::Meta::CollisionModel::Sphere)
+	{
+		//DemAmrexEngine ignores modelScheme and always runs the sphere contact
+		//path, so reject every other model instead of silently substituting it.
+		std::cerr << "--backend amrex supports only --collision-model sphere" << std::endl;
 		return 2;
 	}
 
