@@ -833,6 +833,11 @@ void delta::core::Engine::updatePosition()
 		  const iREAL hi = _boundary[3+axis];
 		  if(!(hi > lo)) {continue;}
 		  const iREAL rr = std::min(wallRadius, 0.5 * (hi - lo));
+		  /* Tangential damping only when the normal velocity is actually
+		   * reflected this step: a body resting or sliding along the wall must
+		   * keep its tangential velocity instead of losing 10% of it every
+		   * step. The wall response also acts as an impulse of magnitude
+		   * m*|dv|/dt, tracked like contact forces. */
 		  if(particle._centre[axis] - rr < lo)
 		  {
 		    const iREAL target = lo + rr;
@@ -840,9 +845,15 @@ void delta::core::Engine::updatePosition()
 		    particle._centre[axis] = target;
 		    particle._centreOfMass[axis] += shift;
 		    if(particle._linearVelocity[axis] < 0.0)
-		      particle._linearVelocity[axis] = -0.5 * particle._linearVelocity[axis];
-		    for(int k=0; k<3; k++)
-		      if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		    {
+		      // |(-0.5 v) - v| = 1.5|v| for v < 0.
+		      const iREAL vIn = particle._linearVelocity[axis];
+		      const iREAL impulse = particle.getMass() * 1.5 * (-vIn) / _state.getStepSize();
+		      particle._linearVelocity[axis] = -0.5 * vIn;
+		      if(impulse > _maxForceMagnitude) {_maxForceMagnitude = impulse;}
+		      for(int k=0; k<3; k++)
+		        if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		    }
 		  }
 		  else if(particle._centre[axis] + rr > hi)
 		  {
@@ -851,9 +862,15 @@ void delta::core::Engine::updatePosition()
 		    particle._centre[axis] = target;
 		    particle._centreOfMass[axis] += shift;
 		    if(particle._linearVelocity[axis] > 0.0)
-		      particle._linearVelocity[axis] = -0.5 * particle._linearVelocity[axis];
-		    for(int k=0; k<3; k++)
-		      if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		    {
+		      // |(-0.5 v) - v| = 1.5|v| for v > 0.
+		      const iREAL vIn = particle._linearVelocity[axis];
+		      const iREAL impulse = particle.getMass() * 1.5 * vIn / _state.getStepSize();
+		      particle._linearVelocity[axis] = -0.5 * vIn;
+		      if(impulse > _maxForceMagnitude) {_maxForceMagnitude = impulse;}
+		      for(int k=0; k<3; k++)
+		        if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		    }
 		  }
 		}
 
