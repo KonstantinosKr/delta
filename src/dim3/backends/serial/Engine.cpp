@@ -91,6 +91,7 @@ void limitActiveLevelsToDriverLevel()
   _resolveContacts   = false;
   _maxForceMagnitude = 0.0;
 	_gravity           = {0.0, 0.0, 0.0};
+  _broadphaseRebuildCount = 0;
 }
 
 delta::core::Engine::Engine(
@@ -107,6 +108,7 @@ delta::core::Engine::Engine(
   (void)world;
   _resolveContacts	= meta.resolveContacts;
   _maxForceMagnitude = 0.0;
+  _broadphaseRebuildCount = 0;
   _boundary			= world.getBoundary();
   _data				= delta::core::data::Structure(world.getObjects());
   _state			= delta::core::State(_data, meta);
@@ -126,6 +128,7 @@ delta::core::Engine::Engine(
   if(meta.gravity) {_gravity = meta.gravityVector;}
   _resolveContacts  = meta.resolveContacts;
   _maxForceMagnitude = 0.0;
+  _broadphaseRebuildCount = 0;
   _boundary         = boundary;
 
   if(meta.maxPrescribedRefinement > 0.0) {
@@ -609,6 +612,7 @@ void delta::core::Engine::rebuildCandidateCache()
   CandidateCache& cache = _candidateCache;
   const int n = _data.getNumberOfParticles();
 
+  _broadphaseRebuildCount++;
   cache.valid = true;
   cache.particleCount = n;
   cache.pairs.clear();
@@ -867,24 +871,29 @@ void delta::core::Engine::binnedCandidates(
 {
   const int n = _data.getNumberOfParticles();
   bool rebuild = !_candidateCache.valid ||
-		_candidateCache.particleCount != n ||
-		_candidateCache.obstacleCount != _data.getNumberOfObstacles();
+		_candidateCache.particleCount != n;
 
   /* Reuse the cached pair list while no body has moved more than skin/2 from
-   * the snapshot (Euclidean, so relative displacement stays within skin). */
+   * the snapshot (Euclidean, so relative displacement stays within skin). Count
+   * obstacles live: Structure::getNumberOfObstacles() is fixed at construction
+   * and would miss an obstacle appended/changed through getParticleRecords(). */
   if(!rebuild)
   {
 	const iREAL halfSkin = 0.5 * _candidateCache.skin;
 	const iREAL limit2 = halfSkin * halfSkin;
 	const std::vector<std::array<iREAL,3> >& build = _candidateCache.buildCentres;
+	int obstacleCount = 0;
 	for(int i=0; i<n; i++)
 	{
-	  const std::array<iREAL,3>& c = _data.getParticle(i)._centre;
+	  delta::core::data::ParticleRecord& particle = _data.getParticle(i);
+	  if(particle.getIsObstacle()) {obstacleCount++;}
+	  const std::array<iREAL,3>& c = particle._centre;
 	  const iREAL dx = c[0] - build[i][0];
 	  const iREAL dy = c[1] - build[i][1];
 	  const iREAL dz = c[2] - build[i][2];
 	  if(dx*dx + dy*dy + dz*dz > limit2) {rebuild = true; break;}
 	}
+	if(!rebuild && obstacleCount != _candidateCache.obstacleCount) {rebuild = true;}
   }
 
   if(rebuild) {rebuildCandidateCache();}
@@ -962,6 +971,11 @@ std::vector<std::pair<int,int> > delta::core::Engine::getContactPairs()
 iREAL delta::core::Engine::getMaxForceMagnitude()
 {
   return _maxForceMagnitude;
+}
+
+int delta::core::Engine::getBroadphaseRebuildCount()
+{
+  return _broadphaseRebuildCount;
 }
 
 void delta::core::Engine::deriveForces()
@@ -1060,6 +1074,14 @@ void delta::core::Engine::deriveForces()
 
 void delta::core::Engine::updatePosition()
 {
+  /* A body held against a wall by gravity approaches at |g|*dt every step.
+   * Restitution on that approach would chatter and damp tangential velocity
+   * by 0.9 per step, so an approach no faster than two gravity steps (or
+   * 1e-3 m/s when gravity is off) is treated as resting. */
+  const iREAL gravityMagnitude = std::sqrt(
+      _gravity[0]*_gravity[0] + _gravity[1]*_gravity[1] + _gravity[2]*_gravity[2]);
+  const iREAL wallRestSpeed = std::max(
+      1e-3, 2.0 * gravityMagnitude * _state.getStepSize());
   for(unsigned i=0; i<_data.getNumberOfParticles(); i++)
   {
 		delta::core::data::ParticleRecord& particle = _data.getParticle(i);
@@ -1082,7 +1104,10 @@ void delta::core::Engine::updatePosition()
 		 * ContactDynamics::applyWalls (normal restitution, tangential damping).
 		 * The position is clamped to the face on the bounding radius and the
 		 * normal velocity is reflected, so a body cannot cross or be pulled into
-		 * the wall. */
+		 * the wall. Approaches at or below wallRestSpeed are resting contacts:
+		 * normal velocity zeroed, no impulse and no tangential damping; faster
+		 * approaches are real impacts and keep the restitution, impulse and
+		 * one-time tangential damping. */
 		const iREAL wallRadius = particle.getRad();
 		for(int axis=0; axis<3; axis++)
 		{
@@ -1103,13 +1128,20 @@ void delta::core::Engine::updatePosition()
 		    particle._centreOfMass[axis] += shift;
 		    if(particle._linearVelocity[axis] < 0.0)
 		    {
-		      // |(-0.5 v) - v| = 1.5|v| for v < 0.
 		      const iREAL vIn = particle._linearVelocity[axis];
-		      const iREAL impulse = particle.getMass() * 1.5 * (-vIn) / _state.getStepSize();
-		      particle._linearVelocity[axis] = -0.5 * vIn;
-		      if(impulse > _maxForceMagnitude) {_maxForceMagnitude = impulse;}
-		      for(int k=0; k<3; k++)
-		        if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		      if(-vIn <= wallRestSpeed)
+		      {
+		        particle._linearVelocity[axis] = 0.0;
+		      }
+		      else
+		      {
+		        // |(-0.5 v) - v| = 1.5|v| for v < 0.
+		        const iREAL impulse = particle.getMass() * 1.5 * (-vIn) / _state.getStepSize();
+		        particle._linearVelocity[axis] = -0.5 * vIn;
+		        if(impulse > _maxForceMagnitude) {_maxForceMagnitude = impulse;}
+		        for(int k=0; k<3; k++)
+		          if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		      }
 		    }
 		  }
 		  else if(particle._centre[axis] + rr > hi)
@@ -1120,13 +1152,20 @@ void delta::core::Engine::updatePosition()
 		    particle._centreOfMass[axis] += shift;
 		    if(particle._linearVelocity[axis] > 0.0)
 		    {
-		      // |(-0.5 v) - v| = 1.5|v| for v > 0.
 		      const iREAL vIn = particle._linearVelocity[axis];
-		      const iREAL impulse = particle.getMass() * 1.5 * vIn / _state.getStepSize();
-		      particle._linearVelocity[axis] = -0.5 * vIn;
-		      if(impulse > _maxForceMagnitude) {_maxForceMagnitude = impulse;}
-		      for(int k=0; k<3; k++)
-		        if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		      if(vIn <= wallRestSpeed)
+		      {
+		        particle._linearVelocity[axis] = 0.0;
+		      }
+		      else
+		      {
+		        // |(-0.5 v) - v| = 1.5|v| for v > 0.
+		        const iREAL impulse = particle.getMass() * 1.5 * vIn / _state.getStepSize();
+		        particle._linearVelocity[axis] = -0.5 * vIn;
+		        if(impulse > _maxForceMagnitude) {_maxForceMagnitude = impulse;}
+		        for(int k=0; k<3; k++)
+		          if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		      }
 		    }
 		  }
 		}
