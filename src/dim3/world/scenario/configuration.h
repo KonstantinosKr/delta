@@ -194,7 +194,7 @@ namespace delta {
 		  iREAL 											hopperWidth,
 		  int 											index,
 		  iREAL 											epsilon,
-		  iREAL 											isSphereOrNone,
+		  bool 											isSphereOrNone,
 		  iREAL 											subcellx,
 		  int 											meshDensity);
 

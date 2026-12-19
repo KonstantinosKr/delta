@@ -23,6 +23,104 @@
  */
 #include "configuration.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+const iREAL kPi = 3.14159265358979323846;
+
+iREAL densityOf(delta::geometry::material::MaterialType material)
+{
+  auto it = delta::geometry::material::materialToDensitymap.find(material);
+  if (it == delta::geometry::material::materialToDensitymap.end())
+  {
+    throw std::runtime_error("configuration: material has no density");
+  }
+  return it->second;
+}
+
+iREAL equivalentSphereRadius(iREAL totalMass, std::size_t count,
+                             delta::geometry::material::MaterialType material)
+{
+  if (count == 0 || !(totalMass > 0.0) || !std::isfinite(totalMass))
+  {
+    throw std::runtime_error("configuration: totalMass must be positive");
+  }
+  const iREAL massPerParticle = totalMass / static_cast<iREAL>(count);
+  const iREAL radius = std::pow((3.0 * massPerParticle) /
+                                (4.0 * kPi * densityOf(material)), 1.0 / 3.0);
+  if (!(radius > 0.0) || !std::isfinite(radius))
+  {
+    throw std::runtime_error("configuration: computed radius is invalid");
+  }
+  return radius;
+}
+
+void setSphereProperties(delta::world::structure::Object& object, iREAL radius,
+                         delta::geometry::material::MaterialType material)
+{
+  if (!(radius > 0.0) || !std::isfinite(radius))
+  {
+    throw std::runtime_error("configuration: sphere radius must be positive");
+  }
+  object.setRad(radius);
+  object.setMass(densityOf(material) * (4.0 / 3.0) * kPi *
+                 radius * radius * radius);
+}
+
+iREAL enclosingRadius(delta::geometry::mesh::Mesh* mesh,
+                           delta::world::structure::Object& object)
+{
+  const std::array<iREAL, 3> lo = mesh->getBoundaryMinVertex();
+  const std::array<iREAL, 3> hi = mesh->getBoundaryMaxVertex();
+  const std::array<iREAL, 3> centre = object.getCentre();
+  iREAL radius = 0.0;
+  for (int d = 0; d < 3; ++d)
+  {
+    const iREAL a = std::abs(lo[d] - centre[d]);
+    const iREAL b = std::abs(hi[d] - centre[d]);
+    if (a > radius) radius = a;
+    if (b > radius) radius = b;
+  }
+  return radius;
+}
+
+void validateScene(std::vector<delta::world::structure::Object>& objects,
+                   iREAL xzSpacing, iREAL ySpacing)
+{
+  if (!(xzSpacing > 0.0) || !(ySpacing > 0.0))
+  {
+    throw std::runtime_error("configuration: lattice spacing must be positive");
+  }
+  const iREAL minSpacing = std::min(xzSpacing, ySpacing);
+  for (std::size_t i = 0; i < objects.size(); ++i)
+  {
+    const iREAL rad = objects[i].getRad();
+    const iREAL mass = objects[i].getMass();
+    if (!(rad > 0.0) || !std::isfinite(rad))
+    {
+      throw std::runtime_error("configuration: particle has invalid radius");
+    }
+    if (!(mass > 0.0) || !std::isfinite(mass))
+    {
+      throw std::runtime_error("configuration: particle has invalid mass");
+    }
+    if (2.0 * rad > minSpacing * (1.0 + 1e-9))
+    {
+      throw std::runtime_error(
+          "configuration: particle diameter exceeds lattice spacing "
+          "(overlapping initial configuration)");
+    }
+  }
+}
+
+}  // namespace
+
  void delta::world::configuration::uniformlyDistributedTotalMass(
 	  std::vector<delta::world::structure::Object>&		insitu,
 	  iREAL 												position[3],
@@ -37,22 +135,34 @@
       int 												noPointsPerParticle
       )
 {
+   if (xzcuts <= 0 || ycuts <= 0 || !(gridxyLength > 0.0) ||
+       !(hopperWidth > 0.0) || !(totalMass > 0.0))
+   {
+     throw std::runtime_error("configuration: invalid lattice parameters");
+   }
+   const iREAL xzSpacing = gridxyLength / static_cast<iREAL>(xzcuts);
+   const iREAL ySpacing  = gridxyLength / static_cast<iREAL>(ycuts);
+
    //create xzy cuts above hopper, position starts at left lower inner corner
    std::vector<std::array<iREAL, 3>> grid = delta::world::layout::makeGridLayout(position, xzcuts, ycuts, gridxyLength);
+   if (grid.empty())
+   {
+     throw std::runtime_error("configuration: empty lattice layout");
+   }
 
    delta::geometry::material::MaterialType material = delta::geometry::material::MaterialType::WOOD;
    bool isObstacle = false;
    bool isFriction = false;
    bool isConvex = true;
 
-   iREAL xmin = 1; iREAL xmax = 0;
+   iREAL xmin = grid[0][0]; iREAL xmax = grid[0][0];
    for(unsigned i=0; i<grid.size(); i++)
    {
      std::array<iREAL, 3> p = {grid[i][0], grid[i][1], grid[i][2]};
 
      delta::world::structure::Object particles(
     		 isSphereOrNone ? "sphere": "granulate",
-    		 index+i, p, material, isObstacle, isFriction, isConvex, epsilon, {0, 0, 0}, {0,0,0});
+         index + static_cast<int>(i), p, material, isObstacle, isFriction, isConvex, epsilon, {0, 0, 0}, {0,0,0});
      insitu.push_back(particles);
 
      if(p[0] < xmin) xmin = p[0];
@@ -81,20 +191,16 @@
     delta::world::configuration::uniSphereRadius(totalMass, insitu);
   } else {
     delta::world::configuration::uniMeshGeometry(totalMass, noPointsPerParticle, insitu);
-
-    //delta::world::configuration::uniCubeGeometry(totalMass, noPointsPerParticle, insitu);
   }
 
   //////////////////////////////////////////////////////
   /////MIN AND MAX RADIUS//////////////////////////////
   //////////////////////////////////////////////////////
   iREAL maxRad = 0.0;
-  iREAL minRad = 1.00;
 
   for(unsigned i=0; i<insitu.size(); i++)
   {
     if(maxRad <= insitu[i].getRad()) maxRad = insitu[i].getRad();
-    if(minRad >= insitu[i].getRad()) minRad = insitu[i].getRad();
   }
 
   //lift above max radii
@@ -104,20 +210,10 @@
     iREAL p[3] = {pos[0], pos[1] + maxRad+epsilon, pos[2]};
 
     insitu[i].setCentre(p);
-
-    if(!isSphereOrNone)
-    {
-	  auto yCoordinates = insitu[i].getMesh().getYCoordinatesAsVector();
-
-	  if(yCoordinates.size() >= 0)
-	  {
-		for(unsigned i=0; i<yCoordinates.size(); i++)
-		{
-		  yCoordinates[i] += maxRad+epsilon;
-		}
-	  }
-    }
+    insitu[i].setRad(insitu[i].getRad());  // refresh halo/bbox after setCentre
   }
+
+  validateScene(insitu, xzSpacing, ySpacing);
 }
 
 void delta::world::configuration::nonUniformlyDistributedTotalMass(
@@ -130,26 +226,38 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
 	iREAL 											hopperWidth,
 	int 												index,
 	iREAL 											epsilon,
-	iREAL 											isSphereOrNone,
+	bool 											isSphereOrNone,
 	iREAL 											subcellx,
 	int 												noPointsPerParticle)
 {
+   if (xzcuts <= 0 || ycuts <= 0 || !(gridxyLength > 0.0) ||
+       !(hopperWidth > 0.0) || !(totalMass > 0.0))
+   {
+     throw std::runtime_error("configuration: invalid lattice parameters");
+   }
+   const iREAL xzSpacing = gridxyLength / static_cast<iREAL>(xzcuts);
+   const iREAL ySpacing  = gridxyLength / static_cast<iREAL>(ycuts);
+
    //create xzy cuts above hopper, position starts at left lower inner corner
    std::vector<std::array<iREAL, 3>> grid = delta::world::layout::makeGridLayout(position, xzcuts, ycuts, gridxyLength);
+   if (grid.empty())
+   {
+     throw std::runtime_error("configuration: empty lattice layout");
+   }
 
    delta::geometry::material::MaterialType material = delta::geometry::material::MaterialType::WOOD;
    bool isObstacle = false;
    bool isFriction = false;
    bool isConvex = true;
 
-   iREAL xmin = 1; iREAL xmax = 0;
+   iREAL xmin = grid[0][0]; iREAL xmax = grid[0][0];
    for(unsigned i=0; i<grid.size(); i++)
    {
      std::array<iREAL, 3> p = {grid[i][0], grid[i][1], grid[i][2]};
 
      delta::world::structure::Object particles(
     		 isSphereOrNone ? "sphere": "granulate",
-    		 index+1, p, material, isObstacle, isFriction, isConvex, epsilon, {0,0,0}, {0,0,0});
+         index + static_cast<int>(i), p, material, isObstacle, isFriction, isConvex, epsilon, {0,0,0}, {0,0,0});
      insitu.push_back(particles);
 
      if(p[0] < xmin) xmin = p[0];
@@ -171,6 +279,7 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
      insitu[i].setCentre(tmp);
    }
 
+  (void)subcellx;
   if(isSphereOrNone)
   {
     delta::world::configuration::nonUniSphereRadius(totalMass, subcellx, insitu);
@@ -182,12 +291,10 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
   /////MIN AND MAX RADIUS//////////////////////////////
   //////////////////////////////////////////////////////
   iREAL maxRad = 0.0;
-  iREAL minRad = 1.00;
 
   for(unsigned i=0; i<insitu.size(); i++)
   {
     if(maxRad <= insitu[i].getRad()) maxRad = insitu[i].getRad();
-    if(minRad >= insitu[i].getRad()) minRad = insitu[i].getRad();
   }
 
   //lift above max radii
@@ -197,39 +304,26 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
     iREAL p[3] = {pos[0], pos[1] + maxRad+epsilon, pos[2]};
 
     insitu[i].setCentre(p);
-
-    if(!isSphereOrNone)
-    {
-	  auto yCoordinates = insitu[i].getMesh().getYCoordinatesAsVector();
-
-	  if(yCoordinates.size() >= 0)
-	  {
-		for(unsigned i=0; i<yCoordinates.size(); i++)
-		{
-		  yCoordinates[i] += maxRad+epsilon;
-		}
-	  }
-    }
+    insitu[i].setRad(insitu[i].getRad());  // refresh halo/bbox after setCentre
   }
   //////////////////////////////////////////////////////
   //////////////////////////////////////////////////////
+
+  validateScene(insitu, xzSpacing, ySpacing);
 }
 
  void delta::world::configuration::uniSphereRadius(
     iREAL 											totalMass,
     std::vector<delta::world::structure::Object>&		objects)
 {
-  if((!objects.size()) > 0) return;
+  if (objects.empty()) return;
 
   delta::geometry::material::MaterialType material = objects[0].getMaterial();
-
-  iREAL massPerParticle = totalMass/(iREAL)objects.size();
-  iREAL radius = std::pow((3.0*massPerParticle)/(4.0 * 3.14 * int(delta::geometry::material::materialToDensitymap.find(material)->second)), (1.0/3.0));
+  const iREAL radius = equivalentSphereRadius(totalMass, objects.size(), material);
 
   for(unsigned i=0; i<objects.size(); i++)
   {
-	//printf("%f\n", radius);
-    objects[i].setRad(radius);
+    setSphereProperties(objects[i], radius, material);
   }
 }
 
@@ -238,14 +332,12 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
     int 												noPointsPerParticle,
     std::vector<delta::world::structure::Object>&		objects)
 {
-  iREAL massPerParticle = totalMass/(iREAL)objects.size();
+  if (objects.empty()) return;
   delta::geometry::material::MaterialType material = objects[0].getMaterial();
+  const iREAL radius = equivalentSphereRadius(totalMass, objects.size(), material);
 
-  iREAL radius = std::pow((3.0*massPerParticle)/(4.0 * 3.14 * int(delta::geometry::material::materialToDensitymap.find(material)->second)), (1.0/3.0));
-  //printf("%f %i %f\n", radius, int(delta::geometry::material::materialToDensitymap.find(material)->second), massPerParticle);
-
+  std::vector<delta::geometry::mesh::Mesh*> meshes;
   iREAL reMassTotal = 0;
-  iREAL masssphere = 0;
 
   for(unsigned i=0; i<objects.size(); i++)
   {
@@ -253,38 +345,42 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
     iREAL position[3] = {pos[0], pos[1], pos[2]};
 
     delta::geometry::mesh::Mesh *mesh = delta::geometry::primitive::granulate::generateParticle(position, (radius*2), noPointsPerParticle);
-	objects[i].setMesh(*mesh);
+    if (mesh == nullptr) throw std::runtime_error("configuration: mesh generation failed");
+    objects[i].setMesh(*mesh);
+    objects[i].setRad(enclosingRadius(mesh, objects[i]));
 
-    iREAL mt = objects[i].getMass();
-
-    //iREAL vt = objects[i].getMesh().computeVolume();
-    //iREAL vs = (4.0/3.0) * 3.14 * std::pow(radius,3);
-    //iREAL ms = (4.0/3.0) * 3.14 * std::pow(radius,3) * int(material);
+    const iREAL mt = mesh->computeMass(material);
+    if (!(mt > 0.0) || !std::isfinite(mt))
+    {
+      throw std::runtime_error("configuration: generated mesh has invalid mass");
+    }
+    objects[i].setMass(mt);
+    meshes.push_back(mesh);
     reMassTotal += mt;
-    masssphere += mt;
-    //printf("SphereVol:%f SphereMas:%f TriVol:%.10f TriMas:%f\n", vs, ms, vt, mt);
   }
 
-  iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
-  //printf("MASSSPHERE:%f MASSMESH:%f RESCALE:%f\n", masssphere, reMassTotal, rescale);
+  if (!(reMassTotal > 0.0) || !std::isfinite(reMassTotal))
+  {
+    throw std::runtime_error("configuration: initial mesh mass is invalid");
+  }
+  const iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
+  if (!(rescale > 0.0) || !std::isfinite(rescale))
+  {
+    throw std::runtime_error("configuration: mass rescale is invalid");
+  }
 
-  reMassTotal=0;
   for(unsigned j=0; j<objects.size(); j++)
   {
-    objects[j].getMesh().scaleXYZ(rescale);
-    objects[j].setRad(objects[j].getRad()*rescale);
-
-    //iREAL mt = delta::geometry::properties::getMass(xCoordinatesArray[j], yCoordinatesArray[j], zCoordinatesArray[j], delta::geometry::material::MaterialType::WOOD);
-    //iREAL vt = delta::geometry::properties::getVolume(xCoordinatesArray[j], yCoordinatesArray[j], zCoordinatesArray[j]);
-    //iREAL vs = (4.0/3.0) * 3.14 * std::pow(radius,3);
-    //iREAL ms = (4.0/3.0) * 3.14 * std::pow(radius,3) * int(delta::geometry::material::MaterialDensity::WOOD);
-
-    //reMassTotal += mt;
-    //masssphere += ms;
-
-    //printf("SphereVol:%f SphereMas:%f TriVol:%.10f TriMas:%f\n", vs, ms, vt, mt);
+    meshes[j]->scaleXYZ(rescale);
+    objects[j].setMesh(*meshes[j]);
+    objects[j].setRad(enclosingRadius(meshes[j], objects[j]));
+    const iREAL mt = meshes[j]->computeMass(material);
+    if (!(mt > 0.0) || !std::isfinite(mt))
+    {
+      throw std::runtime_error("configuration: scaled mesh has invalid mass");
+    }
+    objects[j].setMass(mt);
   }
-  //printf("MASSSPHERE:%f MASSMESH:%f\n", masssphere, reMassTotal);
 }
 
  void delta::world::configuration::uniCubeGeometry(
@@ -292,33 +388,55 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
     int 												noPointsPerParticle,
     std::vector<delta::world::structure::Object>&		objects)
 {
-  iREAL massPerParticle = totalMass/(iREAL)objects.size();
-
+  if (objects.empty()) return;
+  (void)noPointsPerParticle;
   delta::geometry::material::MaterialType material = objects[0].getMaterial();
-  iREAL radius = std::pow((3.0*massPerParticle)/(4.0 * 3.14 * int(delta::geometry::material::materialToDensitymap.find(material)->second)), (1.0/3.0));
+  const iREAL radius = equivalentSphereRadius(totalMass, objects.size(), material);
 
+  std::vector<delta::geometry::mesh::Mesh*> meshes;
   iREAL reMassTotal = 0;
-  iREAL masssphere = 0;
 
-  for(int i=0; i<objects.size(); i++)
+  for(unsigned i=0; i<objects.size(); i++)
   {
     std::array<iREAL, 3> pos = objects[i].getCentre();
     iREAL position[3] = {pos[0], pos[1], pos[2]};
 
     delta::geometry::mesh::Mesh *mesh = delta::geometry::hull::generateHullCube(position, radius*2, radius*2, radius*2, 0, 0, 0, 0);
+    if (mesh == nullptr) throw std::runtime_error("configuration: mesh generation failed");
     objects[i].setMesh(*mesh);
+    objects[i].setRad(enclosingRadius(mesh, objects[i]));
 
-    iREAL mt = mesh->computeMass(material);
-
+    const iREAL mt = mesh->computeMass(material);
+    if (!(mt > 0.0) || !std::isfinite(mt))
+    {
+      throw std::runtime_error("configuration: generated cube has invalid mass");
+    }
+    objects[i].setMass(mt);
+    meshes.push_back(mesh);
     reMassTotal += mt;
   }
 
-  iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
+  if (!(reMassTotal > 0.0) || !std::isfinite(reMassTotal))
+  {
+    throw std::runtime_error("configuration: initial cube mass is invalid");
+  }
+  const iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
+  if (!(rescale > 0.0) || !std::isfinite(rescale))
+  {
+    throw std::runtime_error("configuration: mass rescale is invalid");
+  }
 
-  reMassTotal=0;
   for(unsigned j=0; j<objects.size(); j++)
   {
-    objects[j].getMesh().scaleXYZ(rescale);
+    meshes[j]->scaleXYZ(rescale);
+    objects[j].setMesh(*meshes[j]);
+    objects[j].setRad(enclosingRadius(meshes[j], objects[j]));
+    const iREAL mt = meshes[j]->computeMass(material);
+    if (!(mt > 0.0) || !std::isfinite(mt))
+    {
+      throw std::runtime_error("configuration: scaled cube has invalid mass");
+    }
+    objects[j].setMass(mt);
   }
 }
 
@@ -327,45 +445,40 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
     iREAL 											subcellx,
     std::vector<delta::world::structure::Object>&		objects)
 {
-  if((!objects.size()) > 0) return;
+  if (objects.empty()) return;
 
   delta::geometry::material::MaterialType material = objects[0].getMaterial();
+  const iREAL baseRadius = equivalentSphereRadius(totalMass, objects.size(), material);
+  (void)subcellx;
 
-  iREAL massPerParticle = totalMass/(iREAL)objects.size();
-  iREAL radius = std::pow((3.0*massPerParticle)/(4.0 * 3.14 * int(delta::geometry::material::materialToDensitymap.find(material)->second)), (1.0/3.0));
-
-  iREAL reMassTotal = 0;
-
-  iREAL mindiam = radius;
-  iREAL maxdiam = radius*2;
-
-  if(radius*2 > subcellx)
-    printf("ERROR:radius bigger than subcellx\n");
+  iREAL mindiam = baseRadius;
+  iREAL maxdiam = baseRadius*2;
 
   std::vector<iREAL> rad;
+  iREAL reMassTotal = 0;
   for(unsigned i=0; i<objects.size(); i++)
   {
     iREAL particleDiameter = mindiam + (iREAL)(rand()) / ((iREAL) (RAND_MAX/(maxdiam-mindiam)));
     rad.push_back(particleDiameter/2);
 
-    reMassTotal += (4.0/3.0) * 3.14 * std::pow(particleDiameter/2,3) * int(delta::geometry::material::materialToDensitymap.find(material)->second); //volume * mass
+    reMassTotal += (4.0/3.0) * kPi * std::pow(particleDiameter/2,3) * densityOf(material);
   }
 
-  //get total mass
-  //printf("TOTAL REMASS:%f\n", reMassTotal);
+  if (!(reMassTotal > 0.0) || !std::isfinite(reMassTotal))
+  {
+    throw std::runtime_error("configuration: initial sphere mass is invalid");
+  }
+  const iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
+  if (!(rescale > 0.0) || !std::isfinite(rescale))
+  {
+    throw std::runtime_error("configuration: sphere mass rescale is invalid");
+  }
 
-  iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
-
-  reMassTotal=0;
   for(unsigned i=0; i<rad.size(); i++)
   {
     rad[i] = rad[i] * rescale;
-    objects[0+i].setRad(rad[i]);
-
-    reMassTotal += (4.0/3.0) * 3.14 * std::pow(i,3) * int(delta::geometry::material::materialToDensitymap.find(material)->second); //volume * mass
+    setSphereProperties(objects[i], rad[i], material);
   }
-  //printf("RESCALE:%f\n", rescale);
-  //printf("TOTAL REREMASS:%f\n", reMassTotal);
 }
 
  void delta::world::configuration::nonUniMeshGeometry(
@@ -374,65 +487,64 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
 	int 												meshDensity,
 	std::vector<delta::world::structure::Object>&	objects)
 {
-  iREAL massPerParticle = totalMass/(iREAL)objects.size();
+  if (objects.empty()) return;
   delta::geometry::material::MaterialType material = objects[0].getMaterial();
+  const iREAL baseRadius = equivalentSphereRadius(totalMass, objects.size(), material);
+  (void)subcellx;
 
-  iREAL radius = std::pow((3.0*massPerParticle)/(4.0 * 3.14 * int(delta::geometry::material::materialToDensitymap.find(material)->second)), (1.0/3.0));
-
-  iREAL reMassTotal = 0;
-  //iREAL masssphere = 0;
-
-  //std::vector<iREAL> rad;
-  iREAL mindiam = radius;
-  iREAL maxdiam = radius*2;
-  if(radius*2 > subcellx)
-    printf("ERROR:radius bigger than subcellx\n");
+  iREAL mindiam = baseRadius;
+  iREAL maxdiam = baseRadius*2;
 
   std::vector<iREAL> rad;
+  std::vector<delta::geometry::mesh::Mesh*> meshes;
+  iREAL reMassTotal = 0;
 
-  for(int i=0; i<objects.size(); i++)
+  for(unsigned i=0; i<objects.size(); i++)
   {
     iREAL particleDiameter = mindiam + (iREAL)(rand()) / ((iREAL) (RAND_MAX/(maxdiam-mindiam)));
-
-    rad.push_back(particleDiameter/2);
-    radius = particleDiameter/2;
+    iREAL radius = particleDiameter/2;
+    rad.push_back(radius);
 
     iREAL position[3] = { objects[i].getCentre()[0], objects[i].getCentre()[1], objects[i].getCentre()[2]};
 
     delta::geometry::mesh::Mesh *mesh =
     	  delta::geometry::primitive::granulate::generateParticle(position, (radius*2), meshDensity);
-	objects[i].setMesh(*mesh);
+    if (mesh == nullptr) throw std::runtime_error("configuration: mesh generation failed");
+    objects[i].setMesh(*mesh);
+    objects[i].setRad(enclosingRadius(mesh, objects[i]));
 
-    iREAL mt = mesh->computeMass(material);
-    //iREAL vt = delta::geometry::properties::getVolume(xCoordinates, yCoordinates, zCoordinates);
-    //iREAL vs = (4.0/3.0) * 3.14 * std::pow(radius,3);
-    //iREAL ms = (4.0/3.0) * 3.14 * std::pow(radius,3)*int(delta::geometry::material::MaterialDensity::WOOD);
+    const iREAL mt = mesh->computeMass(material);
+    if (!(mt > 0.0) || !std::isfinite(mt))
+    {
+      throw std::runtime_error("configuration: generated mesh has invalid mass");
+    }
+    objects[i].setMass(mt);
+    meshes.push_back(mesh);
     reMassTotal += mt;
-    //masssphere += mt;
-    //printf("SphereVol:%f SphereMas:%f TriVol:%.10f TriMas:%f\n", vs, ms, vt, mt);
   }
 
-  iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
-  //printf("MASSSPHERE:%f MASSMESH:%f RESCALE:%f\n", masssphere, reMassTotal, rescale);
+  if (!(reMassTotal > 0.0) || !std::isfinite(reMassTotal))
+  {
+    throw std::runtime_error("configuration: initial mesh mass is invalid");
+  }
+  const iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
+  if (!(rescale > 0.0) || !std::isfinite(rescale))
+  {
+    throw std::runtime_error("configuration: mesh mass rescale is invalid");
+  }
 
-  //reMassTotal=0;
   for(unsigned j=0; j<objects.size(); j++)
   {
-    objects[j].getMesh().scaleXYZ(rescale);
-
-    rad[j] = rad[j] * rescale;
-
-    //iREAL mt = delta::geometry::properties::getMass(xCoordinatesArray[j], yCoordinatesArray[j], zCoordinatesArray[j], material);
-    //iREAL vt = delta::geometry::properties::getVolume(xCoordinatesArray[j], yCoordinatesArray[j], zCoordinatesArray[j]);
-    //iREAL vs = (4.0/3.0) * 3.14 * std::pow(radius,3);
-    //iREAL ms = (4.0/3.0) * 3.14 * std::pow(radius,3)*int(delta::geometry::material::MaterialDensity::WOOD);
-
-    //reMassTotal += mt;
-    //masssphere += ms;
-
-    //printf("SphereVol:%f SphereMas:%f TriVol:%.10f TriMas:%f\n", vs, ms, vt, mt);
+    meshes[j]->scaleXYZ(rescale);
+    objects[j].setMesh(*meshes[j]);
+    objects[j].setRad(enclosingRadius(meshes[j], objects[j]));
+    const iREAL mt = meshes[j]->computeMass(material);
+    if (!(mt > 0.0) || !std::isfinite(mt))
+    {
+      throw std::runtime_error("configuration: scaled mesh has invalid mass");
+    }
+    objects[j].setMass(mt);
   }
-  //printf("MASSSPHERE:%f MASSMESH:%f\n", masssphere, reMassTotal);
 }
 
  void delta::world::configuration::nonUniCubeGeometry(
@@ -441,63 +553,62 @@ void delta::world::configuration::nonUniformlyDistributedTotalMass(
   int 											meshDensity,
   std::vector<delta::world::structure::Object>&	objects)
 {
-   iREAL massPerParticle = totalMass/(iREAL)objects.size();
+   if (objects.empty()) return;
+   (void)meshDensity;
    delta::geometry::material::MaterialType material = objects[0].getMaterial();
+   const iREAL baseRadius = equivalentSphereRadius(totalMass, objects.size(), material);
+   (void)subcellx;
 
-   iREAL radius = std::pow((3.0*massPerParticle)/(4.0 * 3.14 * int(delta::geometry::material::materialToDensitymap.find(material)->second)), (1.0/3.0));
-
-   iREAL reMassTotal = 0;
-   //iREAL masssphere = 0;
-
-   //std::vector<iREAL> rad;
-   iREAL mindiam = radius;
-   iREAL maxdiam = radius*2;
-   if(radius*2 > subcellx)
-     printf("ERROR:radius bigger than subcellx\n");
+   iREAL mindiam = baseRadius;
+   iREAL maxdiam = baseRadius*2;
 
    std::vector<iREAL> rad;
+   std::vector<delta::geometry::mesh::Mesh*> meshes;
+   iREAL reMassTotal = 0;
 
-   for(int i=0; i<objects.size(); i++)
+   for(unsigned i=0; i<objects.size(); i++)
    {
      iREAL particleDiameter = mindiam + (iREAL)(rand()) / ((iREAL) (RAND_MAX/(maxdiam-mindiam)));
-
-     rad.push_back(particleDiameter/2);
-     radius = particleDiameter/2;
+     iREAL radius = particleDiameter/2;
+     rad.push_back(radius);
 
      iREAL position[3] = { objects[i].getCentre()[0], objects[i].getCentre()[1], objects[i].getCentre()[2]};
 
-    delta::geometry::mesh::Mesh *mesh = delta::geometry::hull::generateHullCube(position, radius*2, radius*2, radius*2, 0, 0, 0, 0);
-    objects[i].setMesh(*mesh);
+     delta::geometry::mesh::Mesh *mesh = delta::geometry::hull::generateHullCube(position, radius*2, radius*2, radius*2, 0, 0, 0, 0);
+     if (mesh == nullptr) throw std::runtime_error("configuration: mesh generation failed");
+     objects[i].setMesh(*mesh);
+     objects[i].setRad(enclosingRadius(mesh, objects[i]));
 
-     iREAL mt = mesh->computeMass(material);
-     //iREAL vt = delta::geometry::properties::getVolume(xCoordinates, yCoordinates, zCoordinates);
-     //iREAL vs = (4.0/3.0) * 3.14 * std::pow(radius,3);
-     //iREAL ms = (4.0/3.0) * 3.14 * std::pow(radius,3)*int(delta::geometry::material::MaterialDensity::WOOD);
+     const iREAL mt = mesh->computeMass(material);
+     if (!(mt > 0.0) || !std::isfinite(mt))
+     {
+       throw std::runtime_error("configuration: generated cube has invalid mass");
+     }
+     objects[i].setMass(mt);
+     meshes.push_back(mesh);
      reMassTotal += mt;
-     //masssphere += mt;
-     //printf("SphereVol:%f SphereMas:%f TriVol:%.10f TriMas:%f\n", vs, ms, vt, mt);
    }
 
-   iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
-   //printf("MASSSPHERE:%f MASSMESH:%f RESCALE:%f\n", masssphere, reMassTotal, rescale);
+   if (!(reMassTotal > 0.0) || !std::isfinite(reMassTotal))
+   {
+     throw std::runtime_error("configuration: initial cube mass is invalid");
+   }
+   const iREAL rescale = std::pow((totalMass/reMassTotal), 1.0/3.0);
+   if (!(rescale > 0.0) || !std::isfinite(rescale))
+   {
+     throw std::runtime_error("configuration: cube mass rescale is invalid");
+   }
 
-   //reMassTotal=0;
    for(unsigned j=0; j<objects.size(); j++)
    {
-     objects[j].getMesh().scaleXYZ(rescale);
-
-     rad[j] = rad[j] * rescale;
-
-     //iREAL mt = delta::geometry::properties::getMass(xCoordinatesArray[j], yCoordinatesArray[j], zCoordinatesArray[j], material);
-     //iREAL vt = delta::geometry::properties::getVolume(xCoordinatesArray[j], yCoordinatesArray[j], zCoordinatesArray[j]);
-     //iREAL vs = (4.0/3.0) * 3.14 * std::pow(radius,3);
-     //iREAL ms = (4.0/3.0) * 3.14 * std::pow(radius,3)*int(delta::geometry::material::MaterialDensity::WOOD);
-
-     //reMassTotal += mt;
-     //masssphere += ms;
-
-     //printf("SphereVol:%f SphereMas:%f TriVol:%.10f TriMas:%f\n", vs, ms, vt, mt);
+     meshes[j]->scaleXYZ(rescale);
+     objects[j].setMesh(*meshes[j]);
+     objects[j].setRad(enclosingRadius(meshes[j], objects[j]));
+     const iREAL mt = meshes[j]->computeMass(material);
+     if (!(mt > 0.0) || !std::isfinite(mt))
+     {
+       throw std::runtime_error("configuration: scaled cube has invalid mass");
+     }
+     objects[j].setMass(mt);
    }
-   //printf("MASSSPHERE:%f MASSMESH:%f\n", masssphere, reMassTotal);
 }
-

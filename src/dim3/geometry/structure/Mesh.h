@@ -581,17 +581,17 @@ class delta::geometry::mesh::Mesh {
     std::vector<iREAL>   						_yCoordinates;
     std::vector<iREAL>   						_zCoordinates;
 
-    std::array<iREAL, 3>							_minBoundary;
-    std::array<iREAL, 3>							_maxBoundary;
+    std::array<iREAL, 3>							_minBoundary = {{0.0, 0.0, 0.0}};
+    std::array<iREAL, 3>							_maxBoundary = {{0.0, 0.0, 0.0}};
 
     //dimensions
-    iREAL                						_wx;
-    iREAL                						_wy;
-    iREAL                						_wz;
+    iREAL                						_wx = 0.0;
+    iREAL                						_wy = 0.0;
+    iREAL                						_wz = 0.0;
 
-    iREAL 										_maxMeshSize;
-    iREAL 										_minMeshSize;
-    iREAL										_avgMeshSize;
+    iREAL 										_maxMeshSize = 0.0;
+    iREAL 										_minMeshSize = 0.0;
+    iREAL										_avgMeshSize = 0.0;
 
     //https://en.wikipedia.org/wiki/Trace_%28linear_algebra%29
     #define TRACE(A) ((A)[0] + (A)[4] + (A)[8])

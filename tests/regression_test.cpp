@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -33,6 +34,7 @@
 #include "dim3/dynamics/dynamics.h"
 #include "dim3/geometry/material.h"
 #include "dim3/world/World.h"
+#include "dim3/world/scenario/configuration.h"
 #include "dim3/world/structure/Object.h"
 
 #define CHECK(cond)                                                        \
@@ -110,6 +112,8 @@ int main() {
                               delta::core::data::Meta::CollisionModel::Sphere, 1.0);
     auto objects = world.getObjects();
     CHECK(objects.size() == 2u);
+    CHECK(objects[0].getGlobalParticleId() != objects[1].getGlobalParticleId());
+    for (auto& o : objects) CHECK(o.getMass() > 0.0 && std::isfinite(o.getMass()));
 
     std::array<iREAL, 3> emin = {{1E99, 1E99, 1E99}};
     std::array<iREAL, 3> emax = {{-1E99, -1E99, -1E99}};
@@ -156,6 +160,26 @@ int main() {
     mixed.push_back(sphere(99, {{0.5, 0.5, 0.5}}, true));
     delta::core::data::Structure structure(mixed);
     CHECK(structure.getNumberOfTriangles() > 0);
+  }
+
+  // ---- configuration: unique IDs, nonzero mass/radius, finite bbox -------
+  {
+    std::vector<delta::world::structure::Object> objects;
+    iREAL pos[3] = {0.0, 0.0, 0.0};
+    delta::world::configuration::uniformlyDistributedTotalMass(
+        objects, pos, 2, 1, 0.2, 0.5, 0.25, 0, 0.002, true, 4);
+    CHECK(objects.size() == 4u);
+    std::set<int> ids;
+    for (auto& o : objects) {
+      CHECK(ids.insert(o.getGlobalParticleId()).second);
+      CHECK(o.getRad() > 0.0 && std::isfinite(o.getRad()));
+      CHECK(o.getMass() > 0.0 && std::isfinite(o.getMass()));
+      auto lo = o.getMinBoundaryVertex();
+      auto hi = o.getMaxBoundaryVertex();
+      for (int d = 0; d < 3; ++d) {
+        CHECK(std::isfinite(lo[d]) && std::isfinite(hi[d]) && lo[d] <= hi[d]);
+      }
+    }
   }
 
   // ---- L4 + L3: collision counter assigned; bad model fails loudly --------

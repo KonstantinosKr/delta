@@ -9,10 +9,12 @@
 #include "FrameStaging.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <stdexcept>
+#include <string>
 
 #include <glob.h>
 
@@ -37,15 +39,21 @@ vtkSmartPointer<vtkDataArray> makeArray(
     auto array = vtkSmartPointer<vtkIntArray>::New();
     array->SetNumberOfComponents(field.components);
     array->SetName(field.name.c_str());
-    for (std::size_t i = 0; i < field.data.size(); ++i)
-      array->InsertNextTuple1(static_cast<int>(field.data[i]));
+    std::vector<int> tuple(field.components);
+    for (std::size_t i = 0; i + std::size_t(field.components) <= field.data.size();
+         i += std::size_t(field.components)) {
+      for (int c = 0; c < field.components; ++c)
+        tuple[c] = static_cast<int>(field.data[i + c]);
+      array->InsertNextTuple(tuple.data());
+    }
     return array;
   }
   auto array = vtkSmartPointer<vtkDoubleArray>::New();
   array->SetNumberOfComponents(field.components);
   array->SetName(field.name.c_str());
-  for (std::size_t i = 0; i < field.data.size(); ++i)
-    array->InsertNextTuple1(field.data[i]);
+  for (std::size_t i = 0; i + std::size_t(field.components) <= field.data.size();
+       i += std::size_t(field.components))
+    array->InsertNextTuple(&field.data[i]);
   return array;
 }
 #endif
@@ -67,6 +75,9 @@ void delta::core::io::FrameStaging::validate() const
   }
   for (std::size_t f = 0; f < pointFields.size(); ++f) {
     const Field& field = pointFields[f];
+    if (field.components < 1)
+      throw std::logic_error("FrameStaging: point field '" + field.name + "' has " +
+                             std::to_string(field.components) + " components");
     const std::size_t expected = points.size() * std::size_t(field.components);
     if (field.data.size() != expected)
       throw std::logic_error("FrameStaging: point field '" + field.name + "' has " +
@@ -75,6 +86,9 @@ void delta::core::io::FrameStaging::validate() const
   }
   for (std::size_t f = 0; f < cellFields.size(); ++f) {
     const Field& field = cellFields[f];
+    if (field.components < 1)
+      throw std::logic_error("FrameStaging: cell field '" + field.name + "' has " +
+                             std::to_string(field.components) + " components");
     const std::size_t expected = cells.size() * std::size_t(field.components);
     if (field.data.size() != expected)
       throw std::logic_error("FrameStaging: cell field '" + field.name + "' has " +
@@ -126,7 +140,8 @@ void delta::core::io::writeVTU(const std::string& path, const std::string& name,
   auto writer = vtkSmartPointer<vtkXMLUnstructuredGridWriter>::New();
   writer->SetFileName(filename.c_str());
   writer->SetInputData(grid);
-  writer->Write();
+  if (!writer->Write())
+    throw std::runtime_error("writeVTU: failed to write '" + filename + "'");
 
   writePVD(path, name);
 }
@@ -161,10 +176,16 @@ void writeDataArray(std::ostream& os, const char* type, const char* name,
   if (components != 1) os << " NumberOfComponents=\"" << components << "\"";
   os << " format=\"ascii\">\n          ";
   char buf[64];
+  const std::string typeName(type);
   for (std::size_t i = 0; i < data.size(); ++i) {
-    if (integer)
-      std::snprintf(buf, sizeof(buf), "%d", static_cast<int>(data[i]));
-    else
+    if (integer) {
+      if (typeName == "Int64")
+        std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(std::llround(data[i])));
+      else if (typeName == "UInt8")
+        std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(std::llround(data[i])));
+      else
+        std::snprintf(buf, sizeof(buf), "%d", static_cast<int>(std::llround(data[i])));
+    } else
       std::snprintf(buf, sizeof(buf), "%.17g", data[i]);
     os << buf;
     os << (((i + 1) % components == 0) ? '\n' : ' ');
@@ -182,7 +203,8 @@ void delta::core::io::writeVTUAscii(const std::string& path, const std::string& 
 
   const std::string filename = path + name + "_" + std::to_string(step) + ".vtu";
   std::ofstream os(filename.c_str());
-  if (!os) return;
+  if (!os.is_open())
+    throw std::runtime_error("writeVTUAscii: cannot open '" + filename + "'");
 
   os << "<?xml version=\"1.0\"?>\n"
         "<VTKFile type=\"UnstructuredGrid\" version=\"1.0\" byte_order=\"LittleEndian\">\n"
@@ -246,6 +268,8 @@ void delta::core::io::writeVTUAscii(const std::string& path, const std::string& 
         "  </UnstructuredGrid>\n"
         "</VTKFile>\n";
   os.close();
+  if (os.fail())
+    throw std::runtime_error("writeVTUAscii: failed writing '" + filename + "'");
 
   writePVD(path, name);
 }
@@ -267,13 +291,15 @@ void delta::core::io::writePVD(const std::string& path, const std::string& name)
                                        base.size() - prefix.size() - suffix.size());
       frames.push_back(std::make_pair(std::atoi(digits.c_str()), base));
     }
+    globfree(&matches);
   }
-  globfree(&matches);
 
   std::sort(frames.begin(), frames.end());
 
-  std::ofstream pvd(path + name + ".pvd");
-  if (!pvd) return;
+  const std::string pvdFile = path + name + ".pvd";
+  std::ofstream pvd(pvdFile.c_str());
+  if (!pvd.is_open())
+    throw std::runtime_error("writePVD: cannot open '" + pvdFile + "'");
   pvd << "<?xml version=\"1.0\"?>\n"
          "<VTKFile type=\"Collection\" version=\"0.1\" byte_order=\"LittleEndian\">\n"
          "  <Collection>\n";
@@ -285,4 +311,7 @@ void delta::core::io::writePVD(const std::string& path, const std::string& name)
   }
   pvd << "  </Collection>\n"
          "</VTKFile>\n";
+  pvd.close();
+  if (pvd.fail())
+    throw std::runtime_error("writePVD: failed writing '" + pvdFile + "'");
 }

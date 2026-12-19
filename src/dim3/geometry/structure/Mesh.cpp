@@ -9,6 +9,7 @@
 #include "Triangle.h"
 #include "dim3/geometry/operators/vertex.h"
 
+#include <algorithm>
 #include <vector>
 #include <map>
 #include <cmath>
@@ -44,6 +45,7 @@ delta::geometry::mesh::Mesh::Mesh(
 {
   _maxMeshSize = 0;
   _minMeshSize = 1E99;
+  _avgMeshSize = 0;
 
   iREAL min = 1E99;
   iREAL max = 0;
@@ -96,7 +98,7 @@ delta::geometry::mesh::Mesh::Mesh(
 
   _minMeshSize = min;
   _maxMeshSize = max;
-  _avgMeshSize = _avgMeshSize / xCoordinates.size();
+  _avgMeshSize = xCoordinates.empty() ? 0.0 : _avgMeshSize / xCoordinates.size();
 
   compressFromVectors();
 }
@@ -253,6 +255,7 @@ void delta::geometry::mesh::Mesh::flatten()
 
   _maxMeshSize = 0;
   _minMeshSize = 1E99;
+  _avgMeshSize = 0;
 
   iREAL min = 1E99;
   iREAL max = 0;
@@ -298,7 +301,7 @@ void delta::geometry::mesh::Mesh::flatten()
 
   _minMeshSize = min;
   _maxMeshSize = max;
-  _avgMeshSize = _avgMeshSize / _xCoordinates.size();
+  _avgMeshSize = _xCoordinates.empty() ? 0.0 : _avgMeshSize / _xCoordinates.size();
 }
 
 void delta::geometry::mesh::Mesh::flatten(
@@ -308,6 +311,7 @@ void delta::geometry::mesh::Mesh::flatten(
 {
   _maxMeshSize = 0;
   _minMeshSize = 1E99;
+  _avgMeshSize = 0;
 
   iREAL min = 1E99;
   iREAL max = 0;
@@ -351,7 +355,7 @@ void delta::geometry::mesh::Mesh::flatten(
 
   _minMeshSize = min;
   _maxMeshSize = max;
-  _avgMeshSize = _avgMeshSize / _xCoordinates.size();
+  _avgMeshSize = xCoordinates.empty() ? 0.0 : _avgMeshSize / xCoordinates.size();
 }
 
 void delta::geometry::mesh::Mesh::replace (
@@ -461,56 +465,67 @@ void delta::geometry::mesh::Mesh::rotateZ(iREAL alphaZ)
 
 iREAL delta::geometry::mesh::Mesh::computeDiameter()
 {
-  return delta::geometry::operators::vertex::computeXYZw(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  return computeXYZw();
 }
 
 iREAL delta::geometry::mesh::Mesh::computeXYZw()
 {
-  return delta::geometry::operators::vertex::computeXYZw(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  const std::array<iREAL, 3> min = getBoundaryMinVertex();
+  const std::array<iREAL, 3> max = getBoundaryMaxVertex();
+  const iREAL xw = std::abs(min[0] - max[0]);
+  const iREAL yw = std::abs(min[1] - max[1]);
+  const iREAL zw = std::abs(min[2] - max[2]);
+  return std::max(xw, std::max(yw, zw));
 }
 
 iREAL delta::geometry::mesh::Mesh::computeXZw()
 {
-  return delta::geometry::operators::vertex::computeXZw(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  const std::array<iREAL, 3> min = getBoundaryMinVertex();
+  const std::array<iREAL, 3> max = getBoundaryMaxVertex();
+  const iREAL xw = std::abs(min[0] - max[0]);
+  const iREAL zw = std::abs(min[2] - max[2]);
+  return std::max(xw, zw);
 }
 
 iREAL delta::geometry::mesh::Mesh::computeXw()
 {
-  return delta::geometry::operators::vertex::computeXw(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  const std::array<iREAL, 3> min = getBoundaryMinVertex();
+  const std::array<iREAL, 3> max = getBoundaryMaxVertex();
+  return std::abs(min[0] - max[0]);
 }
 
 iREAL delta::geometry::mesh::Mesh::computeYw()
 {
-  return delta::geometry::operators::vertex::computeYw(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  const std::array<iREAL, 3> min = getBoundaryMinVertex();
+  const std::array<iREAL, 3> max = getBoundaryMaxVertex();
+  return std::abs(min[1] - max[1]);
 }
 
 iREAL delta::geometry::mesh::Mesh::computeZw()
 {
-  return delta::geometry::operators::vertex::computeZw(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  const std::array<iREAL, 3> min = getBoundaryMinVertex();
+  const std::array<iREAL, 3> max = getBoundaryMaxVertex();
+  return std::abs(min[2] - max[2]);
 }
 
 std::array<iREAL, 3> delta::geometry::mesh::Mesh::computeBoundaryMinVertex()
 {
-  return delta::geometry::operators::vertex::computeBoundaryMinVertex(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  return getBoundaryMinVertex();
 }
 
 std::array<iREAL, 3> delta::geometry::mesh::Mesh::computeBoundaryMaxVertex()
 {
-  return delta::geometry::operators::vertex::computeBoundaryMaxVertex(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  return getBoundaryMaxVertex();
 }
 
 iREAL delta::geometry::mesh::Mesh::computeDiagonal()
 {
-  return delta::geometry::operators::vertex::computeDiagonal(
-	  _xCoordinates, _yCoordinates, _zCoordinates);
+  const std::array<iREAL, 3> min = getBoundaryMinVertex();
+  const std::array<iREAL, 3> max = getBoundaryMaxVertex();
+  const iREAL dx = max[0] - min[0];
+  const iREAL dy = max[1] - min[1];
+  const iREAL dz = max[2] - min[2];
+  return std::sqrt(dx*dx + dy*dy + dz*dz);
 }
 
 void delta::geometry::mesh::Mesh::computeCenterOfGeometry(
@@ -521,6 +536,7 @@ void delta::geometry::mesh::Mesh::computeCenterOfGeometry(
   centreOfGeometry[2] = 0.0;
 
   unsigned nVertices = _xCoordinates.size();
+  if (nVertices == 0) return;
 
   for(unsigned i=0;i<nVertices;i++)
   {
@@ -728,12 +744,28 @@ iREAL delta::geometry::mesh::Mesh::getAvgMeshSize()
 
 std::array<iREAL, 3> delta::geometry::mesh::Mesh::getBoundaryMinVertex()
 {
-  return _minBoundary;
+  if (_xCoordinates.empty()) return {{0.0, 0.0, 0.0}};
+  std::array<iREAL, 3> min = {{_xCoordinates[0], _yCoordinates[0], _zCoordinates[0]}};
+  for (std::size_t i = 1; i < _xCoordinates.size(); ++i)
+  {
+    if (_xCoordinates[i] < min[0]) min[0] = _xCoordinates[i];
+    if (_yCoordinates[i] < min[1]) min[1] = _yCoordinates[i];
+    if (_zCoordinates[i] < min[2]) min[2] = _zCoordinates[i];
+  }
+  return min;
 }
 
 std::array<iREAL, 3> delta::geometry::mesh::Mesh::getBoundaryMaxVertex()
 {
-  return _maxBoundary;
+  if (_xCoordinates.empty()) return {{0.0, 0.0, 0.0}};
+  std::array<iREAL, 3> max = {{_xCoordinates[0], _yCoordinates[0], _zCoordinates[0]}};
+  for (std::size_t i = 1; i < _xCoordinates.size(); ++i)
+  {
+    if (_xCoordinates[i] > max[0]) max[0] = _xCoordinates[i];
+    if (_yCoordinates[i] > max[1]) max[1] = _yCoordinates[i];
+    if (_zCoordinates[i] > max[2]) max[2] = _zCoordinates[i];
+  }
+  return max;
 }
 
 void delta::geometry::mesh::Mesh::toString()

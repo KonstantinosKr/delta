@@ -192,6 +192,38 @@ int main() {
                                                 : "only emitter (no VTK)");
   }
 
+  /* ---- multi-component point fields stay grouped --------------------- */
+  {
+    FrameStaging b = validBuffer();
+    b.pointFields.push_back({"velocity", 3, false,
+                             {1.0, 2.0, 3.0, 4.0, 5.0, 6.0,
+                              7.0, 8.0, 9.0, 10.0, 11.0, 12.0}});
+    const std::string dir = "frame_staging_out/";
+    std::string mk = "mkdir -p " + dir;
+    if (std::system(mk.c_str()) != 0) { std::fprintf(stderr, "mkdir failed\n"); return 1; }
+
+    delta::core::io::writeVTUAscii(dir, "multicomp", 8, b);
+    const std::string xml = slurp(dir + "multicomp_8.vtu");
+    CHECK(xml.find("Name=\"velocity\"") != std::string::npos);
+    CHECK(xml.find("NumberOfComponents=\"3\"") != std::string::npos);
+    const std::vector<double> vel = readArray(xml, "velocity");
+    CHECK(vel.size() == 12);
+    for (std::size_t i = 0; i < vel.size(); ++i)
+      CHECK(vel[i] == double(i + 1));
+  }
+
+  /* ---- a failed open/write is reported, not swallowed ----------------- */
+  {
+    FrameStaging b = validBuffer();
+    bool threw = false;
+    try {
+      delta::core::io::writeVTUAscii("no_such_frame_dir_xyz/", "bad", 0, b);
+    } catch (const std::runtime_error&) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+
   std::printf("frame_staging_test OK: validate() rejects dangling, degenerate "
               "and length-mismatched buffers; writeVTUAscii round-trips\n");
   return 0;

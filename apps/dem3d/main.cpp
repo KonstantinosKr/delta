@@ -22,6 +22,22 @@
 
 using namespace std;
 
+static void printUsage(const char* program)
+{
+	std::cout << "usage: " << program << " [options]\n"
+		  << "  --backend serial|amrex   engine to run (default serial)\n"
+		  << "  --mode nogrid|regular|adaptive|reluctant\n"
+		  << "                           AMReX broadphase grid (default nogrid; amrex only)\n"
+		  << "  --dt-source fixed|grid  fixed meta.dt or chapter-7 controller (default fixed)\n"
+		  << "  --scenario auto|diagonal\n"
+		  << "                           auto: hopper.mbfcp if present else 10^3 sphere pile;\n"
+		  << "                           diagonal: thesis 7.3 two-body diagonal collision\n"
+		  << "  --apply-scenario-contact\n"
+		  << "                           use the contact law declared by hopper.mbfcp\n"
+		  << "  -h, --help              print this help and exit\n";
+}
+
+
 /*
  * Target scenario is the real hopper file (input/hopper.mbfcp): 15625 spheres
  * in a 25^3 lattice plus 26 obstacle walls. makeSpherePile() stays as the
@@ -80,11 +96,83 @@ int main(int argc, const char *argv[]) {
 	std::string gridMode = "nogrid";
 	//"fixed" keeps simMeta.dt; "grid" lets the chapter-7 controller pick the step.
 	bool gridDt = false;
-	for(int a=1; a+1<argc; a++)
+	//"auto" keeps the historical hopper-file-or-pile behaviour.
+	std::string scenarioName = "auto";
+	bool applyScenarioContact = false;
+	bool modeSet = false;
+	for(int a=1; a<argc; a++)
 	{
-		if(std::string(argv[a]) == "--backend") {backendName = argv[a+1];}
-		if(std::string(argv[a]) == "--mode")    {gridMode    = argv[a+1];}
-		if(std::string(argv[a]) == "--dt-source" && std::string(argv[a+1]) == "grid") {gridDt = true;}
+		const std::string flag = argv[a];
+		if(flag == "-h" || flag == "--help")
+		{
+			printUsage(argv[0]);
+			return 0;
+		}
+		if(flag == "--apply-scenario-contact")
+		{
+			applyScenarioContact = true;
+			continue;
+		}
+		if(flag == "--backend" || flag == "--mode" ||
+		   flag == "--dt-source" || flag == "--scenario")
+		{
+			if(a + 1 >= argc)
+			{
+				std::cerr << flag << " requires a value" << std::endl;
+				return 2;
+			}
+			const std::string value = argv[++a];
+			if(flag == "--backend")
+			{
+				backendName = value;
+			}
+			else if(flag == "--mode")
+			{
+				gridMode = value;
+				modeSet = true;
+			}
+			else if(flag == "--dt-source")
+			{
+				if(value == "grid") {gridDt = true;}
+				else if(value == "fixed") {gridDt = false;}
+				else
+				{
+					std::cerr << "invalid --dt-source '" << value
+							  << "' (expected fixed or grid)" << std::endl;
+					return 2;
+				}
+			}
+			else {scenarioName = value;}
+			continue;
+		}
+		std::cerr << "unknown flag '" << flag << "'" << std::endl;
+		printUsage(argv[0]);
+		return 2;
+	}
+
+	if(backendName != "serial" && backendName != "amrex")
+	{
+		std::cerr << "unknown --backend '" << backendName << "' (serial|amrex)" << std::endl;
+		return 2;
+	}
+	if(gridMode != "nogrid" && gridMode != "regular" &&
+	   gridMode != "adaptive" && gridMode != "reluctant")
+	{
+		std::cerr << "unknown --mode '" << gridMode
+				  << "' (nogrid|regular|adaptive|reluctant)" << std::endl;
+		return 2;
+	}
+	if(backendName == "serial" && modeSet)
+	{
+		std::cerr << "--mode applies to --backend amrex only" << std::endl;
+		return 2;
+	}
+	if(scenarioName != "auto" && scenarioName != "diagonal" &&
+	   scenarioName != "two-particles-crash-diagonal")
+	{
+		std::cerr << "unknown --scenario '" << scenarioName
+				  << "' (auto|diagonal)" << std::endl;
+		return 2;
 	}
 
 	bool amrexInitialised = false;
@@ -104,8 +192,14 @@ int main(int argc, const char *argv[]) {
 #endif
 
 	const std::string hopperFile = delta::core::io::inputPath("hopper.mbfcp");
-	std::ifstream hopper(hopperFile);
-	if(hopper.good())
+	const bool diagonalScenario =
+		(scenarioName == "diagonal" || scenarioName == "two-particles-crash-diagonal");
+	std::ifstream hopper;
+	if(!diagonalScenario)
+	{
+		hopper.open(hopperFile.c_str());
+	}
+	if(!diagonalScenario && hopper.good())
 	{
 		hopper.close();
 		//The mbfcp file carries no contact epsilon. The contact model's rest gap
@@ -127,27 +221,30 @@ int main(int argc, const char *argv[]) {
 		//--apply-scenario-contact makes the file authoritative instead of only
 		//reported. Off by default: a file whose SPRING differs from the old
 		//compiled-in 2E5 changes every trajectory, so that is opt-in.
-		for(int a=1; a<argc; a++)
+		if(applyScenarioContact)
 		{
-			if(std::string(argv[a]) == "--apply-scenario-contact")
+			delta::core::ContactParams params;   // defaults = old macros
+			if(scenario.surface.spring > 0.0)  {params.spring = scenario.surface.spring;}
+			//-1 is the file's "not given", and the ratio is dimensionless while
+			//the file's DASHPOT is a coefficient. Only take it when it is a
+			//plausible ratio, otherwise a raw coefficient would over-damp by
+			//orders of magnitude.
+			if(scenario.surface.dashpot >= 0.0 && scenario.surface.dashpot <= 1.0)
 			{
-				delta::core::ContactParams params;   // defaults = old macros
-				if(scenario.surface.spring > 0.0)  {params.spring = scenario.surface.spring;}
-				//-1 is the file's "not given", and the ratio is dimensionless while
-				//the file's DASHPOT is a coefficient. Only take it when it is a
-				//plausible ratio, otherwise a raw coefficient would over-damp by
-				//orders of magnitude.
-				if(scenario.surface.dashpot >= 0.0 && scenario.surface.dashpot <= 1.0)
-				{
-					params.dashpot = scenario.surface.dashpot;
-				}
-				if(scenario.surface.friction > 0.0) {params.friction = scenario.surface.friction;}
-				delta::contact::forces::setParams(params);
-				std::cout << "contact: using scenario values -> spring=" << params.spring
-						  << " dashpot=" << params.dashpot
-						  << " friction=" << params.friction << std::endl;
+				params.dashpot = scenario.surface.dashpot;
 			}
+			if(scenario.surface.friction > 0.0) {params.friction = scenario.surface.friction;}
+			delta::contact::forces::setParams(params);
+			std::cout << "contact: using scenario values -> spring=" << params.spring
+					  << " dashpot=" << params.dashpot
+					  << " friction=" << params.friction << std::endl;
 		}
+	}
+	else if(diagonalScenario)
+	{
+		delta::world::scenarios::twoParticlesCrashDiagonal(
+			particles, true, meshDensity, epsilon);
+		gravity = {0.0, 0.0, 0.0};
 	}
 	else
 	{

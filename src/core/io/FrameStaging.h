@@ -83,8 +83,9 @@ struct FrameStaging
  *                  without VTK can still produce frames and run the tests.
  *
  * Both validate() the staging first and call writePVD, so the two cannot drift
- * on anything except the bytes in the file - which tests/frame_staging_test.cpp
- * checks by parsing both back.
+ * on validation or the collection. tests/frame_staging_test.cpp parses the
+ * ascii emitter back; the VTK emitter is not round-trip-tested by this suite
+ * (it is compiled only when DELTA_HAVE_VTK).
  */
 void writeVTU(const std::string& path, const std::string& name, int step,
               const FrameStaging& buffer);

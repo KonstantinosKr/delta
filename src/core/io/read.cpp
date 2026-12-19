@@ -135,9 +135,9 @@ delta::geometry::mesh::Mesh* readStlAscii(const std::string& data)
     }
     vertices.push_back(v);
 
-    /* STL repeats a vertex for every triangle that uses it. Coalesce identical
-     * positions so the mesh has a real shared-vertex topology; the contact code
-     * walks vertices, and a fan of duplicated points would triple its work. */
+    /* STL repeats a vertex for every triangle that uses it. This reader keeps
+     * the emitted vertex stream as-is (three vertices per triangle) and faces
+     * index it directly; it does not coalesce identical positions. */
     if (vertices.size() % 3 == 0)
     {
       const std::size_t base = vertices.size() - 3;
@@ -147,6 +147,10 @@ delta::geometry::mesh::Mesh* readStlAscii(const std::string& data)
     }
   }
 
+  if (vertices.size() % 3 != 0)
+  {
+    throw std::runtime_error("readStlAscii: partial trailing triangle");
+  }
   if (faces.empty()) throw std::runtime_error("readStlAscii: no triangles");
   return new delta::geometry::mesh::Mesh(faces, vertices);
 }

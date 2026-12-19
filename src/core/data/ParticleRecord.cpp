@@ -13,6 +13,12 @@ delta::core::data::ParticleRecord::ParticleRecord(delta::world::structure::Objec
   this->_angularVelocity = object.getAngularVelocity();
   this->_refAngularVelocity = object.getAngularVelocity();
 
+  this->_maxMeshSize = 0.0;
+  this->_minMeshSize = 0.0;
+  this->_avgMeshSize = 0.0;
+  this->_mass = 0.0;
+  this->_rad = 0.0;
+
   this->_centre = object.getCentre();
   this->_centreOfMass = object.getCentreOfMass();
   this->_refCentreOfMass = object.getCentreOfMass();
@@ -69,9 +75,12 @@ delta::core::data::ParticleRecord::ParticleRecord(delta::world::structure::Objec
 		
 		_bbox = {	minVertex[0], minVertex[1], minVertex[2],
 					maxVertex[0], maxVertex[1], maxVertex[2]};
-		
-		object.computeInertia(_material, _mass, _centreOfMass.data(), _inertia.data());
-		object.computeInverseInertia(_inertia.data(), _inverse.data(), object.getIsObstacle());
+
+		//Mass/inertia come from the Object so a BodySpec density rescale (or
+		//an obstacle's zero inverse) is what the runtime actually sees.
+		this->_mass = object.getMass();
+		this->_inertia = object.getInertia();
+		this->_inverse = object.getInverse();
 	} 
 	
   this->_globalParticleID = object.getGlobalParticleId();
@@ -87,6 +96,7 @@ delta::core::data::ParticleRecord::ParticleRecord(delta::world::structure::Objec
   this->_isConvex = object.getIsConvex();
 
   iREAL rad = object.getRad();
+  (void)rad;
 
   _tree = delta::core::data::OctTree(rad, _bbox);
 }

@@ -162,6 +162,26 @@ int main() {
     delete m;
   }
 
+  /* ---- a partial trailing triangle must be rejected ------------------- */
+  {
+    const std::string ascii =
+        "solid partial\n"
+        "  facet normal 0 0 1\n    outer loop\n"
+        "      vertex 0 0 0\n      vertex 1 0 0\n      vertex 0 1 0\n"
+        "    endloop\n  endfacet\n"
+        "      vertex 2 2 2\n"
+        "endsolid partial\n";
+    writeFile("/tmp/frame_stl_partial.stl", ascii);
+
+    bool threw = false;
+    try {
+      delta::core::io::readPartGeometry("/tmp/frame_stl_partial.stl");
+    } catch (const std::runtime_error&) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+
   /* ---- a truncated binary file must be rejected ----------------------- */
   {
     std::string blob(80, ' ');

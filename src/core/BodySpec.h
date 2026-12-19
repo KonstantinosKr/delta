@@ -23,6 +23,7 @@
 
 #include <array>
 #include <cmath>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -54,15 +55,20 @@ public:
   }
 
   /* An arbitrary mesh, scaled so its bounding diagonal is `size`.
-   * The file is not read until build(), so a bad path fails there, once. */
+   * The file is not read until mass()/inertia()/build() needs it. */
   static BodySpec mesh (const std::string& path, std::array<iREAL, 3> centre,
                         iREAL size)
   {
+    if (!(size > 0.0))
+    {
+      throw std::logic_error("BodySpec::mesh: size must be positive");
+    }
     BodySpec s;
     s._shape  = Mesh;
     s._centre = centre;
     s._radius = size;
     s._meshPath = path;
+    s._scaleMeshToSize = true;
     return s;
   }
 
@@ -70,6 +76,10 @@ public:
   static BodySpec withMesh(delta::geometry::mesh::Mesh* mesh,
                            std::array<iREAL, 3> centre)
   {
+    if (mesh == nullptr)
+    {
+      throw std::logic_error("BodySpec::withMesh: mesh is null");
+    }
     BodySpec s;
     s._shape = Mesh;
     s._centre = centre;
@@ -145,17 +155,38 @@ public:
   bool   isObstacle() const { return _obstacle; }
   const std::array<iREAL, 3>& velocity() const { return _velocity; }
 
-  /* Solid-sphere mass from the density. Independent of shape: a mesh body's
-   * mass is the sphere of its bounding radius, which is the convention the
-   * existing scenarios use (see apps/dem3d/main.cpp). */
+  /* Solid-sphere mass from the density. A mesh body uses its triangulated
+   * volume times the same density, matching the runtime mesh mass source. */
   iREAL mass() const
   {
     const iREAL pi = 3.14159265358979323846;
-    return _density * (4.0 / 3.0) * pi * _radius * _radius * _radius;
+    if (_shape == Sphere)
+    {
+      return _density * (4.0 / 3.0) * pi * _radius * _radius * _radius;
+    }
+
+    std::unique_ptr<delta::geometry::mesh::Mesh> owned;
+    delta::geometry::mesh::Mesh* mesh = meshForRead(owned);
+    return mesh->computeMass(_material) * (_density / materialDensity());
   }
 
-  /* Solid-sphere inertia, 2/5 m r^2. */
-  iREAL inertia() const { return 0.4 * mass() * _radius * _radius; }
+  /* Scalar mean moment of inertia for angularImpulse(). Spheres use the
+   * exact solid-sphere 2/5 m r^2; meshes use the mean diagonal of the mesh
+   * tensor. The engine itself applies the full tensor stored on the Object. */
+  iREAL inertia() const
+  {
+    if (_shape == Sphere)
+    {
+      return 0.4 * mass() * _radius * _radius;
+    }
+
+    std::unique_ptr<delta::geometry::mesh::Mesh> owned;
+    delta::geometry::mesh::Mesh* mesh = meshForRead(owned);
+    iREAL geomMass = 0.0, centre[3], tensor[9];
+    mesh->computeInertia(_material, geomMass, centre, tensor);
+    const iREAL ratio = _density / materialDensity();
+    return ((tensor[0] + tensor[4] + tensor[8]) * ratio) / 3.0;
+  }
 
   /* Convert to the type the engine consumes. Reads the mesh file here. */
   delta::world::structure::Object build() const
@@ -164,9 +195,19 @@ public:
     {
       throw std::logic_error("BodySpec: density must be positive");
     }
-    if (!(_radius > 0.0) && _shape == Sphere)
+    if (_shape == Sphere && !(_radius > 0.0))
     {
       throw std::logic_error("BodySpec: sphere needs a positive radius");
+    }
+    if (_shape == Mesh && _scaleMeshToSize && !(_radius > 0.0))
+    {
+      throw std::logic_error("BodySpec: mesh needs a positive size");
+    }
+
+    delta::geometry::mesh::Mesh* mesh = nullptr;
+    if (_shape == Mesh)
+    {
+      mesh = meshPointer();
     }
 
     delta::world::structure::Object o =
@@ -175,10 +216,28 @@ public:
                 "sphere", _radius, _id, _centre, _material,
                 _obstacle, _friction, _convex, _epsilon, _velocity, _omega)
           : delta::world::structure::Object(
-                "mesh", _id, meshPointer(), _centre, _material,
+                "mesh", _id, mesh, _centre, _material,
                 _obstacle, _friction, _convex, _epsilon, _velocity, _omega);
 
-    o.setMass(_obstacle ? 0.0 : mass());
+    if (_shape == Sphere)
+    {
+      o.setMass(_obstacle ? 0.0 : mass());
+    }
+    else
+    {
+      /* Object's mesh ctor integrated at the material density. Rescale mass
+       * and inertia to this BodySpec's density so mass()/inertia()/impulse()
+       * agree with what ParticleRecord will read from the Object. */
+      iREAL geomMass = 0.0, centre[3], tensor[9], inverse[9];
+      mesh->computeInertia(_material, geomMass, centre, tensor);
+      const iREAL ratio = _density / materialDensity();
+      for (int k = 0; k < 9; ++k) tensor[k] *= ratio;
+      o.setMass(_obstacle ? 0.0 : geomMass * ratio);
+      o.setInertia(tensor);
+      o.setCentreOfMass(centre);
+      mesh->computeInverseInertia(tensor, inverse, _obstacle);
+      o.setInverse(inverse);
+    }
     return o;
   }
 
@@ -197,7 +256,37 @@ private:
     {
       throw std::logic_error("BodySpec: mesh body without a path or a mesh");
     }
-    return delta::core::io::readPartGeometry(_meshPath);
+    delta::geometry::mesh::Mesh* mesh =
+        delta::core::io::readPartGeometry(_meshPath);
+    if (_scaleMeshToSize)
+    {
+      const iREAL diagonal = mesh->computeDiagonal();
+      if (!(diagonal > 0.0))
+      {
+        delete mesh;
+        throw std::logic_error("BodySpec::mesh: mesh has zero bounding diagonal");
+      }
+      mesh->scaleXYZ(_radius / diagonal);
+    }
+    return mesh;
+  }
+
+  delta::geometry::mesh::Mesh* meshForRead(
+      std::unique_ptr<delta::geometry::mesh::Mesh>& owned) const
+  {
+    if (_mesh) return _mesh;
+    owned.reset(meshPointer());
+    return owned.get();
+  }
+
+  iREAL materialDensity() const
+  {
+    auto it = delta::geometry::material::materialToDensitymap.find(_material);
+    if (it == delta::geometry::material::materialToDensitymap.end())
+    {
+      throw std::logic_error("BodySpec: material has no density");
+    }
+    return it->second;
   }
 
   Shape         _shape   = Sphere;
@@ -207,7 +296,7 @@ private:
   std::array<iREAL, 3> _omega    = {{0.0, 0.0, 0.0}};
 
   iREAL         _radius  = 0.0;
-  iREAL         _density = 1000.0;      /* WOOD, the scenarios' default */
+  iREAL         _density = 1000.0;      /* default mass density for this spec */
   iREAL         _epsilon = 0.0;
   bool          _obstacle = false;
   bool          _friction = true;
@@ -215,6 +304,7 @@ private:
 
   std::string   _meshPath;
   delta::geometry::mesh::Mesh* _mesh = nullptr;
+  bool          _scaleMeshToSize = false;
   delta::geometry::material::MaterialType _material =
       delta::geometry::material::MaterialType::WOOD;
 };

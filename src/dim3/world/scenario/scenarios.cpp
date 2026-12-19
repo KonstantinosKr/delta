@@ -5,6 +5,8 @@
  *      Author: konstantinos
  */
 
+#include <cmath>
+#include <stdexcept>
 #include <dim3/geometry/mesh/hopper.h>
 #include "scenarios.h"
 #include "configuration.h"
@@ -14,6 +16,47 @@
 #include "dim3/geometry/hull/granulate.h"
 #include "dim3/geometry/structure/Mesh.h"
 #include "dim3/geometry/material.h"
+
+namespace {
+
+const iREAL kPi = 3.14159265358979323846;
+
+iREAL materialDensity(delta::geometry::material::MaterialType material)
+{
+  auto it = delta::geometry::material::materialToDensitymap.find(material);
+  if (it == delta::geometry::material::materialToDensitymap.end())
+  {
+    throw std::runtime_error("scenarios: material has no density");
+  }
+  return it->second;
+}
+
+iREAL solidSphereMass(iREAL radius, delta::geometry::material::MaterialType material)
+{
+  if (!(radius > 0.0))
+  {
+    throw std::runtime_error("scenarios: sphere radius must be positive");
+  }
+  return materialDensity(material) * (4.0 / 3.0) * kPi * radius * radius * radius;
+}
+
+delta::world::structure::Object sphereBody(
+    std::string component, iREAL radius, int id, std::array<iREAL, 3> centre,
+    delta::geometry::material::MaterialType material, bool isObstacle,
+    bool isFriction, bool isConvex, iREAL epsilon,
+    std::array<iREAL, 3> linear, std::array<iREAL, 3> angular)
+{
+  delta::world::structure::Object body(
+      component, radius, id, centre, material, isObstacle, isFriction,
+      isConvex, epsilon, linear, angular);
+  if (!isObstacle)
+  {
+    body.setMass(solidSphereMass(radius, material));
+  }
+  return body;
+}
+
+}  // namespace
 
 void delta::world::scenarios::hopper(
 	std::vector<delta::world::structure::Object>&	coarse,
@@ -74,10 +117,11 @@ void delta::world::scenarios::hopper(
   delta::geometry::mesh::Mesh *cube = delta::geometry::hull::generateHullCube(
 	  po, width, height, width, 0, 0, 0, 0);
   delta::world::structure::Object objectFloor(
-	  "cube", 0, cube, position,
+	  "cube", 1, cube, position,
 	  delta::geometry::material::MaterialType::WOOD, true, true, true, epsilon, {0,0,0}, {0,0,0});
 
   coarse.push_back(objectFloor);
+  hopperParticles = (int)coarse.size();
   ///////////////////////////////////////////////////////////////////////////////////////////
   /////////FLOOR/////////////////////////////////////////////////////////////////////////////
   ///////////////////////////////////////////////////////////////////////////////////////////
@@ -212,7 +256,7 @@ void delta::world::scenarios::rotateParticle(
 
   if(isSphere)
   {
-	delta::world::structure::Object objectA(
+	delta::world::structure::Object objectA = sphereBody(
 		"sphere", 0.01, 0, centreArray,
 		delta::geometry::material::MaterialType::WOOD, false, false, true, epsilon, linear, {1,0,0});
 	coarseObjects.push_back(objectA);
@@ -243,7 +287,7 @@ void delta::world::scenarios::twoParticlesCrash(
 
   if(isSphere)
   {
-  delta::world::structure::Object objectA(
+  delta::world::structure::Object objectA = sphereBody(
 	  "sphere", 0.01, 0, centreArray,
 	  delta::geometry::material::MaterialType::WOOD, false, false, true, epsilon, linear, {0,0,0});
   coarseObjects.push_back(objectA);
@@ -256,7 +300,7 @@ void delta::world::scenarios::twoParticlesCrash(
   linear[1] = -0.0;
   linear[2] = -0.0;
 
-  delta::world::structure::Object objectB(
+  delta::world::structure::Object objectB = sphereBody(
 	  "sphere", 0.1, 1, centreArray,
 	  delta::geometry::material::MaterialType::WOOD,
 	  false, false, true, epsilon, linear, {0,0,0});
@@ -313,7 +357,7 @@ void delta::world::scenarios::twoParticlesCrashDiagonal(
 
   if(isSphere)
   {
-	delta::world::structure::Object objectA(
+	delta::world::structure::Object objectA = sphereBody(
 		"sphere", 0.01, 0, centreArray,
 		delta::geometry::material::MaterialType::WOOD, false, false, true,epsilon, linear, {0,0,0});
 	coarseObjects.push_back(objectA);
@@ -326,7 +370,7 @@ void delta::world::scenarios::twoParticlesCrashDiagonal(
 	linear[1] = -0.1;
 	linear[2] = -0.1;
 
-	delta::world::structure::Object objectB(
+	delta::world::structure::Object objectB = sphereBody(
 		"sphere", 0.1, 1, centreArray,
 		delta::geometry::material::MaterialType::WOOD,
 		false, false, true, epsilon, linear, {0,0,0});
@@ -402,7 +446,7 @@ void delta::world::scenarios::friction(
 
 	if(isSphere)
 	{
-	  delta::world::structure::Object objectA(
+	  delta::world::structure::Object objectA = sphereBody(
 		  "sphere", rad, 1, position,
 		  delta::geometry::material::MaterialType::WOOD,
 		  false, true, true, epsilon, {0,0,0}, {0,0,0});
@@ -427,7 +471,7 @@ void delta::world::scenarios::friction(
 
 	if(isSphere)
 	{
-	  delta::world::structure::Object objectA(
+	  delta::world::structure::Object objectA = sphereBody(
 			"sphere", rad, 1, position,
 			delta::geometry::material::MaterialType::WOOD,
 			false, true, true, epsilon, linear, {0,0,0});
@@ -452,7 +496,7 @@ void delta::world::scenarios::friction(
 
 	if(isSphere)
 	{
-	  delta::world::structure::Object objectA(
+	  delta::world::structure::Object objectA = sphereBody(
 		  "sphere", rad, 1, position,
 		  delta::geometry::material::MaterialType::WOOD,
 		  false, true, true, epsilon, {0,0,0}, angular);
@@ -499,7 +543,7 @@ void delta::world::scenarios::freeFall(
 
   //ISSUE: here Object particles number has to be incremental with deployment in non-insitu enviroment
   if(shape == "sphere"){
-	delta::world::structure::Object objectA(
+	delta::world::structure::Object objectA = sphereBody(
 		"sphere", rad, 0, position,
 		delta::geometry::material::MaterialType::WOOD,
 		false, false, true, epsilon, linear, {0,0,0});
