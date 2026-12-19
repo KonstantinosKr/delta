@@ -26,11 +26,14 @@
 #include "Engine.h"
 
 #include "core/Parallel.h"
+#include "dim3/contact/detection/convexity.h"
+#include "dim3/contact/detection/hardennormal.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -83,6 +86,161 @@ void limitActiveLevelsToDriverLevel()
 #endif
 }
 
+/* Reconstruct unique vertices and triangle indices from the per-triangle soup
+ * stored on a ParticleRecord. Vertices are welded by exact coordinates; a
+ * triangle keeps its position in the soup so the classification winding check
+ * sees the mesh as stored. */
+void dedupeTriangleSoup(delta::core::data::ParticleRecord& particle,
+                        std::vector<iREAL>& vertices,
+                        std::vector<int>& triangles)
+{
+  vertices.clear();
+  triangles.clear();
+  const int nt = particle.getNumberOfTriangles();
+  if (nt <= 0) {return;}
+
+  std::map<std::array<iREAL, 3>, int> vertexIds;
+  const std::vector<iREAL>& xs = particle._xCoordinates;
+  const std::vector<iREAL>& ys = particle._yCoordinates;
+  const std::vector<iREAL>& zs = particle._zCoordinates;
+  for (int t = 0; t < nt; ++t)
+  {
+    int tri[3];
+    for (int k = 0; k < 3; ++k)
+    {
+      const int point = 3 * t + k;
+      const std::array<iREAL, 3> key = {{xs[point], ys[point], zs[point]}};
+      std::map<std::array<iREAL, 3>, int>::iterator it = vertexIds.find(key);
+      int id;
+      if (it == vertexIds.end())
+      {
+        id = (int)(vertices.size() / 3);
+        vertexIds.insert(std::make_pair(key, id));
+        vertices.push_back(key[0]);
+        vertices.push_back(key[1]);
+        vertices.push_back(key[2]);
+      }
+      else
+      {
+        id = it->second;
+      }
+      tri[k] = id;
+    }
+    triangles.push_back(tri[0]);
+    triangles.push_back(tri[1]);
+    triangles.push_back(tri[2]);
+  }
+}
+
+inline delta::contact::detection::BvhAabb expandedTriangleAabb(
+  const delta::core::data::ParticleRecord& particle, int triangle, iREAL margin)
+{
+  delta::contact::detection::BvhAabb box;
+  const int base = 3 * triangle;
+  for (int d = 0; d < 3; ++d)
+    box.lo[d] = box.hi[d] = d == 0 ? particle._xCoordinates[base]
+                               : (d == 1 ? particle._yCoordinates[base]
+                                         : particle._zCoordinates[base]);
+  for (int k = 1; k < 3; ++k)
+  {
+    const iREAL x = particle._xCoordinates[base + k];
+    const iREAL y = particle._yCoordinates[base + k];
+    const iREAL z = particle._zCoordinates[base + k];
+    if (x < box.lo[0]) box.lo[0] = x;
+    if (x > box.hi[0]) box.hi[0] = x;
+    if (y < box.lo[1]) box.lo[1] = y;
+    if (y > box.hi[1]) box.hi[1] = y;
+    if (z < box.lo[2]) box.lo[2] = z;
+    if (z > box.hi[2]) box.hi[2] = z;
+  }
+  for (int d = 0; d < 3; ++d)
+  {
+    box.lo[d] -= margin;
+    box.hi[d] += margin;
+  }
+  return box;
+}
+
+/* Sphere against a mesh, optionally restricted to the obstacle triangles whose
+ * AABB overlaps the sphere's expanded AABB. The filtered arrays are passed to
+ * the existing sphereWithBarrierAB/BA kernels in ascending triangle order, so
+ * the contacts are exactly those of the full-mesh scan. */
+std::vector<delta::contact::contactpoint> sphereMeshContacts(
+  delta::core::data::ParticleRecord& sphere,
+  delta::core::data::ParticleRecord& mesh,
+  bool sphereIsA,
+  const delta::contact::detection::ObstacleBvh* obstacleBvh,
+  int meshId)
+{
+  std::vector<delta::contact::contactpoint> empty;
+  const int numTriangles = mesh.getNumberOfTriangles();
+  if (numTriangles <= 0) {return empty;}
+
+  const iREAL* mx = mesh._xCoordinates.data();
+  const iREAL* my = mesh._yCoordinates.data();
+  const iREAL* mz = mesh._zCoordinates.data();
+  int count = numTriangles;
+  std::vector<iREAL> fx, fy, fz;
+
+  if (obstacleBvh != nullptr && meshId >= 0 && !obstacleBvh->empty())
+  {
+    const iREAL radius = sphere.getDiameter() * 0.5;
+    const iREAL epsTotal = sphere.getEpsilon() + mesh.getEpsilon();
+    iREAL queryRadius = radius + epsTotal;
+    if (!(queryRadius >= 0.0)) {queryRadius = 0.0;}
+    queryRadius += 1e-9 * std::max<iREAL>(1.0, queryRadius);
+    const iREAL centre[3] = {sphere._centre[0], sphere._centre[1], sphere._centre[2]};
+
+    std::vector<int> hits;
+    obstacleBvh->querySphere(centre, queryRadius, hits);
+    std::vector<int> local;
+    local.reserve(hits.size());
+    for (std::size_t i = 0; i < hits.size(); ++i)
+    {
+      if (obstacleBvh->meshOf(hits[i]) != meshId) {continue;}
+      const int t = obstacleBvh->localTriangleOf(hits[i]);
+      if (t >= 0 && t < numTriangles) {local.push_back(t);}
+    }
+    if (local.empty()) {return empty;}
+    std::sort(local.begin(), local.end());
+    local.erase(std::unique(local.begin(), local.end()), local.end());
+
+    fx.reserve(3 * local.size());
+    fy.reserve(3 * local.size());
+    fz.reserve(3 * local.size());
+    for (std::size_t i = 0; i < local.size(); ++i)
+    {
+      const int base = 3 * local[i];
+      for (int k = 0; k < 3; ++k)
+      {
+        fx.push_back(mesh._xCoordinates[base + k]);
+        fy.push_back(mesh._yCoordinates[base + k]);
+        fz.push_back(mesh._zCoordinates[base + k]);
+      }
+    }
+    mx = fx.data();
+    my = fy.data();
+    mz = fz.data();
+    count = (int)local.size();
+  }
+
+  if (sphereIsA)
+  {
+    return delta::contact::detection::sphereWithBarrierAB(
+      sphere._centre[0], sphere._centre[1], sphere._centre[2],
+      sphere.getDiameter(), sphere.getEpsilon(),
+      sphere.getIsFriction(), sphere.getGlobalParticleID(),
+      mx, my, mz, count,
+      mesh.getEpsilon(), mesh.getIsFriction(), mesh.getGlobalParticleID());
+  }
+  return delta::contact::detection::sphereWithBarrierBA(
+    sphere._centre[0], sphere._centre[1], sphere._centre[2],
+    sphere.getDiameter(), sphere.getEpsilon(),
+    sphere.getIsFriction(), sphere.getGlobalParticleID(),
+    mx, my, mz, count,
+    mesh.getEpsilon(), mesh.getIsFriction(), mesh.getGlobalParticleID());
+}
+
 }  // namespace
 
 	delta::core::Engine::Engine()
@@ -92,6 +250,9 @@ void limitActiveLevelsToDriverLevel()
   _maxForceMagnitude = 0.0;
 	_gravity           = {0.0, 0.0, 0.0};
   _broadphaseRebuildCount = 0;
+  _obstacleBvhReady = false;
+  _obstacleBvhParticleCount = 0;
+  _obstacleGeometryHash = 0;
 }
 
 delta::core::Engine::Engine(
@@ -109,6 +270,9 @@ delta::core::Engine::Engine(
   _resolveContacts	= meta.resolveContacts;
   _maxForceMagnitude = 0.0;
   _broadphaseRebuildCount = 0;
+  _obstacleBvhReady = false;
+  _obstacleBvhParticleCount = 0;
+  _obstacleGeometryHash = 0;
   _boundary			= world.getBoundary();
   _data				= delta::core::data::Structure(world.getObjects());
   _state			= delta::core::State(_data, meta);
@@ -129,6 +293,9 @@ delta::core::Engine::Engine(
   _resolveContacts  = meta.resolveContacts;
   _maxForceMagnitude = 0.0;
   _broadphaseRebuildCount = 0;
+  _obstacleBvhReady = false;
+  _obstacleBvhParticleCount = 0;
+  _obstacleGeometryHash = 0;
   _boundary         = boundary;
 
   if(meta.maxPrescribedRefinement > 0.0) {
@@ -345,6 +512,131 @@ int delta::core::Engine::getNumberOfCollisions()
   return _activeCollisions.size();
 }
 
+void delta::core::Engine::prepareConvexCache()
+{
+  const int n = _data.getNumberOfParticles();
+  if ((int)_convexCache.size() != n)
+  {
+    _convexCache.clear();
+    _convexCache.resize(n);
+  }
+
+  for (int i = 0; i < n; ++i)
+  {
+    ConvexMeshCache& cache = _convexCache[i];
+    delta::core::data::ParticleRecord& particle = _data.getParticle(i);
+    const int nt = particle.getIsMesh() ? particle.getNumberOfTriangles() : 0;
+    if (nt <= 0)
+    {
+      cache.prepared = true;
+      cache.convex = false;
+      cache.hasSnapshot = false;
+      cache.numTriangles = 0;
+      cache.body = delta::contact::detection::ConvexBody();
+      cache.bvh.clear();
+      continue;
+    }
+
+    bool same = cache.prepared && cache.hasSnapshot && cache.numTriangles == nt;
+    if (same)
+    {
+      for (int d = 0; d < 3; ++d)
+        if (cache.snapCentre[d] != particle._centre[d] ||
+            cache.snapCentreOfMass[d] != particle._centreOfMass[d])
+          same = false;
+      for (int k = 0; k < 9; ++k)
+        if (cache.snapOrientation[k] != particle._orientation[k])
+          same = false;
+    }
+
+    if (!cache.prepared)
+    {
+      std::vector<iREAL> vertices;
+      std::vector<int> triangles;
+      dedupeTriangleSoup(particle, vertices, triangles);
+      const delta::contact::detection::ConvexMeshInfo info =
+        delta::contact::detection::classifyConvexMesh(vertices, triangles);
+      cache.convex = info.convex && !info.degenerate && !info.hullVertices.empty();
+      cache.prepared = true;
+      cache.numTriangles = nt;
+    }
+
+    if (!cache.prepared || !same)
+    {
+      if (cache.convex)
+      {
+        cache.body = delta::contact::detection::makeConvexBodyFromTriangles(
+          particle._xCoordinates.data(), particle._yCoordinates.data(),
+          particle._zCoordinates.data(), nt);
+      }
+      else
+      {
+        cache.body = delta::contact::detection::ConvexBody();
+      }
+      cache.bvh.build(particle._xCoordinates.data(), particle._yCoordinates.data(),
+                      particle._zCoordinates.data(), nt);
+      cache.numTriangles = nt;
+      cache.snapCentre = particle._centre;
+      cache.snapCentreOfMass = particle._centreOfMass;
+      cache.snapOrientation = particle._orientation;
+      cache.hasSnapshot = true;
+    }
+  }
+}
+
+void delta::core::Engine::ensureObstacleBvh()
+{
+  const int n = _data.getNumberOfParticles();
+
+  /* Fingerprint of the obstacle mesh geometry: obstacles are static in the
+   * engine, but a caller can still move one (broadphase test) or append an
+   * obstacle through getParticleRecords(). Skip the hash scan once the index
+   * exists; otherwise rebuild when the geometry or the obstacle set changed. */
+  unsigned long long hash = 14695981039346656037ull;
+  for (int i = 0; i < n; ++i)
+  {
+    delta::core::data::ParticleRecord& particle = _data.getParticle(i);
+    if (!particle.getIsObstacle() || !particle.getIsMesh()) {continue;}
+    const unsigned long long id = (unsigned long long)particle.getGlobalParticleID();
+    hash = (hash ^ id) * 1099511628211ull;
+    const std::vector<iREAL>* arrays[3] = {&particle._xCoordinates,
+                                           &particle._yCoordinates,
+                                           &particle._zCoordinates};
+    for (int a = 0; a < 3; ++a)
+    {
+      const std::vector<iREAL>& values = *arrays[a];
+      hash = (hash ^ (unsigned long long)values.size()) * 1099511628211ull;
+      for (std::size_t k = 0; k < values.size(); ++k)
+      {
+        unsigned long long bits = 0;
+        std::memcpy(&bits, &values[k], sizeof(bits));
+        hash = (hash ^ bits) * 1099511628211ull;
+      }
+    }
+  }
+
+  if (_obstacleBvhReady && _obstacleBvhParticleCount == n &&
+      _obstacleGeometryHash == hash) {return;}
+
+  _obstacleBvh.clear();
+  _obstacleMeshOfParticle.assign(n, -1);
+  for (int i = 0; i < n; ++i)
+  {
+    delta::core::data::ParticleRecord& particle = _data.getParticle(i);
+    if (!particle.getIsObstacle() || !particle.getIsMesh()) {continue;}
+    const int nt = particle.getNumberOfTriangles();
+    if (nt <= 0) {continue;}
+    const int meshId = _obstacleBvh.addMesh(
+      particle._xCoordinates.data(), particle._yCoordinates.data(),
+      particle._zCoordinates.data(), nt);
+    _obstacleMeshOfParticle[i] = meshId;
+  }
+  _obstacleBvh.build();
+  _obstacleBvhReady = true;
+  _obstacleBvhParticleCount = n;
+  _obstacleGeometryHash = hash;
+}
+
 void delta::core::Engine::evaluateCandidates(
 	std::vector<std::pair<int,int> >& candidates)
 {
@@ -368,11 +660,16 @@ void delta::core::Engine::evaluateCandidates(
   const unsigned numberOfCandidates = candidates.size();
   std::vector<ResolvedPair> resolved(numberOfCandidates);
 
+  ensureObstacleBvh();
+  if (_collisionModel == CollisionModel::Convex) {prepareConvexCache();}
+
   DELTA_OMP_PARALLEL_FOR_DYNAMIC_IF(numberOfCandidates >= delta::core::parallel::kForkJoinGrainPairs)
   for(unsigned p=0; p<numberOfCandidates; p++)
   {
-		delta::core::data::ParticleRecord& particleA = _data.getParticle(candidates[p].first);
-		delta::core::data::ParticleRecord& particleB = _data.getParticle(candidates[p].second);
+		const int indexA = candidates[p].first;
+		const int indexB = candidates[p].second;
+		delta::core::data::ParticleRecord& particleA = _data.getParticle(indexA);
+		delta::core::data::ParticleRecord& particleB = _data.getParticle(indexB);
 
 			if(_overlapCheck)
 			{
@@ -399,42 +696,20 @@ void delta::core::Engine::evaluateCandidates(
 			if(	particleA.getIsObstacle() &&
 				!particleB.getIsObstacle())
 			{
-				newContactPoints = delta::contact::detection::sphereWithBarrierBA(
-						particleB._centre[0],
-						particleB._centre[1],
-						particleB._centre[2],
-						particleB.getDiameter(),
-						particleB.getEpsilon(),
-						particleB.getIsFriction(),
-						particleB.getGlobalParticleID(),
-
-						particleA._xCoordinates.data(),
-						particleA._yCoordinates.data(),
-						particleA._zCoordinates.data(),
-						particleA.getNumberOfTriangles(),
-						particleA.getEpsilon(),
-						particleA.getIsFriction(),
-						particleA.getGlobalParticleID());
+				const int meshId =
+					(particleA.getIsMesh() && (int)_obstacleMeshOfParticle.size() > indexA)
+					? _obstacleMeshOfParticle[indexA] : -1;
+				newContactPoints = sphereMeshContacts(
+					particleB, particleA, false, &_obstacleBvh, meshId);
 			} else if (
 				!particleA.getIsObstacle() &&
 				 particleB.getIsObstacle()
 			) {
-				newContactPoints = delta::contact::detection::sphereWithBarrierAB(
-						particleA._centre[0],
-						particleA._centre[1],
-						particleA._centre[2],
-						particleA.getDiameter(),
-						particleA.getEpsilon(),
-						particleA.getIsFriction(),
-						particleA.getGlobalParticleID(),
-
-						particleB._xCoordinates.data(),
-						particleB._yCoordinates.data(),
-						particleB._zCoordinates.data(),
-						particleB.getNumberOfTriangles(),
-						particleB.getEpsilon(),
-						particleB.getIsFriction(),
-						particleB.getGlobalParticleID());
+				const int meshId =
+					(particleB.getIsMesh() && (int)_obstacleMeshOfParticle.size() > indexB)
+					? _obstacleMeshOfParticle[indexB] : -1;
+				newContactPoints = sphereMeshContacts(
+					particleA, particleB, true, &_obstacleBvh, meshId);
 			}
 			else {
 				newContactPoints = delta::contact::detection::sphere(
@@ -534,6 +809,146 @@ void delta::core::Engine::evaluateCandidates(
 						particleB.getIsFriction(),
 						particleB.getGlobalParticleID());
 
+			break;
+			case CollisionModel::Convex:
+			{
+				const bool aMesh = particleA.getIsMesh() && particleA.getNumberOfTriangles() > 0;
+				const bool bMesh = particleB.getIsMesh() && particleB.getNumberOfTriangles() > 0;
+				if (aMesh && bMesh)
+				{
+					const ConvexMeshCache& cacheA = _convexCache[indexA];
+					const ConvexMeshCache& cacheB = _convexCache[indexB];
+					const iREAL epsTotal = particleA.getEpsilon() + particleB.getEpsilon();
+					const bool friction = particleA.getIsFriction() && particleB.getIsFriction();
+					if (cacheA.convex && cacheB.convex &&
+					    !cacheA.body.vertices.empty() && !cacheB.body.vertices.empty())
+					{
+						const delta::contact::detection::ConvexContact r =
+							delta::contact::detection::convexContact(cacheA.body, cacheB.body);
+						if (r.intersecting || r.distance <= epsTotal)
+						{
+							delta::contact::contactpoint cp(
+								r.pointA[0], r.pointA[1], r.pointA[2],
+								particleA.getEpsilon(), particleA.getGlobalParticleID(),
+								r.pointB[0], r.pointB[1], r.pointB[2],
+								particleB.getEpsilon(), particleB.getGlobalParticleID(),
+								friction);
+							cp.normal[0] = r.normal[0];
+							cp.normal[1] = r.normal[1];
+							cp.normal[2] = r.normal[2];
+							cp.depth = r.intersecting ? r.depth : 0.0;
+							cp.penetration = 1;
+							newContactPoints.push_back(cp);
+						}
+					}
+					else if (!cacheA.bvh.empty() && !cacheB.bvh.empty())
+					{
+						std::vector<delta::contact::detection::TriPair> pairs;
+						cacheA.bvh.queryPairs(cacheB.bvh, pairs);
+						/* queryPairs covers exact AABB overlap; also query the
+						 * epsilon-expanded AABB of each A triangle so contacts inside
+						 * the acceptance margin are not lost. */
+						if (epsTotal > 0.0)
+						{
+							const int ntA = particleA.getNumberOfTriangles();
+							for (int tA = 0; tA < ntA; ++tA)
+							{
+								const delta::contact::detection::BvhAabb box =
+									expandedTriangleAabb(particleA, tA, epsTotal);
+								std::vector<int> hitsB;
+								cacheB.bvh.queryAabb(box, hitsB);
+								for (std::size_t k = 0; k < hitsB.size(); ++k)
+								{
+									delta::contact::detection::TriPair tp;
+									tp.triangleA = tA;
+									tp.triangleB = hitsB[k];
+									pairs.push_back(tp);
+								}
+							}
+						}
+						std::sort(pairs.begin(), pairs.end(),
+						  [](const delta::contact::detection::TriPair& a,
+						     const delta::contact::detection::TriPair& b) {
+						    if (a.triangleA != b.triangleA) return a.triangleA < b.triangleA;
+						    return a.triangleB < b.triangleB;
+						  });
+						pairs.erase(std::unique(pairs.begin(), pairs.end(),
+						  [](const delta::contact::detection::TriPair& a,
+						     const delta::contact::detection::TriPair& b) {
+						    return a.triangleA == b.triangleA && a.triangleB == b.triangleB;
+						  }), pairs.end());
+
+						for (std::size_t pi = 0; pi < pairs.size(); ++pi)
+						{
+							const int baseA = 3 * pairs[pi].triangleA;
+							const int baseB = 3 * pairs[pi].triangleB;
+							const iREAL* ax = particleA._xCoordinates.data() + baseA;
+							const iREAL* ay = particleA._yCoordinates.data() + baseA;
+							const iREAL* az = particleA._zCoordinates.data() + baseA;
+							const iREAL* bx = particleB._xCoordinates.data() + baseB;
+							const iREAL* by = particleB._yCoordinates.data() + baseB;
+							const iREAL* bz = particleB._zCoordinates.data() + baseB;
+							iREAL xPA, yPA, zPA, xPB, yPB, zPB;
+							delta::contact::detection::bfSolver(
+								ax, ay, az, bx, by, bz,
+								xPA, yPA, zPA, xPB, yPB, zPB);
+							const iREAL dx = xPB - xPA;
+							const iREAL dy = yPB - yPA;
+							const iREAL dz = zPB - zPA;
+							const iREAL d = std::sqrt(dx*dx + dy*dy + dz*dz);
+							if (d <= epsTotal)
+							{
+								delta::contact::contactpoint cp(
+									xPA, yPA, zPA, particleA.getEpsilon(),
+									particleA.getGlobalParticleID(),
+									xPB, yPB, zPB, particleB.getEpsilon(),
+									particleB.getGlobalParticleID(), friction);
+								hardenNormal(cp, ax, ay, az, bx, by, bz, d);
+								newContactPoints.push_back(cp);
+							}
+						}
+					}
+					else
+					{
+						// No decomposition/tree available: fall back to the full scan.
+						newContactPoints = delta::contact::detection::bf(
+							particleA._xCoordinates.data(), particleA._yCoordinates.data(),
+							particleA._zCoordinates.data(), particleA.getNumberOfTriangles(),
+							particleA.getEpsilon(), particleA.getIsFriction(),
+							particleA.getGlobalParticleID(),
+							particleB._xCoordinates.data(), particleB._yCoordinates.data(),
+							particleB._zCoordinates.data(), particleB.getNumberOfTriangles(),
+							particleB.getEpsilon(), particleB.getIsFriction(),
+							particleB.getGlobalParticleID());
+					}
+				}
+				else if (!aMesh && !bMesh)
+				{
+					newContactPoints = delta::contact::detection::sphere(
+						particleA._centre[0], particleA._centre[1], particleA._centre[2],
+						particleA.getDiameter(), particleA.getEpsilon(),
+						particleA.getIsFriction(), particleA.getGlobalParticleID(),
+						particleB._centre[0], particleB._centre[1], particleB._centre[2],
+						particleB.getDiameter(), particleB.getEpsilon(),
+						particleB.getIsFriction(), particleB.getGlobalParticleID());
+				}
+				else if (aMesh)
+				{
+					const int meshId =
+						(particleA.getIsObstacle() && (int)_obstacleMeshOfParticle.size() > indexA)
+						? _obstacleMeshOfParticle[indexA] : -1;
+					newContactPoints = sphereMeshContacts(
+						particleB, particleA, false, &_obstacleBvh, meshId);
+				}
+				else
+				{
+					const int meshId =
+						(particleB.getIsObstacle() && (int)_obstacleMeshOfParticle.size() > indexB)
+						? _obstacleMeshOfParticle[indexB] : -1;
+					newContactPoints = sphereMeshContacts(
+						particleA, particleB, true, &_obstacleBvh, meshId);
+				}
+			}
 			break;
 			case CollisionModel::none:
 			break;

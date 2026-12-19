@@ -34,6 +34,7 @@ namespace delta {
 					HybridTriangleStat,
 					HybridBatchStat,
 					GJK,
+					Convex,
 					none
 				};
 

@@ -28,6 +28,8 @@ static void printUsage(const char* program)
 		  << "  --backend serial|amrex   engine to run (default serial)\n"
 		  << "  --mode nogrid|regular|adaptive|reluctant\n"
 		  << "                           AMReX broadphase grid (default nogrid; amrex only)\n"
+		  << "  --collision-model sphere|convex|bruteforce|penalty|hybrid|hybridbatches\n"
+		  << "                           contact model (default sphere)\n"
 		  << "  --dt-source fixed|grid  fixed meta.dt or chapter-7 controller (default fixed)\n"
 		  << "  --scenario auto|diagonal|two-particles-crash-diagonal\n"
 		  << "                           auto: hopper.mbfcp if present else 10^3 sphere pile;\n"
@@ -99,6 +101,8 @@ int main(int argc, const char *argv[]) {
 	bool gridDt = false;
 	//"auto" keeps the historical hopper-file-or-pile behaviour.
 	std::string scenarioName = "auto";
+	//Contact model selected by --collision-model.
+	std::string collisionModelName = "sphere";
 	bool applyScenarioContact = false;
 	bool modeSet = false;
 	for(int a=1; a<argc; a++)
@@ -115,7 +119,8 @@ int main(int argc, const char *argv[]) {
 			continue;
 		}
 		if(flag == "--backend" || flag == "--mode" ||
-		   flag == "--dt-source" || flag == "--scenario")
+		   flag == "--dt-source" || flag == "--scenario" ||
+		   flag == "--collision-model")
 		{
 			if(a + 1 >= argc)
 			{
@@ -142,6 +147,10 @@ int main(int argc, const char *argv[]) {
 							  << "' (expected fixed or grid)" << std::endl;
 					return 2;
 				}
+			}
+			else if(flag == "--collision-model")
+			{
+				collisionModelName = value;
 			}
 			else {scenarioName = value;}
 			continue;
@@ -173,6 +182,39 @@ int main(int argc, const char *argv[]) {
 	{
 		std::cerr << "unknown --scenario '" << scenarioName
 				  << "' (auto|diagonal|two-particles-crash-diagonal)" << std::endl;
+		return 2;
+	}
+
+	delta::core::data::Meta::CollisionModel modelScheme =
+		delta::core::data::Meta::CollisionModel::Sphere;
+	if(collisionModelName == "sphere")
+	{
+		modelScheme = delta::core::data::Meta::CollisionModel::Sphere;
+	}
+	else if(collisionModelName == "convex")
+	{
+		modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+	}
+	else if(collisionModelName == "bruteforce")
+	{
+		modelScheme = delta::core::data::Meta::CollisionModel::BruteForce;
+	}
+	else if(collisionModelName == "penalty")
+	{
+		modelScheme = delta::core::data::Meta::CollisionModel::Penalty;
+	}
+	else if(collisionModelName == "hybrid")
+	{
+		modelScheme = delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs;
+	}
+	else if(collisionModelName == "hybridbatches")
+	{
+		modelScheme = delta::core::data::Meta::CollisionModel::HybridOnBatches;
+	}
+	else
+	{
+		std::cerr << "unknown --collision-model '" << collisionModelName
+				  << "' (sphere|convex|bruteforce|penalty|hybrid|hybridbatches)" << std::endl;
 		return 2;
 	}
 
@@ -276,7 +318,7 @@ int main(int argc, const char *argv[]) {
 	delta::core::data::Meta::Simulation simMeta;
 
 	simMeta.plotScheme = delta::core::data::Meta::Plot::Never;
-	simMeta.modelScheme = delta::core::data::Meta::CollisionModel::Sphere;
+	simMeta.modelScheme = modelScheme;
 	simMeta.overlapPreCheck = false;
 	//Explicit Euler with SSPRING = 2e5 and ~100 contacts per sphere: the
 	//per-particle stiffness sets dt <~ 1e-5, above that the pile blows up (still

@@ -32,6 +32,9 @@
 #include "dim3/contact/detection/hybrid.h"
 #include "dim3/contact/detection/point.h"
 #include "dim3/contact/detection/box.h"
+#include "dim3/contact/detection/convex_narrowphase.h"
+#include "dim3/contact/detection/tri_bvh.h"
+#include "dim3/contact/detection/obstacle_bvh.h"
 #include "dim3/contact/forces/forces.h"
 
 #include "core/data/Structure.h"
@@ -137,6 +140,33 @@ class delta::core::Engine
 		void rebuildCandidateCache();
 		CandidateCache _candidateCache;
 		int _broadphaseRebuildCount;
+
+		/* Per-particle cache for CollisionModel::Convex: load-time convexity
+		 * classification, convex hull body and (for non-convex/mixed pairs) a
+		 * triangle BVH. Geometry snapshots detect rigid motion so the cached
+		 * world-space hull/tree is refreshed when a body moves. */
+		struct ConvexMeshCache
+		{
+			bool                                      prepared = false;
+			bool                                      convex = false;
+			bool                                      hasSnapshot = false;
+			int                                       numTriangles = 0;
+			std::array<iREAL, 3>                      snapCentre = {{0, 0, 0}};
+			std::array<iREAL, 3>                      snapCentreOfMass = {{0, 0, 0}};
+			std::array<iREAL, 9>                      snapOrientation = {{1, 0, 0, 0, 1, 0, 0, 0, 1}};
+			delta::contact::detection::ConvexBody     body;
+			delta::contact::detection::TriBvh         bvh;
+		};
+		void prepareConvexCache();
+		std::vector<ConvexMeshCache> _convexCache;
+
+		/* Static obstacle triangle index, built once from the obstacle meshes. */
+		void ensureObstacleBvh();
+		delta::contact::detection::ObstacleBvh _obstacleBvh;
+		std::vector<int> _obstacleMeshOfParticle;
+		bool _obstacleBvhReady;
+		int  _obstacleBvhParticleCount;
+		unsigned long long _obstacleGeometryHash;
 
 		bool 							_overlapCheck;
 		bool 							_resolveContacts;

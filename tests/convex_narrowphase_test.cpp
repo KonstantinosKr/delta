@@ -16,6 +16,11 @@
 #include "dim3/contact/detection/bf.h"
 #include "dim3/contact/detection/convex_narrowphase.h"
 #include "dim3/contact/detection/convexity.h"
+#include "core/ContactParams.h"
+#include "core/data/Meta.h"
+#include "dim3/backends/serial/Engine.h"
+#include "dim3/geometry/structure/Mesh.h"
+#include "dim3/world/structure/Object.h"
 
 using delta::contact::contactpoint;
 using delta::contact::detection::ConvexBody;
@@ -747,6 +752,148 @@ static void testWitnessInvariant()
   }
 }
 
+/* -------------------------------------------------------------------------- */
+/* Engine-level production wiring: Convex collision model and obstacle BVH.   */
+
+using DeltaMesh = delta::geometry::mesh::Mesh;
+using DeltaObject = delta::world::structure::Object;
+
+static DeltaMesh* toDeltaMesh(const Mesh& m)
+{
+  const Soup s = soupOf(m);
+  std::vector<iREAL> x = s.x, y = s.y, z = s.z;
+  return new DeltaMesh(x, y, z);
+}
+
+static DeltaObject meshObject(const Mesh& localMesh, const Point3& centre,
+                              int id, bool obstacle, iREAL epsilon)
+{
+  std::array<iREAL, 3> c = {{centre[0], centre[1], centre[2]}};
+  std::array<iREAL, 3> zero = {{0.0, 0.0, 0.0}};
+  return DeltaObject("mesh", id, toDeltaMesh(localMesh), c,
+                     delta::geometry::material::MaterialType::WOOD,
+                     obstacle, true, true, epsilon, zero, zero);
+}
+
+static delta::core::data::Meta::Simulation engineMeta(
+    delta::core::data::Meta::CollisionModel model, iREAL dt)
+{
+  delta::core::data::Meta::Simulation meta;
+  meta.plotScheme = delta::core::data::Meta::Plot::Never;
+  meta.modelScheme = model;
+  meta.overlapPreCheck = false;
+  meta.dt = dt;
+  meta.gravity = false;
+  meta.gravityVector = {{0.0, 0.0, 0.0}};
+  meta.maxPrescribedRefinement = -1.0;
+  meta.resolveContacts = true;
+  return meta;
+}
+
+static Mesh makeQuad(iREAL h)
+{
+  Mesh m;
+  addVertex(m, -h, -h, 0.0);
+  addVertex(m,  h, -h, 0.0);
+  addVertex(m,  h,  h, 0.0);
+  addVertex(m, -h,  h, 0.0);
+  m.triangles = {0, 1, 2, 0, 2, 3};
+  orientOutward(m);
+  return m;
+}
+
+static void testEngineConvexCubes()
+{
+  const iREAL eps = 0.002;
+  const Mesh cube = makeCube(0.5);
+  const Mesh cubeB = translated(cube, 0.8, 0.0, 0.0);
+  const ConvexContact oracle = convexContact(bodyOf(cube), bodyOf(cubeB));
+  CHECK(oracle.intersecting);
+  CHECK_NEAR(oracle.depth, 0.2, 1e-6);
+  CHECK(oracle.normal[0] < -0.99);
+
+  std::vector<DeltaObject> bodies;
+  bodies.push_back(meshObject(cube, Point3{{0.0, 0.0, 0.0}}, 1, false, eps));
+  bodies.push_back(meshObject(cube, Point3{{0.8, 0.0, 0.0}}, 2, false, eps));
+
+  const std::array<iREAL, 6> boundary = {{-10, -10, -10, 10, 10, 10}};
+  delta::core::Engine engine(
+      bodies, boundary,
+      engineMeta(delta::core::data::Meta::CollisionModel::Convex, 1e-4));
+
+  engine.contactDetection();
+  CHECK(engine.getContactPairs().size() == 1u);
+  CHECK(engine.getState().getCollisions() == 1);
+
+  engine.deriveForces();
+  std::vector<delta::core::data::ParticleRecord>& recs =
+      engine.getParticleRecords();
+  const iREAL expectedForce =
+      delta::contact::forces::params().spring * oracle.depth;
+  CHECK_NEAR(engine.getMaxForceMagnitude(), expectedForce,
+             1e-3 * expectedForce);
+  CHECK(recs[0]._linearVelocity[0] < 0.0);  /* A pushed along B->A (-x) */
+  CHECK(recs[1]._linearVelocity[0] > 0.0);  /* B pushed the other way */
+
+  const iREAL sepBefore = recs[1]._centre[0] - recs[0]._centre[0];
+  engine.updatePosition();
+  const iREAL sepAfter = recs[1]._centre[0] - recs[0]._centre[0];
+  CHECK(sepAfter > sepBefore);
+}
+
+static void testEngineNonConvexPair()
+{
+  const iREAL eps = 0.002;
+  const Mesh quad = makeQuad(1.0);
+  const ConvexMeshInfo info = classifyConvexMesh(quad.vertices, quad.triangles);
+  CHECK(!info.convex);
+
+  /* z gap 0.001 is inside epsA+epsB but outside the raw triangle AABBs, so
+   * this also exercises the epsilon-margin query on top of TriBvh::queryPairs. */
+  std::vector<DeltaObject> bodies;
+  bodies.push_back(meshObject(quad, Point3{{0.0, 0.0, 0.0}}, 10, false, eps));
+  bodies.push_back(meshObject(quad, Point3{{0.0, 0.0, 0.001}}, 11, false, eps));
+
+  const std::array<iREAL, 6> boundary = {{-10, -10, -10, 10, 10, 10}};
+  delta::core::Engine engine(
+      bodies, boundary,
+      engineMeta(delta::core::data::Meta::CollisionModel::Convex, 1e-5));
+  engine.contactDetection();
+  CHECK(engine.getContactPairs().size() == 1u);
+  CHECK(engine.getState().getCollisions() == 1);
+}
+
+static void testEngineObstacleBvh()
+{
+  const iREAL eps = 0.002;
+  const iREAL radius = 0.03;
+  const Mesh floor = makeQuad(1.0);
+
+  std::vector<DeltaObject> bodies;
+  bodies.push_back(meshObject(floor, Point3{{0.0, 0.0, 0.0}}, 20, true, eps));
+  const iREAL mass = 1000.0 * (4.0 / 3.0) * 3.14159265358979323846 *
+                     radius * radius * radius;
+  DeltaObject sphere("sphere", radius, 21,
+                     {{0.0, 0.0, radius - 0.001}},
+                     delta::geometry::material::MaterialType::WOOD,
+                     false, true, true, eps, {{0, 0, 0}}, {{0, 0, 0}});
+  sphere.setMass(mass);
+  bodies.push_back(sphere);
+
+  const std::array<iREAL, 6> boundary = {{-10, -10, -10, 10, 10, 10}};
+  delta::core::Engine engine(
+      bodies, boundary,
+      engineMeta(delta::core::data::Meta::CollisionModel::Sphere, 1e-5));
+  engine.contactDetection();
+  CHECK(engine.getContactPairs().size() == 1u);
+  CHECK(engine.getState().getCollisions() == 1);
+
+  engine.deriveForces();
+  std::vector<delta::core::data::ParticleRecord>& recs =
+      engine.getParticleRecords();
+  CHECK(recs[1]._linearVelocity[2] > 0.0);  /* pushed away from floor (+z) */
+}
+
 int main()
 {
   testConvexity();
@@ -757,6 +904,9 @@ int main()
   testOverlap();
   testLargeCoordinates();
   testWitnessInvariant();
+  testEngineConvexCubes();
+  testEngineNonConvexPair();
+  testEngineObstacleBvh();
 
   if (failures == 0)
   {
