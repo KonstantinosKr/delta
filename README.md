@@ -8,6 +8,8 @@ src/core/     shared platform: ParticleRecord, State, FrameStaging, mbcfp/STL re
 src/dim2/     the 2D solver (circles and triangles, SAT narrowphase)
 src/dim3/     the 3D solver
   contact/    broad + narrow phase, contact forces
+              detection/: sphere, bf, penalty, hybrid, convexity,
+              convex_narrowphase, tri_bvh, obstacle_bvh
   geometry/   mesh/ (exact), hull/ (approximate), structure/ and operators/
   dynamics/   integration, inertia, rotation
   world/      objects, scenarios, obstacles
@@ -18,9 +20,10 @@ apps/         one directory per app
   dem3d/      main.cpp, backend.h, tools/ (scenario generators), viz/ (ParaView sessions)
   dem2d/      main.cpp
 tests/        one executable per suite (ctest), plus thesis/ (opt-in)
-docs/         SPEC, thesis mapping, measured morphology results, and the
-              hopper bug report (hopper-bug-report.pdf); its figures and
-              videos are generated into output/report/ and output/big/
+docs/         ARCHITECTURE (how the code works), SPEC, thesis mapping,
+              roadmap/plans, historical notes and the hopper bug report;
+              its figures/videos are generated into output/report/ and output/big/
+TODO.md       current open work list (correctness, performance, thesis gaps)
 tools/        build_amrex.sh (vendored AMReX bootstrap), bench/ (measurements),
               report/ (regenerates the bug-report figures and video)
 tests/thesis/ thesis reference implementation of the hierarchy + contact law,
@@ -40,10 +43,11 @@ cmake --build build -j && (cd build && ctest)
 Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.
 
 `delta` runs either 3D backend from the same binary (`--scenario diagonal` runs
-the thesis 7.3 two-body setup):
+the thesis 7.3 two-body setup; `--collision-model convex|bruteforce|penalty|hybrid|hybridbatches` selects the narrowphase, default sphere):
 
 ```sh
 ./build/delta --backend serial              # default
+./build/delta --backend serial --collision-model convex
 ./build/delta --backend amrex               # parallel, uniform grid
 ./build/delta --backend amrex --mode regular  # parallel, refined to smallest body
 ./build/delta --backend amrex --mode adaptive   # levels by body size
@@ -70,6 +74,8 @@ only; the app rejects it for `nogrid`/`regular`, whose engine paths use the
 uniform AMReX neighbour list rather than `GridHierarchy`. The controller only
 tightens the step you asked for, since that value carries the explicit-stability
 limit of the contact spring.
+
+For the full architecture and data flow, read `docs/ARCHITECTURE.md`.
 
 One CMake project builds the core, `apps/dem3d` (`delta`), and the default test
 suites. The AMReX backend is built whenever an AMReX install is found; a machine

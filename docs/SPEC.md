@@ -131,6 +131,20 @@ available at this layer.
 Bounding-sphere filter before any triangle work (7.2: halos are an explicit
 pre-check): reject when `|c_b - c_a| > halo_a + halo_b + margin`.
 
+**Convex / non-convex paths (current engine).** `CollisionModel::Convex`
+classifies mesh bodies at load (`classifyConvexMesh`: closed connected manifold,
+consistent half-edge winding, supporting face planes, `hullVertices`). Convex
+mesh pairs use support-mapped GJK distance and EPA penetration
+(`convex_narrowphase.*`), with `ConvexBody` restricted to welded hull corner
+vertices; the reported normal is B→A and `depth` is EPA penetration. Non-convex
+or mixed mesh pairs are pruned with `TriBvh` (raw triangle-AABB pairs plus
+epsilon-expanded AABB queries) and tested with `bfSolver`, falling back to `bf`
+when a tree is unavailable. Static obstacle meshes are indexed once in
+`ObstacleBvh` (lazy build, rebuild on obstacle metadata/triangle-count changes
+or `invalidateObstacleBvh()`) and queried for candidate wall triangles, with
+triangle arrays filtered in ascending full-scan order. Sphere paths and the
+wide-phase/contact rejection rules are unchanged.
+
 ## 3. Contact response and time integration
 
 **Penalty model (2.3).** Normal force magnitude is the clamped linear spring–
@@ -148,6 +162,13 @@ the sign of `fn`.
 The engine stores a rotation matrix with an exponential-map update and
 re-orthonormalises it onto SO(3) after each update (the quaternion state form
 in the reference tree is not the production representation).
+
+**AABB walls (serial engine).** Position is clamped to `[lo+rr, hi-rr]` with
+`rr = min(radius, 0.5*(hi-lo))`, obstacles skipped. Per axis, an approach speed
+`<= max(1e-3, 2*|gravity[axis]|*dt)` is treated as resting: the normal velocity
+is zeroed with no tangential damping or impulse. Faster impacts reflect normal
+velocity with restitution `-0.5`, damp the other two velocity components by
+`0.9` once, and record impulse `m * 1.5 * |v_n| / dt` into `_maxForceMagnitude`.
 
 **Dynamic Δt (chapter 7, Algorithms 11–12).**
 * `inc = 1.1`, `dt_min = 1e-4` (`DtState` default), `dt_max = h_min / (2 * inc * v_max)`. `_hMin` comes from the actual finest created hierarchy level (`GridHierarchy::minCellEdge()`).

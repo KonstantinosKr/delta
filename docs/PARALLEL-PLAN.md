@@ -1,4 +1,11 @@
-# Parallel + SIMD contact kernels — plan
+# Parallel + SIMD contact kernels — plan (historical measurements)
+
+> Status: measurements below were taken on an 8-CPU macOS/AppleClang machine
+> before the persistent Verlet broadphase cache and convex/BVH additions. They
+> remain relevant for the **OpenMP driver/kernel** baseline; test count is now
+> 15 (was 10), TBB and `.ispc` prototypes were removed, and convex support
+> mapping / BVH modules were added. Re-benchmark on a dedicated machine before
+> quoting current speedups.
 
 Goal: every contact method has a multicore path and a SIMD path, gated at build
 time, with the serial scalar loop unchanged as the reference.
@@ -157,8 +164,9 @@ parallel half is the pragma.
   1352-triangle walls, which clears the 512-triangle grain: 66k/67k contacts
   compared element-wise at 1 and 8 threads. Without that, the first version of
   this test compared the scalar loop with itself — every grain guard was false.
-* `ctest` is green with `-DDELTA_ENABLE_OPENMP=ON` (10/10) and
-  `-DDELTA_ENABLE_OPENMP=OFF` (10/10), so the scalar path is untouched.
+* `ctest` was green with `-DDELTA_ENABLE_OPENMP=ON` (10/10) and
+  `-DDELTA_ENABLE_OPENMP=OFF` (10/10) at the time of this measurement; the
+  current tree has 15 tests and passes the serial build.
 * The three kernels return the same contact count in the ON and OFF builds
   (205 194 `bf`, 211 469 `penalty`/`hybrid` on the 4050-triangle pair), which is
   how the `declare simd` layout was checked.

@@ -1,4 +1,9 @@
-# AMReX backend and grid morphologies — work report
+# AMReX backend and grid morphologies — work report (historical)
+
+> Historical work report from 2026-11-12 (branch `amrex-integration`). Test
+> counts and commit references below describe that point in time; current tree
+> has 15 serial ctest targets, retained `GridHierarchy`, seed-once
+> `DtController`, and no TBB/ISPC scaffolding. See `docs/ARCHITECTURE.md`.
 
 Date: 2026-11-12  
 Branch: `amrex-integration`

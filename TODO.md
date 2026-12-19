@@ -1,60 +1,56 @@
-# TODO — narrowphase plan
+# TODO
 
-Context: triangle-pair brute force is the exact oracle and stays as fallback. The
-goal is to stop testing every triangle pair of every body pair.
+Status: **15/15 ctest pass** on the serial build (`DELTA_USE_AMREX=OFF`, OpenMP
+on). Benchmarks were not run in this dev container; speedup is unmeasured.
 
-## 1. Classify geometry once at load
-- [ ] Detect/ensure convexity for each mesh (closed manifold, consistent winding,
-      all vertices inside the hull).
-- [ ] Store a support-capable representation: hull vertices, triangle adjacency,
-      AABB, bounding sphere, cached convexity flag.
-- [ ] Convex bodies: spheres, generated granulates/cubes, hopper wall pieces
-      (`input/dim3/hopper.mbfcp` is 26 convex meshes).
-- [ ] Non-convex or concave STL: do NOT run GJK on the whole mesh. Choose per
-      asset: keep triangle-soup path, or convex-decompose at load.
+## Implemented (kept for reference, not active work)
 
-## 2. Convex narrowphase: GJK + EPA/MPR
-- [ ] Implement support-mapped GJK distance for separated pairs.
-- [ ] On overlap, compute penetration normal/depth with EPA (or MPR) so the
-      spring/dashpot force has a real direction and overlap.
-- [ ] Handle touching/coplanar/degenerate simplices explicitly; keep brute
-      force as oracle and fallback on non-certified cases.
-- [ ] Wire as an optional `CollisionModel`/narrowphase path behind a flag first.
+- Convexity classification, support mapping, GJK distance and EPA penetration
+  (`convexity.*`, `convex_narrowphase.*`).
+- Engine `CollisionModel::Convex` path with cached hull support sets, convex/
+  non-convex/mixed pairs and `--collision-model`.
+- Non-convex pruning via per-body `TriBvh` + epsilon-margin candidate queries;
+  static `ObstacleBvh` for wall contacts.
+- Persistent Verlet candidate cache with skin, flat hash/counting-sort bins,
+  forward half-stencil, cached obstacle pairing; broadphase rebuild counter.
+- Narrowphase: scale-relative degeneracy guard, per-pair brute-force fallback,
+  bit-exact hybrid/bf tests, scratch-buffer reuse, GCC SIMD declarations.
+- Engine wall resting-contact threshold and per-axis gravity rest speed.
+- `tests/narrowphase_test.cpp`, `tests/broadphase_test.cpp`, `tests/bvh_test.cpp`,
+  `tests/convex_narrowphase_test.cpp`, `tests/convex_engine_test.cpp`, and
+  baseline test fixes (`dem_phase0`, `dem2d_viz`, `regression`).
+- TBB and dead ISPC prototype code/text removed.
 
-## 3. Non-convex narrowphase: prune, don't brute-force all pairs
-- [ ] Build a per-body AABB BVH (or sphere tree) over triangles at load; refit
-      per step. Traverse BVH–BVH and only run triangle–triangle tests at
-      overlapping leaf pairs.
-- [ ] Add cheap per-triangle AABB/sphere early-out before the 15-primitive test.
-- [ ] Optional: offline convex decomposition (V-HACD-like); run GJK/EPA per
-      convex piece pair. Guard against double-counted contacts at seams.
-- [ ] Static obstacle BVH/grid for hopper/floor meshes; do not scan every wall
-      triangle for every sphere.
+## Open
 
-## 4. Manifolds, caching, validation
-- [ ] Multi-point contact manifold generation (face clipping / SAT feature
-      clipping) for stable flat-face stacking; start with one deepest contact
-      behind a flag until manifolds exist.
-- [ ] Persistent contact cache/warm start across steps.
-- [ ] Extend `tests/narrowphase_test.cpp`: convex GJK/EPA vs brute-force oracle,
-      touching/parallel/coplanar/degenerate cases, convex decomposition seams,
-      BVH no-false-negative checks, unequal/non-convex meshes.
-- [ ] Benchmark: ms/step and candidate/tri-pair/contact counts for brute force,
-      BVH triangle path, GJK/EPA (convex), and convex-decomposed path.
+### Correctness / thesis completeness
+- [ ] Multi-point contact manifolds (face/SAT clipping) for flat-face stacking;
+      current models emit one contact per pair.
+- [ ] Persistent contact cache / warm start across steps.
+- [ ] Offline convex decomposition for concave STL; keep triangle-soup/BVH path
+      for non-convex assets and guard seam double contacts.
+- [ ] Full inertia tensor from triangulated geometry (current BodySpec/scalar
+      approximation remains on some paths).
+- [ ] Chapter 3 hopper study: 1000 particles, 10–40 triangles, symmetry metrics
+      `IEx/IEmass/Mx/Mm/Varx/Varm`.
+- [ ] Remove or repair dead `src/dim3/contact/detection/gjk.cpp` (`delete` vs
+      `new[]` UB; superseded by `convex_narrowphase`).
+- [ ] AMReX multi-rank adaptive/reluctant ghost exchange and cross-rank
+      hierarchy pairs.
 
-## Related single-machine performance backlog
-- [ ] Broadphase: persistent Verlet neighbor lists + skin, spatial (Morton)
-      sorting/cell lists, AABB sweep-and-prune for polydisperse bodies,
-      parallel count-sort binning, static obstacle index, ellipsoidal stencil.
-- [ ] Remove serial bottlenecks: parallel broadphase/merge/collision-map and
-      AMReX `forcePassByPairs`/hierarchy build; deterministic reductions.
-- [ ] SoA particle/vertex/support data, per-thread scratch, no heap allocations
-      in inner loops, fuse pair evaluation and force accumulation.
-- [ ] Batched SIMD narrowphase (Algorithm 7) with branchless lanes; AVX2/AVX-512
-      or optional xsimd/ISPC target; verify bit-identical to scalar.
-- [ ] Dynamic dt + subcycling (chapter 7): default adaptive/reluctant where safe.
-- [ ] GPU offload on one workstation: GPU-resident particles, device broadphase +
-      narrowphase + force reduction (AMReX GPU or custom); keep CPU integration
-      fallback for small scenes/IO.
+### Performance (single machine)
+- [ ] Offline/scheduled SIMD batching for Algorithm 7 hybrid/penalty lanes
+      (AVX2/AVX-512 or optional xsimd); verify bit-identical to scalar.
+- [ ] Broader SoA particle geometry and fused pair-eval + force accumulation
+      (scratch reuse is done; particle records are still AoS).
+- [ ] Broadphase: Morton/spatial sort, AABB sweep-and-prune for polydisperse
+      bodies, ellipsoidal stencil.
+- [ ] Remaining serial bottlenecks: collision-map merge / `addCollision`,
+      AMReX `forcePassByPairs`/hierarchy build, deterministic reductions.
+- [ ] Dynamic dt + subcycling (chapter 7) enabled by default where safe.
+- [ ] GPU offload on one workstation (GPU-resident particles, device broadphase
+      + narrowphase + force reduction).
 - [ ] Threading plumbing: affinity/pinning, NUMA first-touch, persistent thread
-      pool, dynamic scheduling/tuned grains.
+      pool, tuned grains.
+- [ ] Repair `tools/bench/verify.sh` / benchmark gate, measure ms/step on a
+      benchmark machine, and regenerate results tables.

@@ -11,8 +11,11 @@ reference implementation, `src/dim3/contact/detection/` for the engine
 narrowphase, `src/dim3/{world/scenario,backends,geometry,dynamics}/` for the
 engine, and `tools/bench/bench.py`. It states plainly which claims are replicated,
 which are approximated, and which are out of scope. Some historical rows below
-still name the old experiment paths; treat the live paths in this paragraph and
-`docs/SPEC.md` as authoritative.
+still name the old experiment paths; treat `docs/ARCHITECTURE.md`, the live paths
+in this paragraph and `docs/SPEC.md` as authoritative. Since the original map,
+algorithmic GJK/EPA and BVH modules were added (`convexity.*`,
+`convex_narrowphase.*`, `tri_bvh.*`, `obstacle_bvh.*`, `CollisionModel::Convex`),
+while dead GJK scaffolding (`detection/gjk.*`) remains unused.
 
 ---
 
@@ -25,7 +28,7 @@ still name the old experiment paths; treat the live paths in this paragraph and
 | `include/contact/Narrowphase.hpp` → `segmentSegmentDistance` | 5.4 | Algorithm 3 (segment-to-segment) | Faithful |
 | `include/contact/Narrowphase.hpp` → `triangleTriangleBrute` | 5.4: 6 point-to-triangle + 9 segment-to-segment = 15 primitive evaluations per triangle pair | Algorithm 2 (brute force distance) | Faithful |
 | `include/contact/Narrowphase.hpp` → `triangleTriangleIterative` | 5.5 *An Iterative Method*, 5.5.1 *Penalty-Based Formalism*, eq. (5.1) | **Algorithm 5** (penalty solver: Newton on the penalised barycentric objective) | Faithful to Algorithm 5; Appendix A.4's GJK (Algorithm 14) is **not** implemented — see §5, D1 |
-| `include/contact/Narrowphase.hpp` → `trianglePairDistance` (`Hybrid`, `HybridFast`) | 5.6 *A Hybrid Method*, "hybrid on triangle pairs" (p. 71–72) | Algorithm 6 (hybrid on triangle pairs); Algorithm 7 (batches) **not** implemented | `HybridFast` follows 5.6 (keep the penalty answer when it is within tolerance); `Hybrid` adds a stricter always-brute reading used by the equivalence tests. Per-pair fallback, not per-batch |
+| `src/dim3/contact/detection/` → `hybrid.*`, `penalty.*`, `convex_narrowphase.*`, `tri_bvh.*` | 5.4–5.6; 5.5 Algorithm 5; 5.6 hybrid | Algorithm 2/3/5/6; explicit convex GJK + EPA for `CollisionModel::Convex`; BVH-pruned triangle path for non-convex | Per-triangle-pair brute-force fallback is bit-identical to `bf`; batch/SIMD lanes (Algorithm 7/5.8) remain open; convex/BVH modules are wired into the serial Engine |
 | `include/contact/Narrowphase.hpp` → `Narrowphase::query` (halo-sphere pre-check, contact decision, `depth`, `fallback` flag) | 7.2 ("bounding spheres … explicit filter check before the expensive triangle-to-triangle collision detection"); 7.3 ("comparisons … persistent throughout the duration of the collision") | used inside Algorithms 9/10 | Faithful (single deepest contact per pair) |
 | `include/contact/Grid.hpp` — `GridMode::NoGrid` | 6.3 *Multiscale Grid Morphology*, "deteriorated space grid … mono-cell grid … single cell of eight vertices" | Algorithms 9/10 with a 1-cell tree | Faithful (oracle broadphase, all `N(N-1)/2` pairs) |
 | `include/contact/Grid.hpp` — `GridMode::Regular` | 6.3 "recursively refines all spacetree nodes until all children cell lengths are just larger than the smallest particle diameter" | Algorithms 9 + 10 | Approximated: every AMReX `Box` of every level exists (see §4) |
@@ -46,7 +49,7 @@ still name the old experiment paths; treat the live paths in this paragraph and
 | `src/dim3/geometry/mesh/{cube,hopper}.cpp`, hull/`granulate.cpp` — shape generation | 2.1 (triangulated rigid bodies; chapter 3 varies triangle count 10–40); 5.3 (triangle meshes as the collision primitive) | — | Convex closed meshes and hopper wall meshes exist; triangle counts still differ from chapter 3's 10–40 |
 | `src/dim3/world/scenario/scenarios.cpp` + `configuration.cpp` — lattice/scenario placement | chapter 3 initial drop configuration (Figure 3.1: particles above the hopper); 6.4.1 drop at initiation | Algorithm 1, initialisation phase | Lattice validation + meshes; `scenarios::hopper` path is not wired into `World`, hopper meshes exist in `input/dim3/hopper.mbfcp` |
 | `src/dim3/world/scenario/scenarios.cpp` — `twoParticlesCrashDiagonal` / `delta --scenario diagonal` | **7.3** *Particles that Reside on Different Grid Levels*, p. 111: unit cube, centres `(0.2,0.2,0.2)` and `(0.8,0.8,0.8)`, velocities `(0.1,0.1,0.1)` and `(-0.1,-0.1,-0.1)`, diameters 0.02 vs 0.2 | — | Faithful sphere branch; the app can run it with `--scenario diagonal` |
-| `tools/bench/bench.py` | 7.3 Figure 7.3: comparisons vs time (top), step size vs time (middle), wall time (bottom); 3.1 Table 3.1 symmetry metrics analogue | — | Reporting tool; current numbers in `docs/RESULTS.md` are marked stale |
+| `tools/bench/bench.py` | 7.3 Figure 7.3: comparisons vs time (top), step size vs time (middle), wall time (bottom); 3.1 Table 3.1 symmetry metrics analogue | — | Reporting tool; `docs/RESULTS.md` currently publishes no measured numbers (stale tables removed) |
 | `tests/narrowphase_test.cpp`, `tests/grid_modes_test.cpp`, `tests/dt_controller_test.cpp` | chapter 5–7 validation | — | Direct suites added; see `docs/THESIS-MATCH-PLAN.md` for still-open validation gaps |
 
 ---
@@ -129,7 +132,9 @@ folded in through eq. (5.1), a 4x4 Hessian (`hf` + `rho·Dmax'Dmax` + regularisa
 and Gaussian elimination for the Newton direction. Appendix A.4 / Algorithm 14 is a
 separate **GJK** simplex sub-distance. This code implements **Algorithm 5** (the
 penalty solver), because that is the method the thesis puts in the main algorithmic
-chapter and the one the hybrid of 5.6 falls back from. GJK is out of scope. Note the
+chapter and the one the hybrid of 5.6 falls back from. The unused Appendix A.4
+GJK scaffolding in `detection/gjk.cpp` is still not wired (the new convex path
+uses `convex_narrowphase.*` GJK/EPA instead). Note the
 consequence measured in `tests/test_narrowphase.cpp`: the penalty solver certifies
 ~79% of random triangle pairs with a maximum relative error of 2.4e-8, and the
 remaining ~21% (parallel faces, touching, degenerate simplices) fall back to brute
@@ -212,8 +217,10 @@ python3 tools/bench/bench.py --help
   producer–consumer grid parallelisation (8.3), grain-size study (8.4), asynchronous
   data exchange (Algorithms 15/16).
 * SIMD/vectorised kernels and loop-footprint optimisation (5.8).
-* GJK narrowphase of Appendix A.4 (Algorithm 14) — the iterative solver here is the
-  penalty solver of 5.5.1 (Algorithm 5).
+* Appendix A.4 GJK simplex implementation (Algorithm 14) — the thesis' main
+  iterative solver remains Algorithm 5; modern convex GJK/EPA is available as an
+  optional `CollisionModel::Convex` path, while the old `detection/gjk.cpp`
+  scaffolding is unused.
 * Multi-contact manifolds, contact-point de-duplication, full inertia tensors.
 * Chapter 3's 1000-particle study, 10–40-triangle particle distribution and
   symmetry metrics (`IEx`, `IEmass`, `Mx`, `Mm`, `Varx`, `Varm`). Triangulated

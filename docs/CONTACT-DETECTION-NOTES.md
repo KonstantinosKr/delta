@@ -4,8 +4,11 @@ Working notes from a session that started as "the hopper test fails" and ended u
 finding six separate defects in the contact path. Written so the next person
 does not have to rediscover them.
 
-State at time of writing: **uncommitted**, `11/11` ctest pass - the hopper issues
-(5c and 6) are resolved. Branch `amrex-integration`, last commit `a354acbc`.
+Historical investigation notes (branch `amrex-integration`, last commit
+`a354acbc`); the defects below were fixed at the time. The current tree passes
+**15/15** serial ctest and has since changed the triangle-contact depth policy
+(contact-only `depth = 0`) and added convex/BVH paths — see
+`docs/ARCHITECTURE.md` for the current behavior.
 
 The written-up version of this investigation is `docs/hopper-bug-report.pdf`, with
 the rendered funnel run in `output/report/hopper-fall.mp4`; `tools/report/` regenerates both.
