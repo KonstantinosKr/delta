@@ -54,20 +54,28 @@ namespace {
   };
   thread_local Scratch threadScratch;
 
-  /* Rounded collinear vertices leave a tiny nonzero cross product (~1e-34 in
-   * area2); reject when area2 <= tol * |BA| * |CA|, i.e. sin^2(angle) <= tol. */
-  static const iREAL kDegenerateAreaTol = 1e-12;
+  /* Reject triangles whose angle at vertex 0 satisfies sin(theta) <= 1e-12
+   * (sin^2 <= 1e-24). Normalising both edges first makes the test independent
+   * of triangle scale (no overflow at huge edges, no false fallback at small
+   * scales). Rounded collinear vertices have sin ~1e-17 and still fall back,
+   * while valid thin triangles keep altitude/base above ~1e-12: with altitude
+   * h to the longest edge L, sin(theta at vertex 0) >= h/L, so the aspect
+   * cutoff is L/h ~ 1e12 (triangles with height/base >= 1e-10 pass easily). */
+  static const iREAL kDegenerateSin2Tol = 1e-24;
   /* Closest points at roundoff-level separation are touching; fall back to
    * brute force so hybrid/bf results are bit-identical. */
   static const iREAL kNearZeroDistanceTol = 1e-12;
 
   static bool isDegenerateArea(const iREAL BA[3], const iREAL CA[3]) {
-    iREAL N[3] = {BA[1]*CA[2]-BA[2]*CA[1],
-                  BA[2]*CA[0]-BA[0]*CA[2],
-                  BA[0]*CA[1]-BA[1]*CA[0]};
-    const iREAL area2 = DOT(N,N);
-    const iREAL scale = std::sqrt(DOT(BA,BA) * DOT(CA,CA));
-    return area2 <= kDegenerateAreaTol * scale;
+    const iREAL la = std::sqrt(DOT(BA,BA));
+    const iREAL lc = std::sqrt(DOT(CA,CA));
+    if (!(la > 0.0) || !(lc > 0.0)) return true;
+    const iREAL u[3] = {BA[0]/la, BA[1]/la, BA[2]/la};
+    const iREAL v[3] = {CA[0]/lc, CA[1]/lc, CA[2]/lc};
+    const iREAL N[3] = {u[1]*v[2]-u[2]*v[1],
+                        u[2]*v[0]-u[0]*v[2],
+                        u[0]*v[1]-u[1]*v[0]};
+    return DOT(N,N) <= kDegenerateSin2Tol;
   }
 
   static bool isNearZeroDistance(iREAL xPA, iREAL yPA, iREAL zPA,
@@ -304,10 +312,15 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
  * the penalised gradient satisfies |g| <= 1e-14 * s2 and all six simplex
  * constraints (-x0 <= 0, -x1 <= 0, x0+x1-1 <= 0, -x2 <= 0, -x3 <= 0,
  * x2+x3-1 <= 0) hold within 1e-15 slack, with s2 the mean squared edge length
- * of the two triangles. Degenerate triangles (zero area, whose barycentric
- * parameters are not identifiable) are always reported as failed so the hybrid
- * uses brute force for them. Index MaxNumberOfNewtonIterations of the iteration
- * statistics means the certificate was never reached, i.e. solver failure.
+ * of the two triangles. Near-zero fallback is an additional failure condition:
+ * the routine also reports failed == true for degenerate triangles (zero area
+ * or sin(angle at vertex 0) <= 1e-12, whose barycentric parameters are not
+ * identifiable) and when the closest points are at roundoff-level separation
+ * (distance^2 <= 1e-24 * s2), because the hybrid reruns brute force for those
+ * so touching contacts stay bit-identical. Index MaxNumberOfNewtonIterations
+ * of the iteration statistics means either the certificate was never reached
+ * (non-convergence) or the near-zero/degenerate fallback fired; that bucket
+ * conflates both causes.
  *
  * @author Konstantinos Krestenitis
  *

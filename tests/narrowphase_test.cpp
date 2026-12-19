@@ -167,6 +167,28 @@ static void checkSameDistanceAndNormal(const Contacts& a, const Contacts& b,
   }
 }
 
+/* Same as checkSameDistanceAndNormal, but tolerates the roundoff-level normal
+ * noise the Newton solver leaves on a near-flat face (thin triangles). */
+static void checkSameDistanceAndNormalNear(const Contacts& a, const Contacts& b,
+                                          iREAL tol, const char* what)
+{
+  if (a.size() != b.size())
+  {
+    std::printf("FAIL %s: count %zu != %zu\n", what, a.size(), b.size());
+    ++failures;
+    return;
+  }
+  for (std::size_t i = 0; i < a.size(); ++i)
+  {
+    CHECK(a[i].master == b[i].master);
+    CHECK(a[i].slave == b[i].slave);
+    CHECK(sameBits(a[i].depth, b[i].depth));
+    CHECK(sameBits(a[i].getDistance(), b[i].getDistance()));
+    for (int d = 0; d < 3; ++d)
+      CHECK_NEAR(a[i].normal[d], b[i].normal[d], tol);
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 
 static void testUnequalTriangleCounts()
@@ -427,8 +449,72 @@ static void testRoundedCollinearFallback()
                       eps, true, 1, colB.x.data(), colB.y.data(), colB.z.data(),
                       colB.triangles(), eps, true, 2);
     std::vector<int> iterations = getPenaltyIterationStatistics();
+    CHECK(iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1));
     if (iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1))
       CHECK(iterations[MaxNumberOfNewtonIterations] == 1);
+  }
+}
+
+static void testScaleSweepPenaltyPath()
+{
+  const iREAL scales[3] = {1.0, 1.0e-3, 1.0e-8};
+  for (int si = 0; si < 3; ++si)
+  {
+    const iREAL s = scales[si];
+    const iREAL eps = 0.03 * s;
+    char label[96];
+
+    /* Valid right triangle pair a fixed fraction of the scale apart. */
+    {
+      Soup A, B;
+      addTri(A, 0, 0, 0.05*s, 2*s, 0, 0.05*s, 0, 2*s, 0.05*s);
+      addTri(B, 0, 0, 0,      2*s, 0, 0,       0, 2*s, 0);
+      std::snprintf(label, sizeof label, "scale sweep right s=%g", s);
+
+      cleanHybridStatistics();
+      Contacts bfC = runBF(A, B, eps, eps);
+      Contacts hyC = runHybrid(A, B, eps, eps);
+      CHECK(bfC.size() == 1u);
+      checkSameDistanceAndNormalNear(bfC, hyC, 1e-12, label);
+      CHECK(getPenaltyFails() == 0);
+      CHECK(getBatchFails() == 0);
+
+      cleanPenaltyStatistics();
+      (void)penaltyStat(A.x.data(), A.y.data(), A.z.data(), A.triangles(),
+                        eps, true, 1, B.x.data(), B.y.data(), B.z.data(),
+                        B.triangles(), eps, true, 2);
+      std::vector<int> iterations = getPenaltyIterationStatistics();
+      CHECK(iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1));
+      if (iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1))
+        CHECK(iterations[MaxNumberOfNewtonIterations] == 0);
+    }
+
+    /* Valid thin triangle, height/base = 1e-10: far above the sin <= 1e-12
+     * degeneracy cutoff, so it must stay on the penalty path. */
+    {
+      Soup A, B;
+      const iREAL h = 2.0e-10 * s;
+      addTri(A, 0, 0, 0.05*s, 2*s, 0, 0.05*s, 0, h, 0.05*s);
+      addTri(B, 0, 0, 0,      2*s, 0, 0,       0, 2*s, 0);
+      std::snprintf(label, sizeof label, "scale sweep thin s=%g", s);
+
+      cleanHybridStatistics();
+      Contacts bfC = runBF(A, B, eps, eps);
+      Contacts hyC = runHybrid(A, B, eps, eps);
+      CHECK(bfC.size() == 1u);
+      checkSameDistanceAndNormalNear(bfC, hyC, 1e-12, label);
+      CHECK(getPenaltyFails() == 0);
+      CHECK(getBatchFails() == 0);
+
+      cleanPenaltyStatistics();
+      (void)penaltyStat(A.x.data(), A.y.data(), A.z.data(), A.triangles(),
+                        eps, true, 1, B.x.data(), B.y.data(), B.z.data(),
+                        B.triangles(), eps, true, 2);
+      std::vector<int> iterations = getPenaltyIterationStatistics();
+      CHECK(iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1));
+      if (iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1))
+        CHECK(iterations[MaxNumberOfNewtonIterations] == 0);
+    }
   }
 }
 
@@ -466,6 +552,7 @@ int main()
   testTouching();
   testDegenerateAndFallbackStats();
   testRoundedCollinearFallback();
+  testScaleSweepPenaltyPath();
   testPenaltyNormalAtZeroAndForcePush();
 
   if (failures == 0)
