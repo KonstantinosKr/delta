@@ -450,7 +450,7 @@ extern void delta::contact::detection::penaltySolver(
     tmp5 = (hessian[7] - a[4] * tmp3)/a[5];
     tmp6 = (((hessian[11] + r * (dh[5] * dh[7])) - hessian[8] * tmp3) - a[9] * tmp5)/a[10];
 
-    dx[3] = ((((g[3] - b[2] * tmp6) - b[0] * tmp3) - b[1] * tmp5) / ((((hessian[15] + r * (dh[6] * dh[6] + dh[7] * dh[7]) + delta) - hessian[12] * tmp3) - a[13] * tmp5) - a[14] * tmp6);
+    dx[3] = ((((g[3] - b[2] * tmp6) - b[0] * tmp3) - b[1] * tmp5) / ((((hessian[15] + r * (dh[6] * dh[6] + dh[7] * dh[7]) + delta) - hessian[12] * tmp3) - a[13] * tmp5) - a[14] * tmp6));
     dx[2] = (b[2] - (a[14] * dx[3])) / a[10];
     dx[1] = (b[1] - (a[9] * dx[2] + a[13] * dx[3])) / a[5];
     dx[0] = (b[0] - (a[4] * dx[1] + hessian[8] * dx[2] + hessian[12] * dx[3])) / a[0];
@@ -626,7 +626,7 @@ void delta::contact::detection::penaltySolver(
     tmp5 = (hessian[7] - a[4] * tmp3)/a[5];
     tmp6 = (((hessian[11] + r * (dh[5] * dh[7])) - hessian[8] * tmp3) - a[9] * tmp5)/a[10];
 
-    dx[3] = ((((g[3] - b[2] * tmp6) - b[0] * tmp3) - b[1] * tmp5) / ((((hessian[15] + r * (dh[6] * dh[6] + dh[7] * dh[7]) + delta) - hessian[12] * tmp3) - a[13] * tmp5) - a[14] * tmp6);
+    dx[3] = ((((g[3] - b[2] * tmp6) - b[0] * tmp3) - b[1] * tmp5) / ((((hessian[15] + r * (dh[6] * dh[6] + dh[7] * dh[7]) + delta) - hessian[12] * tmp3) - a[13] * tmp5) - a[14] * tmp6));
     dx[2] = (b[2] - (a[14] * dx[3])) / a[10];
     dx[1] = (b[1] - (a[9] * dx[2] + a[13] * dx[3])) / a[5];
     dx[0] = (b[0] - (a[4] * dx[1] + hessian[8] * dx[2] + hessian[12] * dx[3])) / a[0];

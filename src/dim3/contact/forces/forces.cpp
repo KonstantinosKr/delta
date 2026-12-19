@@ -40,8 +40,8 @@ inline iREAL reducedMassOf(iREAL mA, iREAL mB)
  * separating dashpot inside the epsilon shell. */
 inline iREAL normalForce(iREAL depth, iREAL ma, iREAL closingVelocity)
 {
-  const iREAL kn = (params().spring > 0.0) ? params().spring : 0.0;
-  const iREAL damping = (params().dashpot > 0.0) ? params().dashpot : 0.0;
+  const iREAL kn = (delta::contact::forces::params().spring > 0.0) ? delta::contact::forces::params().spring : 0.0;
+  const iREAL damping = (delta::contact::forces::params().dashpot > 0.0) ? delta::contact::forces::params().dashpot : 0.0;
   iREAL fn = kn * depth + 2.0 * damping * std::sqrt(kn * ma) * closingVelocity;
   if (!(fn > 0.0)) fn = 0.0;
   return fn;
