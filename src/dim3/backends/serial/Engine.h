@@ -117,6 +117,24 @@ class delta::core::Engine
 		void bruteForceCandidates(std::vector<std::pair<int,int> >& candidates);
 		void evaluateCandidates(std::vector<std::pair<int,int> >& candidates);
 
+		/* Verlet-style broad-phase cache: pairs built with an extra skin around
+		 * the halo reach, reused until a body moves more than skin/2 from the
+		 * snapshot or the particle set changes. Reuse filters the cached pairs
+		 * against the current halo reach, so the candidate set is always a
+		 * superset of the current contact set and its order is deterministic. */
+		struct CandidateCache
+		{
+			bool                                  valid = false;
+			int                                   particleCount = 0;
+			int                                   obstacleCount = 0;
+			iREAL                                 skin = 0.0;
+			std::vector<std::array<iREAL, 3> >    buildCentres;
+			std::vector<std::pair<int,int> >      pairs;
+		};
+
+		void rebuildCandidateCache();
+		CandidateCache _candidateCache;
+
 		bool 							_overlapCheck;
 		bool 							_resolveContacts;
 		iREAL 							_maxForceMagnitude;
