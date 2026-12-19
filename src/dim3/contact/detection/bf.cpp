@@ -32,26 +32,67 @@ namespace {
 
 /* The contact normal from the two closest points collapses when they coincide
  * (a face-face or vertex-face touch), and then the spring has no direction and
- * the body sinks through. Fall back to A's triangle winding, flipped so it
- * still points from B toward A - the master-A convention the engine stores. */
+ * the body sinks through. Derive the fallback direction from the actual vertex
+ * triples, never from a slice of the SoA coordinate arrays: first A's winding,
+ * then B's if A is degenerate, oriented from B toward A (the master-A
+ * convention the engine stores). */
 void hardenNormal(delta::contact::contactpoint& cp,
-                  const iREAL* triA,
+                  const iREAL* xA, const iREAL* yA, const iREAL* zA,
+                  const iREAL* xB, const iREAL* yB, const iREAL* zB,
                   const iREAL  pairDistance)
 {
-  if (!(pairDistance > 0.0))
+  iREAL edgeScale2 =
+      (xA[1]-xA[0])*(xA[1]-xA[0]) + (yA[1]-yA[0])*(yA[1]-yA[0]) + (zA[1]-zA[0])*(zA[1]-zA[0]) +
+      (xA[2]-xA[0])*(xA[2]-xA[0]) + (yA[2]-yA[0])*(yA[2]-yA[0]) + (zA[2]-zA[0])*(zA[2]-zA[0]) +
+      (xA[2]-xA[1])*(xA[2]-xA[1]) + (yA[2]-yA[1])*(yA[2]-yA[1]) + (zA[2]-zA[1])*(zA[2]-zA[1]) +
+      (xB[1]-xB[0])*(xB[1]-xB[0]) + (yB[1]-yB[0])*(yB[1]-yB[0]) + (zB[1]-zB[0])*(zB[1]-zB[0]) +
+      (xB[2]-xB[0])*(xB[2]-xB[0]) + (yB[2]-yB[0])*(yB[2]-yB[0]) + (zB[2]-zB[0])*(zB[2]-zB[0]) +
+      (xB[2]-xB[1])*(xB[2]-xB[1]) + (yB[2]-yB[1])*(yB[2]-yB[1]) + (zB[2]-zB[1])*(zB[2]-zB[1]);
+  if (pairDistance > 1e-12 * std::sqrt(edgeScale2 + 1e-300)) return;
+
+  iREAL cA[3] = {(xA[0]+xA[1]+xA[2])/3.0,
+                 (yA[0]+yA[1]+yA[2])/3.0,
+                 (zA[0]+zA[1]+zA[2])/3.0};
+  iREAL cB[3] = {(xB[0]+xB[1]+xB[2])/3.0,
+                 (yB[0]+yB[1]+yB[2])/3.0,
+                 (zB[0]+zB[1]+zB[2])/3.0};
+  iREAL axis[3] = {cA[0]-cB[0], cA[1]-cB[1], cA[2]-cB[2]};
+
+  iREAL u[3] = {xA[1]-xA[0], yA[1]-yA[0], zA[1]-zA[0]};
+  iREAL v[3] = {xA[2]-xA[0], yA[2]-yA[0], zA[2]-zA[0]};
+  iREAL n[3] = {u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]};
+  iREAL len = std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+
+  if (!(len > 0.0))
   {
-	iREAL u[3] = {triA[3]-triA[0], triA[4]-triA[1], triA[5]-triA[2]};
-	iREAL v[3] = {triA[6]-triA[0], triA[7]-triA[1], triA[8]-triA[2]};
-	iREAL n[3] = {u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]};
-	iREAL len = std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
-	if (len > 0.0)
-	{
-	  /* Direction that moves A away from B: the plane of B's triangle is behind
-	   * PA, so A's outward winding is the right sign here. */
-	  cp.normal[0] = n[0]/len;
-	  cp.normal[1] = n[1]/len;
-	  cp.normal[2] = n[2]/len;
-	}
+    u[0] = xB[1]-xB[0]; u[1] = yB[1]-yB[0]; u[2] = zB[1]-zB[0];
+    v[0] = xB[2]-xB[0]; v[1] = yB[2]-yB[0]; v[2] = zB[2]-zB[0];
+    n[0] = u[1]*v[2]-u[2]*v[1];
+    n[1] = u[2]*v[0]-u[0]*v[2];
+    n[2] = u[0]*v[1]-u[1]*v[0];
+    len = std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+  }
+
+  if (len > 0.0)
+  {
+    n[0] /= len; n[1] /= len; n[2] /= len;
+    if (n[0]*axis[0] + n[1]*axis[1] + n[2]*axis[2] < 0.0)
+    {
+      n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2];
+    }
+    cp.normal[0] = n[0];
+    cp.normal[1] = n[1];
+    cp.normal[2] = n[2];
+    return;
+  }
+
+  /* Both triangles degenerate: use the centroid separation if there is one. */
+  len = std::sqrt(axis[0]*axis[0]+axis[1]*axis[1]+axis[2]*axis[2]);
+  if (len > 0.0)
+  {
+    cp.normal[0] = axis[0]/len;
+    cp.normal[1] = axis[1]/len;
+    cp.normal[2] = axis[2]/len;
   }
 }
 
@@ -165,7 +206,10 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
 	  if(d[iB] <= epsilonMargin)
 	  {
 		contactpoint cp(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
-		hardenNormal(cp, xCoordinatesOfPointsOfGeometryA+(iA), d[iB]);
+		hardenNormal(cp,
+		             xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
+		             xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
+		             d[iB]);
 		nearestContactPoint[next++] = cp;
 	  }
     }

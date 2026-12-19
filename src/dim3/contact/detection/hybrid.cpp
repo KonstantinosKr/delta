@@ -63,26 +63,66 @@ namespace {
 
 /* Same degenerate-normal guard as bf.cpp: at a face-face touch the two closest
  * points coincide, the chord direction vanishes and the contact would carry no
- * force. Fall back to A's triangle winding. */
+ * force. Derive the fallback direction from the actual vertex triples, never
+ * from a slice of the SoA coordinate arrays: first A's winding, then B's if A
+ * is degenerate, oriented from B toward A (master-A convention). */
 void hardenNormal(delta::contact::contactpoint& cp,
-                  const iREAL* triA,
-                  const iREAL& xPA, const iREAL& xPB,
-                  const iREAL& yPA, const iREAL& yPB,
-                  const iREAL& zPA, const iREAL& zPB,
+                  const iREAL* xA, const iREAL* yA, const iREAL* zA,
+                  const iREAL* xB, const iREAL* yB, const iREAL* zB,
                   const iREAL  pairDistance)
 {
-  if (!(pairDistance > 0.0))
+  iREAL edgeScale2 =
+      (xA[1]-xA[0])*(xA[1]-xA[0]) + (yA[1]-yA[0])*(yA[1]-yA[0]) + (zA[1]-zA[0])*(zA[1]-zA[0]) +
+      (xA[2]-xA[0])*(xA[2]-xA[0]) + (yA[2]-yA[0])*(yA[2]-yA[0]) + (zA[2]-zA[0])*(zA[2]-zA[0]) +
+      (xA[2]-xA[1])*(xA[2]-xA[1]) + (yA[2]-yA[1])*(yA[2]-yA[1]) + (zA[2]-zA[1])*(zA[2]-zA[1]) +
+      (xB[1]-xB[0])*(xB[1]-xB[0]) + (yB[1]-yB[0])*(yB[1]-yB[0]) + (zB[1]-zB[0])*(zB[1]-zB[0]) +
+      (xB[2]-xB[0])*(xB[2]-xB[0]) + (yB[2]-yB[0])*(yB[2]-yB[0]) + (zB[2]-zB[0])*(zB[2]-zB[0]) +
+      (xB[2]-xB[1])*(xB[2]-xB[1]) + (yB[2]-yB[1])*(yB[2]-yB[1]) + (zB[2]-zB[1])*(zB[2]-zB[1]);
+  if (pairDistance > 1e-12 * std::sqrt(edgeScale2 + 1e-300)) return;
+
+  iREAL cA[3] = {(xA[0]+xA[1]+xA[2])/3.0,
+                 (yA[0]+yA[1]+yA[2])/3.0,
+                 (zA[0]+zA[1]+zA[2])/3.0};
+  iREAL cB[3] = {(xB[0]+xB[1]+xB[2])/3.0,
+                 (yB[0]+yB[1]+yB[2])/3.0,
+                 (zB[0]+zB[1]+zB[2])/3.0};
+  iREAL axis[3] = {cA[0]-cB[0], cA[1]-cB[1], cA[2]-cB[2]};
+
+  iREAL u[3] = {xA[1]-xA[0], yA[1]-yA[0], zA[1]-zA[0]};
+  iREAL v[3] = {xA[2]-xA[0], yA[2]-yA[0], zA[2]-zA[0]};
+  iREAL n[3] = {u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]};
+  iREAL len = std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+
+  if (!(len > 0.0))
   {
-	iREAL u[3] = {triA[3]-triA[0], triA[4]-triA[1], triA[5]-triA[2]};
-	iREAL v[3] = {triA[6]-triA[0], triA[7]-triA[1], triA[8]-triA[2]};
-	iREAL n[3] = {u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0]};
-	iREAL len = std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
-	if (len > 0.0)
-	{
-	  cp.normal[0] = n[0]/len;
-	  cp.normal[1] = n[1]/len;
-	  cp.normal[2] = n[2]/len;
-	}
+    u[0] = xB[1]-xB[0]; u[1] = yB[1]-yB[0]; u[2] = zB[1]-zB[0];
+    v[0] = xB[2]-xB[0]; v[1] = yB[2]-yB[0]; v[2] = zB[2]-zB[0];
+    n[0] = u[1]*v[2]-u[2]*v[1];
+    n[1] = u[2]*v[0]-u[0]*v[2];
+    n[2] = u[0]*v[1]-u[1]*v[0];
+    len = std::sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+  }
+
+  if (len > 0.0)
+  {
+    n[0] /= len; n[1] /= len; n[2] /= len;
+    if (n[0]*axis[0] + n[1]*axis[1] + n[2]*axis[2] < 0.0)
+    {
+      n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2];
+    }
+    cp.normal[0] = n[0];
+    cp.normal[1] = n[1];
+    cp.normal[2] = n[2];
+    return;
+  }
+
+  /* Both triangles degenerate: use the centroid separation if there is one. */
+  len = std::sqrt(axis[0]*axis[0]+axis[1]*axis[1]+axis[2]*axis[2]);
+  if (len > 0.0)
+  {
+    cp.normal[0] = axis[0]/len;
+    cp.normal[1] = axis[1]/len;
+    cp.normal[2] = axis[2]/len;
   }
 }
 
@@ -144,10 +184,11 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   int numberOfTrianglesA = numberOfPointsOfGeometryA * 3;
   int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
 
-  /* One slot per batch (outer iteration). Each batch writes only its own slot,
-   * so the loop needs no lock and the sweep at the end keeps the serial order -
-   * which is what fixes the floating-point accumulation order downstream. */
-  std::vector<std::vector<contactpoint>> perTriangle(numberOfTrianglesB / 3);
+  /* One slot per triangle of A (never B: the two meshes may have different
+   * triangle counts). Each iA writes only its own slot, so the loop needs no
+   * lock and the sweep at the end keeps the serial order - which is what fixes
+   * the floating-point accumulation order downstream. */
+  std::vector<std::vector<contactpoint>> perTriangle(numberOfTrianglesA / 3);
 
   #if defined(SharedTBB) && defined(peanoCall)
 	  // Take care: grain size has to be positive even if loop degenerates
@@ -155,13 +196,10 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
 	  tbb::parallel_for(
 	   tbb::blocked_range<int>(0, numberOfTrianglesA, grainSize), [&](const tbb::blocked_range<int>& r)
 	   {
-		 for(std::vector<int>::size_type iA=0; iA<r.size(); iA+=3)
+		 for(int iA=r.begin(); iA<r.end(); iA+=3)
   #else
-  /* shortcut: this walks A's triangles with B's count, so |B|>|A| reads past A
-   * and |A|>|B| misses contacts. Pre-existing; fixing it changes results, so the
-   * slot vector below is sized to this (wrong) bound on purpose. */
-  DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesB >= delta::core::parallel::kForkJoinGrain)
-  for(int iA=0; iA<numberOfTrianglesB; iA+=3)
+  DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
+  for(int iA=0; iA<numberOfTrianglesA; iA+=3)
   #endif
   {
     /* Heap, not 560 KB of stack: this runs inside a parallel region and the
@@ -185,19 +223,15 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
 	  d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
-    // Now find out whether one check has failed
-    bool oneHasFailed = false;
+    // Per triangle pair fallback: only failed pairs rerun with bf, so a
+    // fallback pair is bit-identical to brute force and successful penalty
+    // pairs keep the iterative path.
+    int failedCount = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      oneHasFailed |= failed[iB];
-    }
-
-    // Rerun whole batch if necessary
-    if ( oneHasFailed )
-    {
-	  DELTA_OMP_SIMD
-      for (int iB=0; iB<numberOfTrianglesB; iB+=3)
+      if (failed[iB])
       {
+        failedCount++;
         bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
         				yCoordinatesOfPointsOfGeometryA+(iA),
 					zCoordinatesOfPointsOfGeometryA+(iA),
@@ -210,22 +244,38 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
       }
     }
 
-    // Grab the closest one and insert it into the result
+    #if DELTA_OMP
+      #pragma omp critical
+    #endif
+    {
+      _batchSize += numberOfPointsOfGeometryB;
+      _batchError += MaxErrorOfPenalty;
+      if (failedCount > 0)
+      {
+        _numberOfPenaltyFails += failedCount;
+        _numberOfBatchFails += 1;
+      }
+    }
+
+    // Grab the contacts and insert them into the result
     std::vector<contactpoint>& nearestContactPoint = perTriangle[iA / 3];
     int hits = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (d[iB] < epsilonMargin) hits++;
+      if (d[iB] <= epsilonMargin) hits++;
     }
     nearestContactPoint.resize(hits);
 
     for (int iB=0, next=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (d[iB] < epsilonMargin)
+      if (d[iB] <= epsilonMargin)
       {
         contactpoint cp(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
 
-        hardenNormal(cp, xCoordinatesOfPointsOfGeometryA+(iA), xPA[iB], xPB[iB], yPA[iB], yPB[iB], zPA[iB], zPB[iB], d[iB]);
+        hardenNormal(cp,
+                     xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
+                     xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
+                     d[iB]);
 
         nearestContactPoint[next++] = cp;
       }
@@ -313,44 +363,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
         d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
-    bool fail = false; int counter=0;
+    int counter=0;
     for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3)
     {
-      if(failed[iB])
+      if (failed[iB])
       {
         counter++;
-      }
-    }
-
-    iREAL localbatchError = counter * MaxErrorOfPenaltyMethod;
-
-    #ifdef OMPTriangle
-      #pragma omp critical
-    #endif
-    {
-      _numberOfPenaltyFails += counter;
-    }
-
-    if(localbatchError > ((iREAL)MaxErrorOfPenaltyMethod*(iREAL)numberOfPointsOfGeometryB)/32)
-    {
-      fail = true;
-      #ifdef OMPTriangle
-        #pragma omp critical
-      #endif
-      _numberOfBatchFails += 1;
-    }
-
-    // If the maximum error in the whole computation exceeds our limit, we fall
-    // back to brute force. For this, we reset nearestContactPoint and
-    // minDistance and then run the interior loop over iB again with bf().
-    if(fail)
-    {
-      #if defined(__INTEL_COMPILER)
-        #pragma forceinline recursive
-      #endif
-	  #pragma omp simd
-      for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3)
-      {
         bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
         				yCoordinatesOfPointsOfGeometryA+(iA),
 					zCoordinatesOfPointsOfGeometryA+(iA),
@@ -363,6 +381,14 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
       }
     }
 
+    #ifdef OMPTriangle
+      #pragma omp critical
+    #endif
+    {
+      _numberOfPenaltyFails += counter;
+      if (counter > 0) _numberOfBatchFails += 1;
+    }
+
     __attribute__ ((aligned(byteAlignment))) iREAL minD = 1E99;
     for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3) {
       minD          = std::min( d[iB], minD );
@@ -370,12 +396,16 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
 
     // Grab the closest one and insert it into the result
     for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3) {
-      if ( d[iB] <= minD && d[iB] < epsilonMargin) {
-        delta::contact::contactpoint* nearestContactPoint = new contactpoint(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
+      if ( d[iB] <= minD && d[iB] <= epsilonMargin) {
+        contactpoint nearestContactPoint(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
+        hardenNormal(nearestContactPoint,
+                     xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
+                     xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
+                     d[iB]);
         #ifdef OMPTriangle
           #pragma omp critical
         #endif
-        result.push_back(*nearestContactPoint);
+        result.push_back(nearestContactPoint);
       }
     }
   }
@@ -446,7 +476,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   tbb::parallel_for(
 	  tbb::blocked_range<int>(0, numberOfTrianglesA, grainSize), [&](const tbb::blocked_range<int>& r)
 	  {
-		for(std::vector<int>::size_type iA=0; iA<r.size(); iA+=3)
+		for(int iA=r.begin(); iA<r.end(); iA+=3)
   #else
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
@@ -473,28 +503,15 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
         d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
+    // Per triangle pair fallback: only failed pairs rerun with bf, so a
+    // fallback pair is bit-identical to brute force and successful penalty
+    // pairs keep the iterative path.
     int counter=0;
-    DELTA_OMP_SIMD_REDUCTION(+, counter)
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if(failed[iB]) counter++;
-    }
-
-    bool multiFailure = false;
-    iREAL localbatchError = counter * MaxErrorOfPenalty;
-    if(localbatchError > ((iREAL)MaxErrorOfPenalty*(iREAL)numberOfTrianglesB)/32.0)
-    {
-      multiFailure = true;
-    }
-
-    // If the maximum error in the whole computation exceeds our limit, we fall
-    // back to brute force. For this, we reset nearestContactPoint and
-    // minDistance and then run the interior loop over iB again with bf().
-    if(multiFailure)
-    {
-	  DELTA_OMP_SIMD
-      for (int iB=0; iB<numberOfTrianglesB; iB+=3)
+      if (failed[iB])
       {
+        counter++;
         bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
         				yCoordinatesOfPointsOfGeometryA+(iA),
 					zCoordinatesOfPointsOfGeometryA+(iA),
@@ -507,22 +524,38 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
       }
     }
 
-    // Grab the closest one and insert it into the result
+    #if DELTA_OMP
+      #pragma omp critical
+    #endif
+    {
+      _batchSize += numberOfPointsOfGeometryB;
+      _batchError += MaxErrorOfPenalty;
+      if (counter > 0)
+      {
+        _numberOfPenaltyFails += counter;
+        _numberOfBatchFails += 1;
+      }
+    }
+
+    // Grab the contacts and insert them into the result
     std::vector<contactpoint>& nearestContactPoint = perBatch[iA / 3];
     int hits = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (d[iB] < epsilonMargin) hits++;
+      if (d[iB] <= epsilonMargin) hits++;
     }
     nearestContactPoint.resize(hits);
 
     for (int iB=0, next=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (d[iB] < epsilonMargin)
+      if (d[iB] <= epsilonMargin)
       {
         contactpoint cp(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
 
-        hardenNormal(cp, xCoordinatesOfPointsOfGeometryA+(iA), xPA[iB], xPB[iB], yPA[iB], yPB[iB], zPA[iB], zPB[iB], d[iB]);
+        hardenNormal(cp,
+                     xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
+                     xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
+                     d[iB]);
 
         nearestContactPoint[next++] = cp;
       }
@@ -613,45 +646,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
         d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
-    bool fail = false; int counter=0;
+    int counter=0;
     for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3)
     {
-      if(failed[iB])
+      if (failed[iB])
       {
         counter++;
-      }
-    }
-
-    iREAL localbatchError = counter * MaxErrorOfPenaltyMethod;
-
-    #ifdef OMPTriangle
-      #pragma omp critical
-    #endif
-    {
-      _numberOfPenaltyFails += counter;
-    }
-    if(localbatchError > ((iREAL)MaxErrorOfPenaltyMethod*(iREAL)numberOfPointsOfGeometryB)/32)
-    {
-      fail = true;
-      #ifdef OMPTriangle
-        #pragma omp critical
-      #endif
-      _numberOfBatchFails += 1;
-    }
-
-    // If the maximum error in the whole computation exceeds our limit, we fall
-    // back to brute force. For this, we reset nearestContactPoint and
-    // minDistance and then run the interior loop over iB again with bf().
-    if(fail)
-    {
-      #if defined(__INTEL_COMPILER)
-        #pragma forceinline recursive
-        #pragma omp simd
-      #else
-	      #pragma omp simd
-      #endif
-      for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3)
-      {
         bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
         				yCoordinatesOfPointsOfGeometryA+(iA),
 					zCoordinatesOfPointsOfGeometryA+(iA),
@@ -664,6 +664,14 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
       }
     }
 
+    #ifdef OMPTriangle
+      #pragma omp critical
+    #endif
+    {
+      _numberOfPenaltyFails += counter;
+      if (counter > 0) _numberOfBatchFails += 1;
+    }
+
     __attribute__ ((aligned(byteAlignment))) iREAL minD = 1E99;
     for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3) {
       minD          = std::min( d[iB], minD );
@@ -671,12 +679,16 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
 
     // Grab the closest one and insert it into the result
     for (int iB=0; iB<numberOfPointsOfGeometryB*3; iB+=3) {
-      if ( d[iB] <= minD && d[iB] < epsilonMargin) {
-        delta::contact::contactpoint* nearestContactPoint = new contactpoint(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
+      if ( d[iB] <= minD && d[iB] <= epsilonMargin) {
+        contactpoint nearestContactPoint(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
+        hardenNormal(nearestContactPoint,
+                     xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
+                     xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
+                     d[iB]);
         #ifdef OMPTriangle
           #pragma omp critical
         #endif
-        result.push_back(*nearestContactPoint);
+        result.push_back(nearestContactPoint);
       }
     }
   }
