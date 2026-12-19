@@ -3,8 +3,8 @@
  *
  * Checks:
  *   - unequal triangle counts do not read/write past the SoA arrays
- *   - hybrid matches brute force bit-for-bit on fallback configurations and
- *     agrees on distance and normal within solver tolerance on certified ones
+ *   - hybrid matches brute force bit-for-bit on analytic configurations
+ *     (vertex-face, edge-edge, parallel/coplanar, touching, degenerate)
  *   - fallback statistics are recorded
  *   - contact depth carries no constant epsilon preload for separated triangles
  *   - penalty() emits a valid normal at zero distance
@@ -35,6 +35,9 @@ using delta::contact::detection::hybridWithPerBatchFallBack;
 using delta::contact::detection::cleanHybridStatistics;
 using delta::contact::detection::getPenaltyFails;
 using delta::contact::detection::getBatchFails;
+using delta::contact::detection::penaltyStat;
+using delta::contact::detection::cleanPenaltyStatistics;
+using delta::contact::detection::getPenaltyIterationStatistics;
 
 typedef std::vector<contactpoint> Contacts;
 
@@ -142,9 +145,8 @@ static void checkSameFull(const Contacts& a, const Contacts& b, const char* what
   }
 }
 
-/* For pairs the penalty solver certifies, the iterative path stops within its
- * 1e-14*s^2 residual tolerance and may pick a different point on an ambiguous
- * flat/overlapping face; the distance and normal must still agree. */
+/* Parallel/coplanar penalty solutions need not choose the same point on a flat
+ * face as brute force, but the distance, normal and depth must match exactly. */
 static void checkSameDistanceAndNormal(const Contacts& a, const Contacts& b,
                                        const char* what)
 {
@@ -159,9 +161,9 @@ static void checkSameDistanceAndNormal(const Contacts& a, const Contacts& b,
     CHECK(a[i].master == b[i].master);
     CHECK(a[i].slave == b[i].slave);
     CHECK(sameBits(a[i].depth, b[i].depth));
-    CHECK_NEAR(a[i].getDistance(), b[i].getDistance(), 1e-12);
+    CHECK(sameBits(a[i].getDistance(), b[i].getDistance()));
     for (int d = 0; d < 3; ++d)
-      CHECK_NEAR(a[i].normal[d], b[i].normal[d], 1e-9);
+      CHECK(sameBits(a[i].normal[d], b[i].normal[d]));
   }
 }
 
@@ -284,6 +286,7 @@ static void testParallelAndCoplanar()
     addTri(B, 0, 0, 0, 2, 0, 0, 0, 2, 0);
 
     const iREAL eps = 0.01;
+    cleanHybridStatistics();
     Contacts bfC = runBF(A, B, eps, eps);
     Contacts hyC = runHybrid(A, B, eps, eps);
     CHECK(bfC.size() == 1u);
@@ -294,7 +297,9 @@ static void testParallelAndCoplanar()
       CHECK(bfC[0].depth == 0.0);
       checkUnitNormal(bfC[0]);
     }
-    checkSameDistanceAndNormal(bfC, hyC, "coplanar overlap");
+    checkSameFull(bfC, hyC, "coplanar overlap");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
   }
 }
 
@@ -307,6 +312,7 @@ static void testTouching()
   addTri(A, 0.5, 0.5, 0.0, 0.5, 0.5, 0.5, 0.9, 0.9, 0.5);
 
   const iREAL eps = 0.001;
+  cleanHybridStatistics();
   Contacts bfC = runBF(A, B, eps, eps);
   Contacts hyC = runHybrid(A, B, eps, eps);
   CHECK(bfC.size() == 1u);
@@ -316,7 +322,9 @@ static void testTouching()
     CHECK(bfC[0].depth == 0.0);
     checkUnitNormal(bfC[0]);
   }
-  checkSameDistanceAndNormal(bfC, hyC, "touching vertex-face");
+  checkSameFull(bfC, hyC, "touching vertex-face");
+  CHECK(getPenaltyFails() == 1);
+  CHECK(getBatchFails() == 1);
 }
 
 static void testDegenerateAndFallbackStats()
@@ -355,6 +363,75 @@ static void testDegenerateAndFallbackStats()
   CHECK(getPenaltyFails() >= 1);
 }
 
+static void testRoundedCollinearFallback()
+{
+  Soup ground;
+  addTri(ground, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+
+  /* Distinct vertices collinear on y=3x with rounded decimal coordinates:
+   * exact area is zero but the binary cross product residual is ~1.9e-34. */
+  {
+    Soup colA;
+    addTri(colA, 0.1, 0.3, 0.05, 0.2, 0.6, 0.05, 0.4, 1.2, 0.05);
+    const iREAL eps = 0.08;
+
+    cleanHybridStatistics();
+    Contacts bfC = runBF(colA, ground, eps, eps);
+    Contacts hyC = runHybrid(colA, ground, eps, eps);
+    CHECK(bfC.size() == 1u);
+    checkSameFull(bfC, hyC, "rounded collinear A per-triangle");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    cleanHybridStatistics();
+    Contacts hbC = runHybridBatch(colA, ground, eps, eps);
+    checkSameFull(bfC, hbC, "rounded collinear A per-batch");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    /* Second penaltySolver overload (penaltyStat) reports Max iterations. */
+    cleanPenaltyStatistics();
+    (void)penaltyStat(colA.x.data(), colA.y.data(), colA.z.data(), colA.triangles(),
+                      eps, true, 1, ground.x.data(), ground.y.data(), ground.z.data(),
+                      ground.triangles(), eps, true, 2);
+    std::vector<int> iterations = getPenaltyIterationStatistics();
+    CHECK(iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1));
+    if (iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1))
+      CHECK(iterations[MaxNumberOfNewtonIterations] == 1);
+  }
+
+  {
+    /* B is the rounded collinear triangle; A is non-degenerate above it. */
+    Soup colB;
+    addTri(colB, 0.1, 0.3, 0, 0.2, 0.6, 0, 0.4, 1.2, 0);
+    Soup faceA;
+    addTri(faceA, 0, 0, 0.05, 2, 0, 0.05, 0, 2, 0.05);
+    const iREAL eps = 0.08;
+
+    cleanHybridStatistics();
+    Contacts bfC = runBF(faceA, colB, eps, eps);
+    Contacts hyC = runHybrid(faceA, colB, eps, eps);
+    CHECK(bfC.size() == 1u);
+    checkSameFull(bfC, hyC, "rounded collinear B per-triangle");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    cleanHybridStatistics();
+    Contacts hbC = runHybridBatch(faceA, colB, eps, eps);
+    checkSameFull(bfC, hbC, "rounded collinear B per-batch");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    cleanPenaltyStatistics();
+    (void)penaltyStat(faceA.x.data(), faceA.y.data(), faceA.z.data(), faceA.triangles(),
+                      eps, true, 1, colB.x.data(), colB.y.data(), colB.z.data(),
+                      colB.triangles(), eps, true, 2);
+    std::vector<int> iterations = getPenaltyIterationStatistics();
+    if (iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1))
+      CHECK(iterations[MaxNumberOfNewtonIterations] == 1);
+  }
+}
+
 static void testPenaltyNormalAtZeroAndForcePush()
 {
   Soup A, B;  /* identical coplanar: closest distance is exactly zero */
@@ -388,6 +465,7 @@ int main()
   testParallelAndCoplanar();
   testTouching();
   testDegenerateAndFallbackStats();
+  testRoundedCollinearFallback();
   testPenaltyNormalAtZeroAndForcePush();
 
   if (failures == 0)

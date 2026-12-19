@@ -241,10 +241,10 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
   __assume_aligned(zCoordinatesOfPointsOfGeometryB, byteAlignment);
   #endif
 
+  const int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
   #ifdef OMPTriangle
     #pragma omp parallel for schedule(static)
   #endif
-  const int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
   for (int iA=0; iA<numberOfPointsOfGeometryA*3; iA+=3)
   {
     __attribute__ ((aligned(byteAlignment))) iREAL epsilonMargin = (epsilonA+epsilonB);
@@ -497,10 +497,10 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
   __assume_aligned(zCoordinatesOfPointsOfGeometryB, byteAlignment);
   #endif
 
+  const int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
   #ifdef OMPTriangle
     #pragma omp parallel for schedule(static)
   #endif
-  const int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
   for (int iA=0; iA<numberOfPointsOfGeometryA*3; iA+=3)
   {
     __attribute__ ((aligned(byteAlignment))) iREAL epsilonMargin = (epsilonA+epsilonB);

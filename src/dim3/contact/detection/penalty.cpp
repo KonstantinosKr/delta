@@ -53,6 +53,30 @@ namespace {
     }
   };
   thread_local Scratch threadScratch;
+
+  /* Rounded collinear vertices leave a tiny nonzero cross product (~1e-34 in
+   * area2); reject when area2 <= tol * |BA| * |CA|, i.e. sin^2(angle) <= tol. */
+  static const iREAL kDegenerateAreaTol = 1e-12;
+  /* Closest points at roundoff-level separation are touching; fall back to
+   * brute force so hybrid/bf results are bit-identical. */
+  static const iREAL kNearZeroDistanceTol = 1e-12;
+
+  static bool isDegenerateArea(const iREAL BA[3], const iREAL CA[3]) {
+    iREAL N[3] = {BA[1]*CA[2]-BA[2]*CA[1],
+                  BA[2]*CA[0]-BA[0]*CA[2],
+                  BA[0]*CA[1]-BA[1]*CA[0]};
+    const iREAL area2 = DOT(N,N);
+    const iREAL scale = std::sqrt(DOT(BA,BA) * DOT(CA,CA));
+    return area2 <= kDegenerateAreaTol * scale;
+  }
+
+  static bool isNearZeroDistance(iREAL xPA, iREAL yPA, iREAL zPA,
+                                 iREAL xPB, iREAL yPB, iREAL zPB,
+                                 iREAL s2) {
+    const iREAL dx = xPA - xPB, dy = yPA - yPB, dz = zPA - zPB;
+    return dx*dx + dy*dy + dz*dz <=
+           kNearZeroDistanceTol * kNearZeroDistanceTol * s2;
+  }
 }
 
 void delta::contact::detection::cleanPenaltyStatistics() {
@@ -384,15 +408,8 @@ extern void delta::contact::detection::penaltySolver(
    iREAL FG[3] = {FD[0]-ED[0], FD[1]-ED[1], FD[2]-ED[2]};
    iREAL s2 = (DOT(BA,BA)+DOT(CA,CA)+DOT(BC,BC)+
                DOT(ED,ED)+DOT(FD,FD)+DOT(FG,FG))/6.0;
-   iREAL NA[3] = {BA[1]*CA[2]-BA[2]*CA[1],
-                  BA[2]*CA[0]-BA[0]*CA[2],
-                  BA[0]*CA[1]-BA[1]*CA[0]};
-   iREAL NB[3] = {ED[1]*FD[2]-ED[2]*FD[1],
-                  ED[2]*FD[0]-ED[0]*FD[2],
-                  ED[0]*FD[1]-ED[1]*FD[0]};
-   iREAL area2A = DOT(NA,NA);
-   iREAL area2B = DOT(NB,NB);
-   if (!(s2 > 0.0) || !(s2 == s2) || !(area2A > 0.0) || !(area2B > 0.0))
+   if (!(s2 > 0.0) || !(s2 == s2) ||
+       isDegenerateArea(BA, CA) || isDegenerateArea(ED, FD))
    {
      /* Degenerate triangle: barycentric parameters are not identifiable and
       * the penalty certificate cannot distinguish a valid closest point, so
@@ -509,6 +526,7 @@ extern void delta::contact::detection::penaltySolver(
   xPB = xCoordinatesOfTriangleB[0]+(ED[0] * x[2])+(FD[0] * x[3]);
   yPB = yCoordinatesOfTriangleB[0]+(ED[1] * x[2])+(FD[1] * x[3]);
   zPB = zCoordinatesOfTriangleB[0]+(ED[2] * x[2])+(FD[2] * x[3]);
+  if (isNearZeroDistance(xPA, yPA, zPA, xPB, yPB, zPB, s2)) failed = true;
 }
  
 //iteration histogram
@@ -575,16 +593,9 @@ void delta::contact::detection::penaltySolver(
   iREAL FG[3] = {FD[0]-ED[0], FD[1]-ED[1], FD[2]-ED[2]};
   iREAL s2 = (DOT(BA,BA)+DOT(CA,CA)+DOT(BC,BC)+
               DOT(ED,ED)+DOT(FD,FD)+DOT(FG,FG))/6.0;
-  iREAL NA[3] = {BA[1]*CA[2]-BA[2]*CA[1],
-                 BA[2]*CA[0]-BA[0]*CA[2],
-                 BA[0]*CA[1]-BA[1]*CA[0]};
-  iREAL NB[3] = {ED[1]*FD[2]-ED[2]*FD[1],
-                 ED[2]*FD[0]-ED[0]*FD[2],
-                 ED[0]*FD[1]-ED[1]*FD[0]};
-  iREAL area2A = DOT(NA,NA);
-  iREAL area2B = DOT(NB,NB);
   numberOfNewtonIterationsRequired = MaxNumberOfNewtonIterations;
-  if (!(s2 > 0.0) || !(s2 == s2) || !(area2A > 0.0) || !(area2B > 0.0))
+  if (!(s2 > 0.0) || !(s2 == s2) ||
+      isDegenerateArea(BA, CA) || isDegenerateArea(ED, FD))
   {
     xPA = xCoordinatesOfTriangleA[0];
     yPA = yCoordinatesOfTriangleA[0];
@@ -693,5 +704,7 @@ void delta::contact::detection::penaltySolver(
   xPB = xCoordinatesOfTriangleB[0]+(ED[0] * x[2])+(FD[0] * x[3]);
   yPB = yCoordinatesOfTriangleB[0]+(ED[1] * x[2])+(FD[1] * x[3]);
   zPB = zCoordinatesOfTriangleB[0]+(ED[2] * x[2])+(FD[2] * x[3]);
+  if (isNearZeroDistance(xPA, yPA, zPA, xPB, yPB, zPB, s2))
+    numberOfNewtonIterationsRequired = MaxNumberOfNewtonIterations;
 }
 
