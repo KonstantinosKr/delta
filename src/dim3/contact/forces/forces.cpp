@@ -1,20 +1,5 @@
 #include "forces.h"
 
-//particle parameters
-//mine
-//#define SPRING 1E3
-//#define DAMPER 0.5
-
-//#define SPRING 50
-//#define DAMPER 0.2
-//mine
-
-
-//sphere parameters for piling simulation
-#define SFRICTIONGOLD 1
-#define SFRICTIONWOOD 1
-#define SFRICTIONROLLING 0.5
-
 namespace {
   delta::core::ContactParams& paramStore()
   {
@@ -31,6 +16,36 @@ const delta::core::ContactParams& delta::contact::forces::params()
 void delta::contact::forces::setParams(const delta::core::ContactParams& p)
 {
   paramStore() = p;
+}
+
+namespace {
+/* mass <= 0 is an immovable obstacle (infinite mass), whose inverse mass is
+ * zero. Keeping it explicit avoids 1/(1/mA + 1/0) collapsing the reduced mass
+ * (and therefore the dashpot) to zero against walls. */
+inline iREAL inverseMassOf(iREAL m)
+{
+  return (std::isfinite(m) && m > 0.0) ? (1.0 / m) : 0.0;
+}
+
+inline iREAL reducedMassOf(iREAL mA, iREAL mB)
+{
+  const iREAL invSum = inverseMassOf(mA) + inverseMassOf(mB);
+  return (invSum > 0.0) ? (1.0 / invSum) : 0.0;
+}
+
+/* Normal contact law: Penalty is the zero-dashpot special case of the same
+ * spring-dashpot formula (fn = kn*depth). Setting params().dashpot <= 0 gives
+ * the undamped linear penalty spring of SPEC 3; otherwise the damping ratio
+ * gives the SpringDashpot variant. The clamp removes any adhesive pull from a
+ * separating dashpot inside the epsilon shell. */
+inline iREAL normalForce(iREAL depth, iREAL ma, iREAL closingVelocity)
+{
+  const iREAL kn = (params().spring > 0.0) ? params().spring : 0.0;
+  const iREAL damping = (params().dashpot > 0.0) ? params().dashpot : 0.0;
+  iREAL fn = kn * depth + 2.0 * damping * std::sqrt(kn * ma) * closingVelocity;
+  if (!(fn > 0.0)) fn = 0.0;
+  return fn;
+}
 }
 
 void delta::contact::forces::spring(
@@ -158,21 +173,24 @@ void delta::contact::forces::spring(
   Hj_n[4] = normal[0]*RIj[12] + normal[1]*RIj[13] + normal[2]*RIj[14];
   Hj_n[5] = normal[0]*RIj[15] + normal[1]*RIj[16] + normal[2]*RIj[17];
 
+  const iREAL invMassA = inverseMassOf(massA);
+  const iREAL invMassB = inverseMassOf(massB);
+
   iREAL ui[36];
   ui[0] = inverseA[0]; ui[6] = inverseA[3];	ui[12] = inverseA[6];	ui[18] = 0.0;		  	  ui[24] = 0.0; 		    ui[30] = 0.0;
   ui[1] = inverseA[1]; ui[7] = inverseA[4];	ui[13] = inverseA[7];	ui[19] = 0.0;			    ui[25] = 0.0; 		    ui[31] = 0.0;
   ui[2] = inverseA[2]; ui[8] = inverseA[5];	ui[14] = inverseA[8];	ui[20] = 0.0;   		  ui[26] = 0.0; 		    ui[32] = 0.0;
-  ui[3] = 0.0; 		   	 ui[9] = 0.0;				  ui[15] = 0.0;				  ui[21] = (1.0/massA); ui[27] = 0.0; 		    ui[33] = 0.0;
-  ui[4] = 0.0;		     ui[10] = 0.0;			  ui[16] = 0.0;				  ui[22] = 0.0;   		  ui[28] = (1.0/massA); ui[34] = 0.0;
-  ui[5] = 0.0;		     ui[11] = 0.0;			  ui[17] = 0.0;				  ui[23] = 0.0;   		  ui[29] = 0.0; 		    ui[35] = (1.0/massA);
+  ui[3] = 0.0; 		   	 ui[9] = 0.0;				  ui[15] = 0.0;				  ui[21] = invMassA; ui[27] = 0.0; 		    ui[33] = 0.0;
+  ui[4] = 0.0;		     ui[10] = 0.0;			  ui[16] = 0.0;				  ui[22] = 0.0;   		  ui[28] = invMassA; ui[34] = 0.0;
+  ui[5] = 0.0;		     ui[11] = 0.0;			  ui[17] = 0.0;				  ui[23] = 0.0;   		  ui[29] = 0.0; 		    ui[35] = invMassA;
 
   iREAL uj[36];
   uj[0] = inverseB[0]; uj[6] = inverseB[3];	uj[12] = inverseB[6];	uj[18] = 0.0;			    uj[24] = 0.0; 		    uj[30] = 0.0;
   uj[1] = inverseB[1]; uj[7] = inverseB[4];	uj[13] = inverseB[7];	uj[19] = 0.0;			    uj[25] = 0.0; 		    uj[31] = 0.0;
   uj[2] = inverseB[2]; uj[8] = inverseB[5];	uj[14] = inverseB[8];	uj[20] = 0.0;   		  uj[26] = 0.0; 		    uj[32] = 0.0;
-  uj[3] = 0.0; 		   	 uj[9] = 0;				    uj[15] = 0.0;				  uj[21] = (1.0/massB); uj[27] = 0.0; 		    uj[33] = 0.0;
-  uj[4] = 0.0;		     uj[10] = 0;			    uj[16] = 0.0;				  uj[22] = 0.0;   		  uj[28] = (1.0/massB); uj[34] = 0.0;
-  uj[5] = 0.0;		     uj[11] = 0;			    uj[17] = 0.0;				  uj[23] = 0.0;   		  uj[29] = 0.0; 		    uj[35] = (1.0/massB);
+  uj[3] = 0.0; 		   	 uj[9] = 0;				    uj[15] = 0.0;				  uj[21] = invMassB; uj[27] = 0.0; 		    uj[33] = 0.0;
+  uj[4] = 0.0;		     uj[10] = 0;			    uj[16] = 0.0;				  uj[22] = 0.0;   		  uj[28] = invMassB; uj[34] = 0.0;
+  uj[5] = 0.0;		     uj[11] = 0;			    uj[17] = 0.0;				  uj[23] = 0.0;   		  uj[29] = 0.0; 		    uj[35] = invMassB;
 
   //H_N (1x6) * [] (6x6)
   iREAL Hi[6], Hj[6];
@@ -218,13 +236,11 @@ void delta::contact::forces::spring(
 
   //ma = 1.0/W_NN;
 
-  iREAL ma = 1.0/((1.0/massA) + (1.0/massB));
+  iREAL ma = reducedMassOf(massA, massB);
 
   iREAL velocity = (vij[0]*normal[0]) + (vij[1]*normal[1]) + (vij[2]*normal[2]);
 
-  iREAL damp = params().dashpot * 2.0 * sqrt(ma*params().spring)*velocity;
-
-  iREAL force = params().spring*depth+damp;
+  iREAL force = normalForce(depth, ma, velocity);
 
   f[0] = force*normal[0];
   f[1] = force*normal[1];
@@ -246,13 +262,11 @@ void delta::contact::forces::springSphere(
     iREAL f[3],
     iREAL &forc)
 {
-  iREAL ma = 1.0/((1.0/massA) + (1.0/massB));
+  iREAL ma = reducedMassOf(massA, massB);
 
   iREAL velocity = (relativeVelocity[0]*normal[0]) + (relativeVelocity[1]*normal[1]) + (relativeVelocity[2]*normal[2]);
 
-  iREAL damp = 2.0 * params().dashpot * sqrt(params().spring*ma)*velocity;
-
-  iREAL force = params().spring*depth + damp;
+  iREAL force = normalForce(depth, ma, velocity);
 
   f[0] = force*normal[0];
   f[1] = force*normal[1];
@@ -274,31 +288,36 @@ void delta::contact::forces::friction(
     int materialB,
     bool isSphere)
 {
-  iREAL vt[3];
-  vt[0] = vi[0] - normal[0]*((vi[0]*normal[0]) + (vi[1]*normal[1]) + (vi[2]*normal[2]));
-  vt[1] = vi[1] - normal[1]*((vi[0]*normal[0]) + (vi[1]*normal[1]) + (vi[2]*normal[2]));
-  vt[2] = vi[2] - normal[2]*((vi[0]*normal[0]) + (vi[1]*normal[1]) + (vi[2]*normal[2]));
+  /* vi is the contact-point velocity of A relative to B; friction opposes its
+   * tangential component. params().friction is the Coulomb coefficient mu, and
+   * the raw tangential force magnitude is clamped to mu*fn. */
+  const iREAL vn = (vi[0]*normal[0]) + (vi[1]*normal[1]) + (vi[2]*normal[2]);
+  const iREAL vt[3] = {
+    vi[0] - normal[0]*vn,
+    vi[1] - normal[1]*vn,
+    vi[2] - normal[2]*vn
+  };
 
-  if(isSphere)
+  const iREAL mu = (params().friction > 0.0) ? params().friction : 0.0;
+  const iREAL fn = (force > 0.0) ? force : 0.0;
+  const iREAL cap = mu * fn;
+
+  friction[0] = -vt[0] * mu * fn;
+  friction[1] = -vt[1] * mu * fn;
+  friction[2] = -vt[2] * mu * fn;
+
+  const iREAL mag = std::sqrt(friction[0]*friction[0] + friction[1]*friction[1] + friction[2]*friction[2]);
+  if (mag > cap && mag > 0.0)
   {
-    friction[0] =  -vt[0]*SFRICTIONGOLD*force;
-    friction[1] =  -vt[1]*SFRICTIONGOLD*force;
-    friction[2] =  -vt[2]*SFRICTIONGOLD*force;
-    /*if(materialA == int(delta::geometry::material::MaterialType::GOLD) || materialB == int(delta::geometry::material::MaterialType::GOLD))
-      {
-      friction[0] =  -vt[0]*SFRICTIONGOLD*force;
-      friction[1] =  -vt[1]*SFRICTIONGOLD*force;
-      friction[2] =  -vt[2]*SFRICTIONGOLD*force;
-    } else {
-      friction[0] =  -vt[0]*SFRICTIONWOOD*force;
-      friction[1] =  -vt[1]*SFRICTIONWOOD*force;
-      friction[2] =  -vt[2]*SFRICTIONWOOD*force;
-    }*/
-  } else {
-    friction[0] =  -vt[0]*params().friction*force;
-    friction[1] =  -vt[1]*params().friction*force;
-    friction[2] =  -vt[2]*params().friction*force;
+    const iREAL scale = cap / mag;
+    friction[0] *= scale;
+    friction[1] *= scale;
+    friction[2] *= scale;
   }
+
+  (void)materialA;
+  (void)materialB;
+  (void)isSphere;
 }
 
 void delta::contact::forces::getContactsForces(
@@ -369,8 +388,11 @@ void delta::contact::forces::getContactsForces(
                                   rotationA, rotationB, inverseA, inverseB, f, forc);
     }
 
+    // Friction acts on the relative contact velocity of this body w.r.t. the
+    // partner, not on this body's absolute contact velocity.
+    iREAL vAB[3] = {vi[0] - vj[0], vi[1] - vj[1], vi[2] - vj[2]};
     if(conpnt[k].friction)
-      delta::contact::forces::friction(conpnt[k].normal, vi, forc, friction, materialA, materialB, isSphere);
+      delta::contact::forces::friction(conpnt[k].normal, vAB, forc, friction, materialA, materialB, isSphere);
 
     //accumulate force
     force[0] += f[0] + friction[0];
@@ -383,10 +405,10 @@ void delta::contact::forces::getContactsForces(
     arm[1] = conpnt[k].x[1]-positionASpatial[1];
     arm[2] = conpnt[k].x[2]-positionASpatial[2];
 
-    //cross product accumulate torque
-    torque[0] += arm[1]*(f[2]) - arm[2]*(f[1]);
-    torque[1] += arm[2]*(f[0]) - arm[0]*(f[2]);
-    torque[2] += arm[0]*(f[1]) - arm[1]*(f[0]);
+    //cross product accumulate torque; friction acts at the same arm as normal
+    torque[0] += arm[1]*(f[2]+friction[2]) - arm[2]*(f[1]+friction[1]);
+    torque[1] += arm[2]*(f[0]+friction[0]) - arm[0]*(f[2]+friction[2]);
+    torque[2] += arm[0]*(f[1]+friction[1]) - arm[1]*(f[0]+friction[0]);
 
     if(isSphere)
     {
@@ -485,8 +507,9 @@ void delta::contact::forces::getContactForce(
                                 positionAReferential, positionBReferential, massA, massB,
                                 rotationA, rotationB, inverseA, inverseB, f, forc);
   }
+  iREAL vAB[3] = {vi[0] - vj[0], vi[1] - vj[1], vi[2] - vj[2]};
   if(conpnt.friction)
-    delta::contact::forces::friction(conpnt.normal, vi, forc, friction, materialA, materialB, isSphere);
+    delta::contact::forces::friction(conpnt.normal, vAB, forc, friction, materialA, materialB, isSphere);
 
   //accumulate force
   force[0] += f[0] + friction[0];
@@ -503,10 +526,10 @@ void delta::contact::forces::getContactForce(
   arm[1] = conpnt.x[1]-positionASpatial[1];
   arm[2] = conpnt.x[2]-positionASpatial[2];
 
-  //cross product accumulate torque
-  torque[0] += arm[1]*(f[2]) - arm[2]*(f[1]);
-  torque[1] += arm[2]*(f[0]) - arm[0]*(f[2]);
-  torque[2] += arm[0]*(f[1]) - arm[1]*(f[0]);
+  //cross product accumulate torque; friction acts at the same arm as normal
+  torque[0] += arm[1]*(f[2]+friction[2]) - arm[2]*(f[1]+friction[1]);
+  torque[1] += arm[2]*(f[0]+friction[0]) - arm[0]*(f[2]+friction[2]);
+  torque[2] += arm[0]*(f[1]+friction[1]) - arm[1]*(f[0]+friction[0]);
 
   if(isSphere)
   {

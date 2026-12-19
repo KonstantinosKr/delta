@@ -65,8 +65,11 @@ delta::core::Engine::Engine(
   _overlapCheck		= meta.overlapPreCheck;
   _collisionModel	= meta.modelScheme;
   _plot				= meta.plotScheme;
+  // Same source as the AMReX backend and the explicit-boundary constructor:
+  // the scenario meta decides whether gravity is on and its direction.
   _gravity			= {0.0, 0.0, 0.0};
-  if(world.hasGravity()) {_gravity = {0.0, -9.8, 0.0};}
+  if(meta.gravity) {_gravity = meta.gravityVector;}
+  (void)world;
   _resolveContacts	= meta.resolveContacts;
   _maxForceMagnitude = 0.0;
   _boundary			= world.getBoundary();
@@ -821,6 +824,42 @@ void delta::core::Engine::updatePosition()
 		particle._centreOfMass[0] += _state.getStepSize()*particle._linearVelocity[0];
 		particle._centreOfMass[1] += _state.getStepSize()*particle._linearVelocity[1];
 		particle._centreOfMass[2] += _state.getStepSize()*particle._linearVelocity[2];
+
+		/* AABB walls from _boundary: same repulsion rule as the thesis reference
+		 * ContactDynamics::applyWalls (normal restitution, tangential damping).
+		 * The position is clamped to the face on the bounding radius and the
+		 * normal velocity is reflected, so a body cannot cross or be pulled into
+		 * the wall. */
+		const iREAL wallRadius = particle.getRad();
+		for(int axis=0; axis<3; axis++)
+		{
+		  const iREAL lo = _boundary[axis];
+		  const iREAL hi = _boundary[3+axis];
+		  if(!(hi > lo)) {continue;}
+		  const iREAL rr = std::min(wallRadius, 0.5 * (hi - lo));
+		  if(particle._centre[axis] - rr < lo)
+		  {
+		    const iREAL target = lo + rr;
+		    const iREAL shift = target - particle._centre[axis];
+		    particle._centre[axis] = target;
+		    particle._centreOfMass[axis] += shift;
+		    if(particle._linearVelocity[axis] < 0.0)
+		      particle._linearVelocity[axis] = -0.5 * particle._linearVelocity[axis];
+		    for(int k=0; k<3; k++)
+		      if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		  }
+		  else if(particle._centre[axis] + rr > hi)
+		  {
+		    const iREAL target = hi - rr;
+		    const iREAL shift = target - particle._centre[axis];
+		    particle._centre[axis] = target;
+		    particle._centreOfMass[axis] += shift;
+		    if(particle._linearVelocity[axis] > 0.0)
+		      particle._linearVelocity[axis] = -0.5 * particle._linearVelocity[axis];
+		    for(int k=0; k<3; k++)
+		      if(k != axis) {particle._linearVelocity[k] *= 0.9;}
+		  }
+		}
 
 		delta::dynamics::updateRotationMatrix(
 			particle._angularVelocity.data(),
