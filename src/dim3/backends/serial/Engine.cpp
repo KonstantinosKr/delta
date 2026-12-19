@@ -1833,14 +1833,13 @@ void delta::core::Engine::deriveForces()
 
 void delta::core::Engine::updatePosition()
 {
-  /* A body held against a wall by gravity approaches at |g|*dt every step.
-   * Restitution on that approach would chatter and damp tangential velocity
-   * by 0.9 per step, so an approach no faster than two gravity steps (or
-   * 1e-3 m/s when gravity is off) is treated as resting. */
-  const iREAL gravityMagnitude = std::sqrt(
-      _gravity[0]*_gravity[0] + _gravity[1]*_gravity[1] + _gravity[2]*_gravity[2]);
-  const iREAL wallRestSpeed = std::max(
-      1e-3, 2.0 * gravityMagnitude * _state.getStepSize());
+  /* A body held against a wall by gravity approaches at |g_axis|*dt every
+   * step. Restitution on that approach would chatter and damp tangential
+   * velocity by 0.9 per step, so an approach no faster than two gravity steps
+   * along that wall's normal (or 1e-3 m/s when that axis has no gravity) is
+   * treated as resting. Computing the threshold per axis matters for oblique
+   * gravity: a wall with no gravity component must still treat a 5 mm/s
+   * normal impact as an impact. */
   for(unsigned i=0; i<_data.getNumberOfParticles(); i++)
   {
 		delta::core::data::ParticleRecord& particle = _data.getParticle(i);
@@ -1874,6 +1873,8 @@ void delta::core::Engine::updatePosition()
 		  const iREAL hi = _boundary[3+axis];
 		  if(!(hi > lo)) {continue;}
 		  const iREAL rr = std::min(wallRadius, 0.5 * (hi - lo));
+		  const iREAL wallRestSpeed = std::max(
+		      1e-3, 2.0 * std::fabs(_gravity[axis]) * _state.getStepSize());
 		  /* Tangential damping only when the normal velocity is actually
 		   * reflected this step: a body resting or sliding along the wall must
 		   * keep its tangential velocity instead of losing 10% of it every

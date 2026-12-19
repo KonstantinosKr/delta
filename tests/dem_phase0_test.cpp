@@ -590,8 +590,9 @@ int main() {
       // Still on the wall, so the guard is non-vacuous.
       CHECK(rec._centre[1] >= radius - 1e-12);
       CHECK(rec._centre[1] <= radius + 1e-9);
-      // No tangential damping on a resting contact.
+      // No tangential damping on a resting contact and no impact impulse.
       CHECK(std::fabs(vx - lastVx) < 1e-12);
+      CHECK(engine.getMaxForceMagnitude() < 1e-12);
       lastVx = vx;
     }
     // No tangential force acts, so vx must not have changed at all.
@@ -630,6 +631,25 @@ int main() {
     CHECK(std::fabs(sv[0] - (-1.0)) < 1e-12);
     CHECK(std::fabs(sv[1] - 0.27) < 1e-12);
     CHECK(std::fabs(engSlide.getMaxForceMagnitude()) < 1e-12);
+
+    // C. oblique gravity: the wall normal has no gravity component, so the
+    // resting threshold on x must be the base 1e-3, not 2*|g|*dt. A 5 mm/s
+    // approach to the +x wall is therefore a real impact, not resting.
+    std::vector<delta::world::structure::Object> oblique;
+    delta::world::structure::Object o(
+        "sphere", radius, 0, {{1.0 - radius - 1e-6, 0.5, 0.5}},
+        delta::geometry::material::MaterialType::WOOD,
+        false, true, true, epsilon,
+        {{0.005, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+    o.setMass(1.0);
+    oblique.push_back(o);
+    auto metaOblique = baseMeta(1e-3);
+    metaOblique.gravity = true;              // default -9.8 in y only
+    delta::core::Engine engOblique(oblique, boundary, metaOblique);
+    engOblique.iterate();
+    const auto& ov = engOblique.getParticleRecords()[0]._linearVelocity;
+    CHECK(std::fabs(ov[0] - (-0.0025)) < 1e-12);  // reflected -0.5*0.005
+    CHECK(engOblique.getMaxForceMagnitude() > 0.0);
 
     std::printf("wall response OK: resting vx constant under gravity, impact damps vy once\n");
   }
