@@ -236,15 +236,31 @@ std::vector<int> computeHullVertices(const std::vector<P3>& pts, iREAL scale)
       break; /* shortcut: bounded hull faces; upgrade if huge meshes are classified offline */
   }
 
+  if (faces.empty())
+    return {};
+
+  /* Include every input vertex lying on the hull boundary, not just the
+   * extreme vertices that happened to become face corners: coplanar points
+   * inside a hull face are boundary vertices too. */
   std::vector<int> hull;
-  for (const HFace& f : faces)
+  for (int pidx = 0; pidx < n; ++pidx)
   {
-    hull.push_back(f.a);
-    hull.push_back(f.b);
-    hull.push_back(f.c);
+    bool inside = true;
+    bool onBoundary = false;
+    for (const HFace& f : faces)
+    {
+      const iREAL d = dotp(f.n, subp(pts[pidx], pts[f.a]));
+      if (d > eps)
+      {
+        inside = false;
+        break;
+      }
+      if (std::fabs(d) <= eps)
+        onBoundary = true;
+    }
+    if (inside && onBoundary)
+      hull.push_back(pidx);
   }
-  std::sort(hull.begin(), hull.end());
-  hull.erase(std::unique(hull.begin(), hull.end()), hull.end());
   return hull;
 }
 

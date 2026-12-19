@@ -78,12 +78,17 @@ Point3 meanVertex(const ConvexBody& body)
   return c;
 }
 
+/* Diameter measured relative to the body centroid, independent of any
+ * world-space offset. */
 iREAL bodyDiameter(const ConvexBody& body)
 {
+  if (body.vertices.empty())
+    return 0;
+  const Point3 c = meanVertex(body);
   iREAL d2 = 0;
   for (const Point3& p : body.vertices)
-    d2 = std::max(d2, len2v(p));
-  return std::sqrt(d2);
+    d2 = std::max(d2, len2v(subv(p, c)));
+  return 2 * std::sqrt(d2);
 }
 
 /* Characteristic size used to scale tolerances. */
@@ -95,6 +100,20 @@ iREAL pairScale(const ConvexBody& a, const ConvexBody& b)
   const iREAL db = bodyDiameter(b);
   const iREAL s = std::max(da, db);
   return s > 1e-12 ? s : 1e-12;
+}
+
+/* Body-relative tolerance plus the cancellation floor of support points at
+ * their world-space distance from the origin. The second term stays orders of
+ * magnitude below any real separation, unlike scaling the whole tolerance by
+ * the body's distance from the origin. */
+iREAL solveTolerance(const ConvexBody& a, const ConvexBody& b, iREAL scale)
+{
+  iREAL m2 = 0;
+  for (const Point3& p : a.vertices)
+    m2 = std::max(m2, len2v(p));
+  for (const Point3& p : b.vertices)
+    m2 = std::max(m2, len2v(p));
+  return 1e-10 * scale + 32 * std::numeric_limits<iREAL>::epsilon() * std::sqrt(m2);
 }
 
 struct SupportPoint
@@ -414,13 +433,13 @@ Point3 fallbackNormal(const Simplex& s, const ConvexBody& a, const ConvexBody& b
 }
 
 /* Returns true when the Minkowski difference contains the origin. */
-bool gjkSolve(const ConvexBody& a, const ConvexBody& b, iREAL scale,
+bool gjkSolve(const ConvexBody& a, const ConvexBody& b, iREAL scale, iREAL tol,
               Simplex& s, ConvexContact& out)
 {
   out = ConvexContact();
   s = Simplex();
 
-  const iREAL hitTol = 1e-10 * scale;
+  const iREAL hitTol = tol;
   const iREAL hitTol2 = hitTol * hitTol;
 
   Point3 dir = subv(meanVertex(b), meanVertex(a));
@@ -447,7 +466,7 @@ bool gjkSolve(const ConvexBody& a, const ConvexBody& b, iREAL scale,
 
     const SupportPoint sp = minkowskiSupport(a, b, negv(v));
     const iREAL gap = v2 - dotv(v, sp.w);
-    if (gap <= 1e-12 * v2 + 1e-24 * scale * scale)
+    if (gap <= 1e-12 * v2 + std::max<iREAL>(1e-24 * scale * scale, tol * lenv(v)))
     {
       out.intersecting = false;
       out.touching = false;
@@ -587,7 +606,7 @@ bool buildInitialTetra(const ConvexBody& a, const ConvexBody& b, iREAL scale,
   return false;
 }
 
-bool epaSolve(const ConvexBody& a, const ConvexBody& b, iREAL scale,
+bool epaSolve(const ConvexBody& a, const ConvexBody& b, iREAL scale, iREAL tol,
               const Simplex& s, ConvexContact& out)
 {
   if (s.n != 4)
@@ -613,8 +632,8 @@ bool epaSolve(const ConvexBody& a, const ConvexBody& b, iREAL scale,
     faces.push_back(f);
   }
 
-  const iREAL epaTol = 1e-10 * scale;
-  const iREAL visTol = 1e-12 * scale;
+  const iREAL epaTol = tol;
+  const iREAL visTol = std::max<iREAL>(1e-12 * scale, 0.5 * tol);
 
   for (int iter = 0; iter < 96; ++iter)
   {
@@ -634,12 +653,43 @@ bool epaSolve(const ConvexBody& a, const ConvexBody& b, iREAL scale,
     auto finish = [&](const Face& f, iREAL depth) -> bool {
       if (depth < 0)
         depth = 0;
-      Point3 q = mulv(f.n, depth);
+      const Point3 q = mulv(f.n, depth);
+
+      /* The face may be one triangle of a coplanar patch; search the patch for
+       * the triangle containing q so the witness vector stays along the
+       * normal instead of clamping q onto this triangle's edge. */
+      const Face* pick = &f;
       iREAL tw[3];
-      closestOnTriangle(q, verts[f.a].w, verts[f.b].w, verts[f.c].w, tw);
+      auto residual = [&](const Face& g, iREAL w[3]) -> iREAL {
+        closestOnTriangle(q, verts[g.a].w, verts[g.b].w, verts[g.c].w, w);
+        const Point3 c =
+            addv(addv(mulv(verts[g.a].w, w[0]), mulv(verts[g.b].w, w[1])),
+                 mulv(verts[g.c].w, w[2]));
+        return lenv(subv(c, q));
+      };
+      const iREAL planeTol = 2 * tol + 1e-9 * scale;
+      iREAL bestRes = residual(f, tw);
+      for (const Face& g : faces)
+      {
+        if (dotv(g.n, f.n) < 1 - 1e-9)
+          continue;
+        if (std::fabs(g.dist - f.dist) > planeTol)
+          continue;
+        iREAL gw[3];
+        const iREAL res = residual(g, gw);
+        if (res < bestRes)
+        {
+          bestRes = res;
+          pick = &g;
+          tw[0] = gw[0];
+          tw[1] = gw[1];
+          tw[2] = gw[2];
+        }
+      }
+
       Point3 pa = {{0, 0, 0}};
       Point3 pb = {{0, 0, 0}};
-      const int ids[3] = {f.a, f.b, f.c};
+      const int ids[3] = {pick->a, pick->b, pick->c};
       for (int i = 0; i < 3; ++i)
       {
         pa = addv(pa, mulv(verts[ids[i]].a, tw[i]));
@@ -647,7 +697,7 @@ bool epaSolve(const ConvexBody& a, const ConvexBody& b, iREAL scale,
       }
       out = ConvexContact();
       out.intersecting = true;
-      out.touching = depth <= 1e-12 * scale;
+      out.touching = depth <= tol;
       out.distance = 0;
       out.depth = depth;
       out.pointA = pa;
@@ -749,6 +799,14 @@ ConvexBody makeConvexBody(const iREAL* x, const iREAL* y, const iREAL* z, int co
   return body;
 }
 
+ConvexBody makeConvexBodyFromTriangles(const iREAL* x, const iREAL* y,
+                                       const iREAL* z, int numTriangles)
+{
+  if (numTriangles <= 0)
+    return ConvexBody();
+  return makeConvexBody(x, y, z, numTriangles * 3);
+}
+
 Point3 supportPoint(const ConvexBody& body, const Point3& direction)
 {
   if (body.vertices.empty())
@@ -774,11 +832,18 @@ ConvexContact gjkDistance(const ConvexBody& a, const ConvexBody& b)
     return ConvexContact();
 
   const iREAL scale = pairScale(a, b);
+  const iREAL tol = solveTolerance(a, b, scale);
   Simplex s;
   ConvexContact out;
-  const bool hit = gjkSolve(a, b, scale, s, out);
+  const bool hit = gjkSolve(a, b, scale, tol, s, out);
   if (hit)
+  {
+    /* GJK cannot distinguish touching from penetration; that is reported by
+     * convexContact once EPA has measured the depth. */
+    out.touching = false;
+    out.depth = 0;
     out.normal = fallbackNormal(s, a, b);
+  }
   return out;
 }
 
@@ -788,9 +853,10 @@ ConvexContact convexContact(const ConvexBody& a, const ConvexBody& b)
     return ConvexContact();
 
   const iREAL scale = pairScale(a, b);
+  const iREAL tol = solveTolerance(a, b, scale);
   Simplex s;
   ConvexContact out;
-  const bool hit = gjkSolve(a, b, scale, s, out);
+  const bool hit = gjkSolve(a, b, scale, tol, s, out);
   if (!hit)
     return out;
 
@@ -799,7 +865,7 @@ ConvexContact convexContact(const ConvexBody& a, const ConvexBody& b)
   if (s.n >= 2 && buildInitialTetra(a, b, scale, s))
   {
     ConvexContact epa;
-    if (epaSolve(a, b, scale, s, epa))
+    if (epaSolve(a, b, scale, tol, s, epa))
       return epa;
   }
 

@@ -27,6 +27,7 @@ using delta::contact::detection::classifyConvexMesh;
 using delta::contact::detection::convexContact;
 using delta::contact::detection::gjkDistance;
 using delta::contact::detection::makeConvexBody;
+using delta::contact::detection::makeConvexBodyFromTriangles;
 using delta::contact::detection::supportPoint;
 
 static int failures = 0;
@@ -193,6 +194,23 @@ static Mesh makeNotchedCube()
   return m;
 }
 
+/* Cube whose top face is split into four coplanar triangles around a centre
+ * vertex: closed, convex, and vertex 8 lies on the hull boundary. */
+static Mesh makeFaceSplitCube()
+{
+  Mesh m = makeCube(0.5);
+  addVertex(m, 0, 0, 0.5); /* 8: top face centre */
+  /* Replace the top quad (the second addQuad in makeCube: triangle array
+   * entries 6..11) with four coplanar triangles around vertex 8. */
+  m.triangles.erase(m.triangles.begin() + 6, m.triangles.begin() + 12);
+  m.triangles.push_back(4); m.triangles.push_back(5); m.triangles.push_back(8);
+  m.triangles.push_back(5); m.triangles.push_back(6); m.triangles.push_back(8);
+  m.triangles.push_back(6); m.triangles.push_back(7); m.triangles.push_back(8);
+  m.triangles.push_back(7); m.triangles.push_back(4); m.triangles.push_back(8);
+  orientOutward(m);
+  return m;
+}
+
 static Mesh makeSingleTriangle()
 {
   Mesh m;
@@ -200,6 +218,30 @@ static Mesh makeSingleTriangle()
   addVertex(m, 1, 0, 0);
   addVertex(m, 0, 1, 0);
   m.triangles = {0, 1, 2};
+  return m;
+}
+
+static Mesh rotated(const Mesh& src, const Point3& axisIn, iREAL angle)
+{
+  Point3 axis = axisIn;
+  const iREAL al = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] +
+                             axis[2] * axis[2]);
+  for (int d = 0; d < 3; ++d)
+    axis[d] /= al;
+  const iREAL c = std::cos(angle);
+  const iREAL s = std::sin(angle);
+
+  Mesh m = src;
+  for (std::size_t i = 0; i < m.vertices.size(); i += 3)
+  {
+    const Point3 p = {{m.vertices[i], m.vertices[i + 1], m.vertices[i + 2]}};
+    const iREAL axp[3] = {axis[1] * p[2] - axis[2] * p[1],
+                          axis[2] * p[0] - axis[0] * p[2],
+                          axis[0] * p[1] - axis[1] * p[0]};
+    const iREAL adp = axis[0] * p[0] + axis[1] * p[1] + axis[2] * p[2];
+    for (int d = 0; d < 3; ++d)
+      m.vertices[i + d] = p[d] * c + axp[d] * s + axis[d] * adp * (1 - c);
+  }
   return m;
 }
 
@@ -329,6 +371,16 @@ static void testConvexity()
   const ConvexMeshInfo oi = classifyConvexMesh(open.vertices, open.triangles);
   CHECK(!oi.closed);
   CHECK(!oi.convex);
+
+  const Mesh split = makeFaceSplitCube();
+  const ConvexMeshInfo si = classifyConvexMesh(split.vertices, split.triangles);
+  CHECK(si.closed);
+  CHECK(si.consistentWinding);
+  CHECK(!si.degenerate);
+  CHECK(si.convex);
+  CHECK(si.hullVertices.size() == 9u);
+  CHECK(std::find(si.hullVertices.begin(), si.hullVertices.end(), 8) !=
+        si.hullVertices.end());
 
   Mesh flipped = cube;
   std::swap(flipped.triangles[1], flipped.triangles[2]);
@@ -558,7 +610,140 @@ static void testOverlap()
     CHECK(g.intersecting);
     CHECK(g.distance == 0);
     CHECK(g.depth == 0);
+    CHECK(!g.touching); /* GJK cannot establish zero penetration */
     checkUnitNormal(g.normal);
+  }
+}
+
+static void testMakeConvexBodyTriangleConvention()
+{
+  const iREAL x[6] = {0, 1, 0, 0, 1, 0};
+  const iREAL y[6] = {0, 0, 1, 0, 0, 1};
+  const iREAL z[6] = {0, 0, 0, 1, 1, 1};
+
+  const ConvexBody byTriangles = makeConvexBodyFromTriangles(x, y, z, 2);
+  CHECK(byTriangles.vertices.size() == 6u);
+  CHECK_NEAR(byTriangles.vertices[3][2], 1.0, 0.0);
+  CHECK_NEAR(byTriangles.vertices[5][1], 1.0, 0.0);
+
+  /* The pointer overload takes a vertex count: 6 vertices, not 2 triangles. */
+  const ConvexBody byVertices = makeConvexBody(x, y, z, 6);
+  CHECK(byVertices.vertices.size() == 6u);
+  for (std::size_t i = 0; i < 6u; ++i)
+    CHECK(byVertices.vertices[i][2] == byTriangles.vertices[i][2]);
+
+  const ConvexBody asCount = makeConvexBody(x, y, z, 2);
+  CHECK(asCount.vertices.size() == 2u);
+  CHECK(makeConvexBodyFromTriangles(x, y, z, 0).vertices.empty());
+  CHECK(makeConvexBodyFromTriangles(nullptr, y, z, 1).vertices.empty());
+}
+
+static void testLargeCoordinates()
+{
+  const iREAL offsets[2] = {1e6, 1e8};
+  for (int oi = 0; oi < 2; ++oi)
+  {
+    const iREAL off = offsets[oi];
+    const ConvexBody a = bodyOf(translated(makeCube(0.5), off, off, off));
+
+    /* Small gap that the old origin-based tolerance treated as touching. */
+    {
+      const ConvexBody b =
+          bodyOf(translated(makeCube(0.5), off + 1.001, off, off));
+      const ConvexContact r = gjkDistance(a, b);
+      CHECK(!r.intersecting);
+      CHECK(!r.touching);
+      CHECK(r.distance > 0);
+      CHECK_NEAR(r.distance, 0.001, 1e-5);
+      checkUnitNormal(r.normal);
+      CHECK_NEAR(r.normal[0], -1.0, 1e-4);
+      const ConvexContact rc = convexContact(a, b);
+      CHECK(!rc.intersecting);
+      CHECK(!rc.touching);
+      CHECK_NEAR(rc.distance, 0.001, 1e-5);
+    }
+
+    /* Clear separation with an offset across the other axes as well. */
+    {
+      const ConvexBody b =
+          bodyOf(translated(makeCube(0.5), off + 2.0, off + 0.3, off + 0.1));
+      const ConvexContact r = gjkDistance(a, b);
+      CHECK(!r.intersecting);
+      CHECK(!r.touching);
+      CHECK_NEAR(r.distance, 1.0, 1e-4);
+      checkUnitNormal(r.normal);
+      CHECK_NEAR(r.normal[0], -1.0, 1e-4);
+      const Point3 diff = {{r.pointA[0] - r.pointB[0],
+                            r.pointA[1] - r.pointB[1],
+                            r.pointA[2] - r.pointB[2]}};
+      CHECK_NEAR(normalLength(diff), r.distance, 1e-4);
+    }
+
+    /* Overlap depth must not be swallowed by the offset-dependent tolerance. */
+    {
+      const ConvexBody b = bodyOf(translated(makeCube(0.5), off + 0.8, off, off));
+      const ConvexContact r = convexContact(a, b);
+      checkCoverage(r, "large coordinate overlap");
+      CHECK(r.intersecting);
+      CHECK(!r.touching);
+      CHECK_NEAR(r.depth, 0.2, 1e-4);
+      CHECK(r.normal[0] < -0.999);
+      const Point3 diff = {{r.pointA[0] - r.pointB[0],
+                            r.pointA[1] - r.pointB[1],
+                            r.pointA[2] - r.pointB[2]}};
+      CHECK_NEAR(diff[0], -r.normal[0] * r.depth, 1e-4);
+      CHECK_NEAR(diff[1], -r.normal[1] * r.depth, 1e-4);
+      CHECK_NEAR(diff[2], -r.normal[2] * r.depth, 1e-4);
+    }
+  }
+}
+
+static void checkWitnessInvariant(const ConvexContact& r, iREAL tol,
+                                  const char* what)
+{
+  CHECK(r.intersecting);
+  CHECK(r.depth > 1e-3);
+  checkUnitNormal(r.normal);
+  CHECK(finitePoint(r.pointA));
+  CHECK(finitePoint(r.pointB));
+  const Point3 diff = {{r.pointA[0] - r.pointB[0],
+                        r.pointA[1] - r.pointB[1],
+                        r.pointA[2] - r.pointB[2]}};
+  CHECK_NEAR(normalLength(diff), r.depth, tol);
+  CHECK_NEAR(diff[0], -r.normal[0] * r.depth, tol);
+  CHECK_NEAR(diff[1], -r.normal[1] * r.depth, tol);
+  CHECK_NEAR(diff[2], -r.normal[2] * r.depth, tol);
+  (void)what;
+}
+
+static void testWitnessInvariant()
+{
+  const Mesh box = makeCube(0.5);
+  {
+    const ConvexContact r = convexContact(
+        bodyOf(box), bodyOf(translated(box, 0.8, 0.0, 0.0)));
+    checkWitnessInvariant(r, 1e-6, "face-face overlap");
+  }
+  {
+    const Mesh rb =
+        translated(rotated(box, Point3{{0, 0, 1}}, 0.6), 0.9, 0.1, 0.0);
+    const ConvexContact r = convexContact(bodyOf(box), bodyOf(rb));
+    checkWitnessInvariant(r, 1e-6, "rotated box z overlap");
+  }
+  {
+    const Mesh ra = rotated(box, Point3{{0, 1, 0}}, 0.4);
+    const Mesh rb = translated(rotated(box, Point3{{1, 1, 0.5}}, 0.7),
+                               0.75, 0.35, 0.15);
+    const ConvexContact r = convexContact(bodyOf(ra), bodyOf(rb));
+    checkWitnessInvariant(r, 1e-6, "rotated boxes overlap");
+  }
+  {
+    /* Box with split coplanar face against a translated box covers the
+     * coplanar multi-triangle EPA face case. */
+    const Mesh split = makeFaceSplitCube();
+    const ConvexContact r = convexContact(
+        bodyOf(split), bodyOf(translated(box, 0.0, 0.0, 0.8)));
+    checkWitnessInvariant(r, 1e-6, "coplanar split face overlap");
   }
 }
 
@@ -566,9 +751,12 @@ int main()
 {
   testConvexity();
   testSupportMapping();
+  testMakeConvexBodyTriangleConvention();
   testSeparationMatchesOracle();
   testTouching();
   testOverlap();
+  testLargeCoordinates();
+  testWitnessInvariant();
 
   if (failures == 0)
   {
