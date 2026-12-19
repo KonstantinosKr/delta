@@ -249,7 +249,10 @@ void delta::contact::forces::spring(
   forc = force;
 
   #ifdef CONTACTSTATS
-  std::cout << ", damp=" << std::fixed << std::setprecision(10) << damp << ", 1/W_NN=" << std::fixed << std::setprecision(10) << ma << std::endl;
+  std::cout << ", dashpot=" << std::fixed << std::setprecision(10) << params().dashpot
+            << ", spring=" << std::fixed << std::setprecision(10) << params().spring
+            << ", 1/W_NN=" << std::fixed << std::setprecision(10) << ma
+            << ", force=" << std::fixed << std::setprecision(10) << force << std::endl;
   #endif
 }
 
@@ -275,7 +278,10 @@ void delta::contact::forces::springSphere(
   forc = force;
 
   #ifdef CONTACTSTATS
-  std::cout << ", damp=" << std::fixed << std::setprecision(10) << damp << ", 1/W_NN=" << std::fixed << std::setprecision(10) << ma << std::endl;
+  std::cout << ", dashpot=" << std::fixed << std::setprecision(10) << params().dashpot
+            << ", spring=" << std::fixed << std::setprecision(10) << params().spring
+            << ", 1/W_NN=" << std::fixed << std::setprecision(10) << ma
+            << ", force=" << std::fixed << std::setprecision(10) << force << std::endl;
   #endif
 }
 
@@ -492,14 +498,14 @@ void delta::contact::forces::getContactForce(
     #ifdef CONTACTSTATS
     std::cout << "id=" << std::fixed << std::setprecision(10) << 0.0 << ", SDAMPER=" << std::fixed << std::setprecision(10) << params().dashpot << ", SSPRING=" << std::fixed << std::setprecision(10) << params().spring << std::endl
               << "vij[0]=" << std::fixed << std::setprecision(10) << vij[0] << ", vij[1]=" << std::fixed << std::setprecision(10) << vij[1] << ", vij[2]" << std::fixed << std::setprecision(10) << vij[2] << std::endl
-              << "vij*normal=" << std::fixed << std::setprecision(10) << (vij[0]*conpnt.normal[0]) + (vij[1]*conpnt.normal[1]) + (vij[2]*conpnt.normal[2]) << ", depth=" << std::fixed << std::setprecision(10) << conpnt.depth << ", spring*depth=" << std::fixed << std::setprecision(10) << SPRING*conpnt.depth << std::endl
+              << "vij*normal=" << std::fixed << std::setprecision(10) << (vij[0]*conpnt.normal[0]) + (vij[1]*conpnt.normal[1]) + (vij[2]*conpnt.normal[2]) << ", depth=" << std::fixed << std::setprecision(10) << conpnt.depth << ", spring*depth=" << std::fixed << std::setprecision(10) << params().spring*conpnt.depth << std::endl
               << "totalforce=" << std::fixed << std::setprecision(10) << forc;
     #endif
   } else {
     #ifdef CONTACTSTATS
-    std::cout << "id=" << std::fixed << std::setprecision(10) << 0.0 << ", DAMPER=" << std::fixed << std::setprecision(10) << DAMPER << ", SPRING=" << std::fixed << std::setprecision(10) << SPRING << std::endl
+    std::cout << "id=" << std::fixed << std::setprecision(10) << 0.0 << ", DAMPER=" << std::fixed << std::setprecision(10) << params().dashpot << ", SPRING=" << std::fixed << std::setprecision(10) << params().spring << std::endl
               << "vij[0]=" << std::fixed << std::setprecision(10) << vij[0] << ", vij[1]=" << std::fixed << std::setprecision(10) << vij[1] << ", vij[2]" << std::fixed << std::setprecision(10) << vij[2] << std::endl
-              << "vij*normal=" << std::fixed << std::setprecision(10) << (vij[0]*conpnt.normal[0]) + (vij[1]*conpnt.normal[1]) + (vij[2]*conpnt.normal[2]) << ", depth=" << std::fixed << std::setprecision(10) << conpnt.depth << ", spring*depth=" << std::fixed << std::setprecision(10) << SPRING*conpnt.depth << std::endl
+              << "vij*normal=" << std::fixed << std::setprecision(10) << (vij[0]*conpnt.normal[0]) + (vij[1]*conpnt.normal[1]) + (vij[2]*conpnt.normal[2]) << ", depth=" << std::fixed << std::setprecision(10) << conpnt.depth << ", spring*depth=" << std::fixed << std::setprecision(10) << params().spring*conpnt.depth << std::endl
               << "totalforce=" << std::fixed << std::setprecision(10) << forc;
     #endif
     delta::contact::forces::spring(conpnt.normal,conpnt.x, conpnt.depth, vij,

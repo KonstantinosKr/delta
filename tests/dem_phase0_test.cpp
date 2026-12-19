@@ -550,5 +550,77 @@ int main() {
     for (int k = 0; k < 9; ++k) CHECK(std::isfinite(R[k]));
   }
 
+  // ---- 11. wall tangential damping fires only on a real reflection ------
+  //
+  // Regression for the wall response re-firing every step: a body resting on
+  // the floor (clamped but no normal reflection) must keep its tangential
+  // velocity instead of losing 10% of it per step. Also checks that the wall
+  // response records an impulse m*|dv|/dt into getMaxForceMagnitude().
+  {
+    // A. resting on the floor: vx constant across steps, gravity on.
+    std::vector<delta::world::structure::Object> objects;
+    delta::world::structure::Object rest(
+        "sphere", radius, 0, {{0.5, radius, 0.5}},
+        delta::geometry::material::MaterialType::WOOD,
+        false, true, true, epsilon,
+        {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+    rest.setMass(1.0);
+    objects.push_back(rest);
+
+    auto meta = baseMeta(1e-3);
+    meta.gravity = true;  // default gravityVector, -9.8 in y
+    delta::core::Engine engine(objects, boundary, meta);
+
+    for (int step = 0; step < 50; step++) engine.iterate();
+    iREAL lastVx = engine.getParticleRecords()[0]._linearVelocity[0];
+    for (int step = 0; step < 10; step++) {
+      engine.iterate();
+      const iREAL vx = engine.getParticleRecords()[0]._linearVelocity[0];
+      // Still on the wall, so the guard is non-vacuous.
+      CHECK(engine.getParticleRecords()[0]._centre[1] >= radius - 1e-12);
+      CHECK(engine.getParticleRecords()[0]._centre[1] <= radius + 1e-9);
+      CHECK(std::fabs(vx - lastVx) < 1e-12);
+      lastVx = vx;
+    }
+    // Gravity is purely in y, so vx must not have changed at all.
+    CHECK(std::fabs(lastVx - 0.3) < 1e-12);
+
+    // B. sliding into the +x wall: damping and impulse only on the impact
+    // step, never on the following steps.
+    std::vector<delta::world::structure::Object> slider;
+    delta::world::structure::Object s(
+        "sphere", radius, 0, {{0.977, 0.5, 0.5}},
+        delta::geometry::material::MaterialType::WOOD,
+        false, true, true, epsilon,
+        {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+    s.setMass(1.0);
+    slider.push_back(s);
+
+    auto metaSlide = baseMeta(1e-3);
+    metaSlide.gravity = false;
+    delta::core::Engine engSlide(slider, boundary, metaSlide);
+    auto& sv = engSlide.getParticleRecords()[0]._linearVelocity;
+    sv[0] = 2.0;  // toward +x wall: reaches the face (x = 0.98) on step 2
+    sv[1] = 0.3;  // tangential component
+
+    engSlide.iterate();
+    CHECK(std::fabs(sv[0] - 2.0) < 1e-12);  // not there yet
+    CHECK(std::fabs(sv[1] - 0.3) < 1e-12);
+
+    engSlide.iterate();  // impact step
+    CHECK(std::fabs(engSlide.getParticleRecords()[0]._centre[0] - (1.0 - radius)) < 1e-12);
+    CHECK(std::fabs(sv[0] - (-1.0)) < 1e-12);       // -0.5 * 2.0
+    CHECK(std::fabs(sv[1] - 0.27) < 1e-12);         // 0.9 * 0.3, exactly once
+    // impulse = m * 1.5 * |v_in| / dt = 1 * 1.5 * 2 / 1e-3
+    CHECK(std::fabs(engSlide.getMaxForceMagnitude() - 3000.0) < 1e-6);
+
+    engSlide.iterate();  // moving away: no further damping or impulse
+    CHECK(std::fabs(sv[0] - (-1.0)) < 1e-12);
+    CHECK(std::fabs(sv[1] - 0.27) < 1e-12);
+    CHECK(std::fabs(engSlide.getMaxForceMagnitude()) < 1e-12);
+
+    std::printf("wall damping OK: resting vx constant, impact damps vy once\n");
+  }
+
   return 0;
 }
