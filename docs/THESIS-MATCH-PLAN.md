@@ -144,9 +144,10 @@ driver layer already exists and is measured in `docs/PARALLEL-PLAN.md` (hopper
   allocations (`std::vector` scratch inside loops, `new contactpoint`).
 - Optimize loop footprint / data layout (5.8): contiguous SoA, fixed-size
   scratch, no branch divergence in the hot triangle-pair loop.
-- Use the existing `bf.ispc`/`penalty.ispc` kernels (or a portable SIMD path):
-  add a CMake opt-in build, verify bit-identical results against scalar
-  `bf`/`penalty`/`hybrid`, then enable where available.
+- Add a portable SIMD path on the batched scalar kernels (or rebuild an
+  optional ISPC target from scratch, since the old `.ispc` prototypes were
+  removed): add a CMake opt-in build, verify bit-identical results against
+  scalar `bf`/`penalty`/`hybrid`, then enable where available.
 - Target: penalty/hybrid strictly faster than 15-primitive brute force on
   measured scenes, matching the thesis robustness claim (same answer, fallback
   rate reported).

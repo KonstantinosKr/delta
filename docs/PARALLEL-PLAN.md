@@ -11,15 +11,15 @@ time, with the serial scalar loop unchanged as the reference.
 | Ch. 8.1 triangle-mesh parallelisation, 8.2 particle-to-particle, 8.3 grid producer–consumer, 8.4 grain size, Algorithms 13/15/16 | none; `THESIS-MAPPING.md` §3: out of scope |
 | reference implementation (`tests/thesis/`) | scalar — checked, no `omp`/`simd`/`thread` outside comments |
 
-What *did* exist is dead scaffolding:
+What existed before this work was dead scaffolding (the TBB branches were later removed; the TBB help text too):
 
 * `#ifdef OMPProcess` / `#ifdef OMPTriangle` pragmas in `detection/bf.cpp`,
   `detection/hybrid.cpp`, `detection/penalty.cpp`, `contact/contactpoint.cpp`,
   `geometry/operators/mesh.cpp`, `geometry/hull/hullcube.cpp`. Neither macro is
   defined anywhere, and the build had no `-fopenmp`, so all of it compiled out.
-* `detection/bf.ispc`, `detection/penalty.ispc` — real SIMD kernels, but the
-  project is not built with `ispc` (not installed, no CMake rule, no call site);
-  `ispcMakefile` targets Intel `icpc`.
+* `detection/bf.ispc`, `detection/penalty.ispc` — dead SIMD prototypes with no
+  CMake rule, call site, compiler or parity tests; removed before this work
+  (recoverable from git history if SIMD becomes a measured target).
 * One bare `#pragma omp parallel for` in `Engine::updatePosition` (mesh vertices),
   inert for the same reason.
 

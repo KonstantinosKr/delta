@@ -302,7 +302,7 @@ top = max(THREADS)
 story.append(table([
     ['', 'Before', 'After'],
     ['Contact parallelism', 'serial C++; dead <font face="DejaVu-Mono">#ifdef</font> '
-     'scaffolding for OMP and ISPC that never compiled',
+     'scaffolding for OMP and removed ISPC prototypes that never compiled',
      f'OpenMP over pairs, particles and triangles; SIMD inner loops'],
     ['<font face="DejaVu-Mono">hopper.mbfcp</font>, 15 651 bodies',
      f'{hopper[1][0]:.0f} ms/step', f'{hopper[top][0]:.0f} ms/step ({hopper[top][1]:.2f}×)'],
@@ -323,9 +323,8 @@ story.append(P(
     'solver. The mapping document says so explicitly — “No explicit SIMD; compiler auto-vectorisation only” '
     'and “out of scope for this replication” — and the code agreed: the <font face="DejaVu-Mono">OMPProcess'
     '</font> and <font face="DejaVu-Mono">OMPTriangle</font> guards around the pragmas were never defined by '
-    'the build, the ISPC kernels <font face="DejaVu-Mono">bf.ispc</font> and '
-    '<font face="DejaVu-Mono">penalty.ispc</font> had no CMake rule, no call site and no compiler on this '
-    'machine, and the build had no <font face="DejaVu-Mono">-fopenmp</font>.'))
+    'the build, the old ISPC prototype kernels had no CMake rule, no call site and no compiler on this '
+    'machine (they were later removed), and the build had no <font face="DejaVu-Mono">-fopenmp</font>.'))
 story.append(P(
     'So the scaffolding was dead, not dormant. This work replaces it with two real layers that can be switched '
     'off at configure time, keeping the scalar loop as the reference.'))
