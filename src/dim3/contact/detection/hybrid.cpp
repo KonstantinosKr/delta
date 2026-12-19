@@ -128,26 +128,6 @@ void hardenNormal(delta::contact::contactpoint& cp,
 
 }  // namespace
 
-#if defined(SharedTBB) && defined(peanoCall)
-
-std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithPerTriangleFallBack(
-  const iREAL*    xCoordinatesOfPointsOfGeometryA,
-  const iREAL*    yCoordinatesOfPointsOfGeometryA,
-  const iREAL*    zCoordinatesOfPointsOfGeometryA,
-  const int       numberOfPointsOfGeometryA,
-  const iREAL     epsilonA,
-  const bool      frictionA,
-  const int 		  particleA,
-
-  const iREAL*    xCoordinatesOfPointsOfGeometryB,
-  const iREAL*    yCoordinatesOfPointsOfGeometryB,
-  const iREAL*    zCoordinatesOfPointsOfGeometryB,
-  const int       numberOfPointsOfGeometryB,
-  const iREAL     epsilonB,
-  const bool      frictionB,
-  const int	      particleB,
-  tarch::multicore::BooleanSemaphore &semaphore)
-#else
 std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithPerTriangleFallBack(
   const iREAL*    xCoordinatesOfPointsOfGeometryA,
   const iREAL*    yCoordinatesOfPointsOfGeometryA,
@@ -164,7 +144,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   const iREAL     epsilonB,
   const bool      frictionB,
   const int	      particleB)
-#endif
 {
 
   __attribute__ ((aligned(byteAlignment))) iREAL MaxErrorOfPenalty = (epsilonA+epsilonB)/16;
@@ -190,17 +169,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
    * the floating-point accumulation order downstream. */
   std::vector<std::vector<contactpoint>> perTriangle(numberOfTrianglesA / 3);
 
-  #if defined(SharedTBB) && defined(peanoCall)
-	  // Take care: grain size has to be positive even if loop degenerates
-	  const int grainSize = numberOfTrianglesA;
-	  tbb::parallel_for(
-	   tbb::blocked_range<int>(0, numberOfTrianglesA, grainSize), [&](const tbb::blocked_range<int>& r)
-	   {
-		 for(int iA=r.begin(); iA<r.end(); iA+=3)
-  #else
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
-  #endif
   {
     /* Heap, not 560 KB of stack: this runs inside a parallel region and the
      * fixed [10000] bound was never checked against the partner mesh. */
@@ -280,11 +250,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
         nearestContactPoint[next++] = cp;
       }
     }
-  #if defined(SharedTBB) && defined(peanoCall)
-  }});
-  #else
   }
-  #endif
 
   std::vector<contactpoint> result;
   for (std::size_t t = 0; t < perTriangle.size(); t++)
@@ -412,25 +378,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
   return result;
 }
 
-#if defined(SharedTBB) && defined(peanoCall)
-std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithPerBatchFallBack(
-  const iREAL*    xCoordinatesOfPointsOfGeometryA,
-  const iREAL*    yCoordinatesOfPointsOfGeometryA,
-  const iREAL*    zCoordinatesOfPointsOfGeometryA,
-  const int       numberOfPointsOfGeometryA,
-  const iREAL     epsilonA,
-  const bool      frictionA,
-  const int       particleA,
-
-  const iREAL*    xCoordinatesOfPointsOfGeometryB,
-  const iREAL*    yCoordinatesOfPointsOfGeometryB,
-  const iREAL*    zCoordinatesOfPointsOfGeometryB,
-  const int       numberOfPointsOfGeometryB,
-  const iREAL     epsilonB,
-  const bool      frictionB,
-  const int       particleB,
-  tarch::multicore::BooleanSemaphore &semaphore)
-#else
 std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithPerBatchFallBack(
   const iREAL*    xCoordinatesOfPointsOfGeometryA,
   const iREAL*    yCoordinatesOfPointsOfGeometryA,
@@ -447,7 +394,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   const iREAL     epsilonB,
   const bool      frictionB,
   const int       particleB)
-#endif
 {
   __attribute__ ((aligned(byteAlignment))) iREAL epsilonMargin = (epsilonA+epsilonB);
   __attribute__ ((aligned(byteAlignment))) const iREAL MaxErrorOfPenalty = (epsilonA+epsilonB)/16;
@@ -470,17 +416,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
    * is what fixes the floating-point accumulation order downstream. */
   std::vector<std::vector<contactpoint>> perBatch(numberOfTrianglesA / 3);
 
-  #if defined(SharedTBB) && defined(peanoCall)
-  // Take care: grain size has to be positive even if loop degenerates
-  const int grainSize = numberOfTrianglesA;
-  tbb::parallel_for(
-	  tbb::blocked_range<int>(0, numberOfTrianglesA, grainSize), [&](const tbb::blocked_range<int>& r)
-	  {
-		for(int iA=r.begin(); iA<r.end(); iA+=3)
-  #else
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
-  #endif
   {
     /* Heap, not 560 KB of stack: this runs inside a parallel region and the
      * fixed [10000] bound was never checked against the partner mesh. */
@@ -560,11 +497,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
         nearestContactPoint[next++] = cp;
       }
     }
-  #if defined(SharedTBB) && defined(peanoCall)
-  }});
-  #else
   }
-  #endif
 
   std::vector<contactpoint> __attribute__ ((aligned(byteAlignment))) result;
   for (std::size_t t = 0; t < perBatch.size(); t++)

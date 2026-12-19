@@ -166,7 +166,7 @@ void printManualPeano()
 	  << "##################################################################################################" << std::endl
 	  << "#  A Grid-based Non-Spherical Particle Dynamics Library" << std::endl
 	  << "##################################################################################################" << std::endl
-	  << " Usage: ./dem-xxx grid_h_max(iREAL) scenario(string) iterations(int) grid-type(string) step-size(int) plot(string) snapshot-frequency(iREAL in seconds) collision-model(string) mesh-density-per-particle(int) [tbb-core-count](int)" << std::endl  << std::endl
+	  << " Usage: ./dem-xxx grid_h_max(iREAL) scenario(string) iterations(int) grid-type(string) step-size(int) plot(string) snapshot-frequency(iREAL in seconds) collision-model(string) mesh-density-per-particle(int)" << std::endl  << std::endl
 	  << " Option Type---------Short Description" << std::endl
 	  << " grid_h_max          maximum mesh width of grid" << std::endl
 	  << " scenario            which scenario to use. See list below for valid configurations " << std::endl
@@ -177,10 +177,6 @@ void printManualPeano()
 	  << " collision-model     choose from none, sphere, bf, penalty, hybrid-on-triangle-pairs, hybrid-on-batches, gjk, add sphere- for sphere check" << std::endl
 	  << " max-step-size       adaptive max step" << std::endl
 	  << " triangles-per-particle    triangles used to represent one particle" << std::endl
-	  << " [core-count]        only required in TBB shared memory" << std::endl
-    << " [run-grid-parallel] only required in TBB shared memory" << std::endl
-    << " [run-particles-parallel] only required in TBB shared memory" << std::endl
-    << " [run-comparisons-in-background] only required in TBB shared memory. Either off or a positive number" << std::endl
 	  << std::endl << std::endl << std::endl << std::endl
 
 	  << " OPTIONS: "  << std::endl << std::endl
@@ -268,13 +264,7 @@ void printManualPeano()
     << " =========" << std::endl
     << " 0 - infinity" << std::endl << std::endl
 
-    << " tbb-core-count (int)" << std::endl
-    << " =========" << std::endl
-    << " 0 - infinity" << std::endl << std::endl
-
-	<< " Usage: ./dem-xxx grid_h_max(iREAL) scenario(string) iterations(int) grid-type(string) step-size(int) plot(string) snapshot-frequency(iREAL in seconds) collision-model(string) mesh-density-per-particle(int) [tbb-core-count](int)" << std::endl
-	<< " eg: ./delta-icc-release-tbb 0.1 [grid] hopperUniform [scenario] 10 [steps] regular-grid [grid] 0.0001 [step-size] never [plot] 1 [snap] sphere [collision] 10 [mesh] 3 [cores] true [grid-para] true [particle-para] auto [tbb number] false [autotune]" << std::endl
-	<< " eg: ./delta-icc-release-tbb 0.1 hopperUniform 10 regular-grid 0.0001 never 1 sphere 10 3 true true auto false" << std::endl;
+	<< " eg: ./delta-icc-release 0.1 hopperUniform 10 regular-grid 0.0001 never 1 sphere 10" << std::endl;
 }
 
 delta::core::data::Meta::Simulation delta::core::io::HumanInterface::getEngineMeta()

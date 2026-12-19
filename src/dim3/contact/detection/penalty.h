@@ -71,26 +71,6 @@ namespace delta {
 		const bool      frictionB,
 		const int 	    particleB);
 
-#if defined(SharedTBB) && defined(peanoCall)
-	  std::vector<contactpoint> penalty(
-		const iREAL*    xCoordinatesOfPointsOfGeometryA,
-		const iREAL*    yCoordinatesOfPointsOfGeometryA,
-		const iREAL*    zCoordinatesOfPointsOfGeometryA,
-		const int       numberOfTrianglesOfGeometryA,
-		const iREAL     epsilonA,
-		const bool      frictionA,
-		const int 	    particleA,
-
-		const iREAL*    xCoordinatesOfPointsOfGeometryB,
-		const iREAL*    yCoordinatesOfPointsOfGeometryB,
-		const iREAL*    zCoordinatesOfPointsOfGeometryB,
-		const int       numberOfTrianglesOfGeometryB,
-		const iREAL     epsilonB,
-		const bool      frictionB,
-		const int       particleB,
-		tarch::multicore::BooleanSemaphore &semaphore
-		);
-#else
 	  std::vector<contactpoint> penalty(
 		const iREAL*    xCoordinatesOfPointsOfGeometryA,
 		const iREAL*    yCoordinatesOfPointsOfGeometryA,
@@ -108,7 +88,6 @@ namespace delta {
 		const bool      frictionB,
 		const int       particleB
 		);
-#endif
 
 	  #pragma omp declare simd
 	  #pragma omp declare simd linear(xCoordinatesOfTriangleA:3) linear(yCoordinatesOfTriangleA:3) linear(zCoordinatesOfTriangleA:3) linear(xCoordinatesOfTriangleB:3) linear(yCoordinatesOfTriangleB:3) linear(zCoordinatesOfTriangleB:3) nomask notinbranch

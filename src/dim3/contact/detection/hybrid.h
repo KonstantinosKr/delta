@@ -49,25 +49,6 @@ namespace delta {
 	   *
 	   * @return Set of contact points.
 	   */
-#if defined(SharedTBB) && defined(peanoCall)
-	  std::vector<contactpoint> hybridWithPerTriangleFallBack(
-		const iREAL*    xCoordinatesOfPointsOfGeometryA,
-		const iREAL*    yCoordinatesOfPointsOfGeometryA,
-		const iREAL*    zCoordinatesOfPointsOfGeometryA,
-		const int       numberOfPointsOfGeometryA,
-		const iREAL     epsilonA,
-		const bool      frictionA,
-		const int 	    particleA,
-
-		const iREAL*    xCoordinatesOfPointsOfGeometryB,
-		const iREAL*    yCoordinatesOfPointsOfGeometryB,
-		const iREAL*    zCoordinatesOfPointsOfGeometryB,
-		const int       numberOfPointsOfGeometryB,
-		const iREAL     epsilonB,
-		const bool      frictionB,
-		const int 	    particleB,
-		tarch::multicore::BooleanSemaphore &semaphore);
-#else
 	  std::vector<contactpoint> hybridWithPerTriangleFallBack(
 		const iREAL*    xCoordinatesOfPointsOfGeometryA,
 		const iREAL*    yCoordinatesOfPointsOfGeometryA,
@@ -84,27 +65,7 @@ namespace delta {
 		const iREAL     epsilonB,
 		const bool      frictionB,
 		const int 	    particleB);
-#endif
 
-#if defined(SharedTBB) && defined(peanoCall)
-	  std::vector<contactpoint> hybridWithPerBatchFallBack(
-		const iREAL*    xCoordinatesOfPointsOfGeometryA,
-		const iREAL*    yCoordinatesOfPointsOfGeometryA,
-		const iREAL*    zCoordinatesOfPointsOfGeometryA,
-		const int       numberOfPointsOfGeometryA,
-		const iREAL     epsilonA,
-		const bool      frictionA,
-		const int 	    particleA,
-
-		const iREAL*    xCoordinatesOfPointsOfGeometryB,
-		const iREAL*    yCoordinatesOfPointsOfGeometryB,
-		const iREAL*    zCoordinatesOfPointsOfGeometryB,
-		const int       numberOfPointsOfGeometryB,
-		const iREAL     epsilonB,
-		const bool      frictionB,
-		const int 	    particleB,
-		tarch::multicore::BooleanSemaphore &semaphore);
-#else
 	  std::vector<contactpoint> hybridWithPerBatchFallBack(
 		const iREAL*    xCoordinatesOfPointsOfGeometryA,
 		const iREAL*    yCoordinatesOfPointsOfGeometryA,
@@ -121,7 +82,6 @@ namespace delta {
 		const iREAL     epsilonB,
 		const bool      frictionB,
 		const int 	    particleB);
-#endif
 
 
 	  std::vector<contactpoint> hybridBatchStat(

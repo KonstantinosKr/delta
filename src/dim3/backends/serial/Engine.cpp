@@ -355,9 +355,6 @@ void delta::core::Engine::evaluateCandidates(
 			resolved[p].evaluated = true;
 
 			std::vector<delta::contact::contactpoint> newContactPoints;
-	#if defined(SharedTBB) && defined(peanoCall)
-
-	#else
 			switch (_collisionModel)
 			{
 			case CollisionModel::Sphere:
@@ -510,7 +507,6 @@ void delta::core::Engine::evaluateCandidates(
 			// The replay below throws for the first such candidate.
 			resolved[p].unsupportedModel = true;
 			}
-	#endif
 			resolved[p].triangleComparisons = particleA.getNumberOfTriangles() * particleB.getNumberOfTriangles();
 			resolved[p].contactPoints.swap(newContactPoints);
   }

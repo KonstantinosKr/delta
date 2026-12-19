@@ -38,26 +38,6 @@ namespace delta {
 			/**
 			 * @see hybrid() function with the same arguments for default
 			 */
-			#if defined(SharedTBB) && defined(peanoCall)
-				std::vector<delta::contact::contactpoint> bf(
-					const iREAL*    xCoordinatesOfPointsOfGeometryA,
-					const iREAL*    yCoordinatesOfPointsOfGeometryA,
-					const iREAL*    zCoordinatesOfPointsOfGeometryA,
-					int             numberOfPointsOfGeometryA,
-					iREAL           epsilonA,
-					bool            frictionA,
-					int 	          particleA,
-
-					const iREAL*    xCoordinatesOfPointsOfGeometryB,
-					const iREAL*    yCoordinatesOfPointsOfGeometryB,
-					const iREAL*    zCoordinatesOfPointsOfGeometryB,
-					int             numberOfPointsOfGeometryB,
-					iREAL           epsilonB,
-					bool            frictionB,
-					int 	          particleB,
-					tarch::multicore::BooleanSemaphore &semaphore
-				);
-			#else
 				std::vector<delta::contact::contactpoint> bf(
 					const iREAL*    xCoordinatesOfPointsOfGeometryA,
 					const iREAL*    yCoordinatesOfPointsOfGeometryA,
@@ -75,7 +55,6 @@ namespace delta {
 					bool            frictionB,
 					int 	          particleB
 				);
-			#endif
 			/**
 			 * Brute force method for finite computation of the minimum distance
 			 * between two triangles A and B using the geometric comparisons segment to

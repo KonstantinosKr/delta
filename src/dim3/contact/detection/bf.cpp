@@ -99,26 +99,6 @@ void hardenNormal(delta::contact::contactpoint& cp,
 }  // namespace
 
 
-#if defined(SharedTBB) && defined(peanoCall)
-
-std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
-    const iREAL*    xCoordinatesOfPointsOfGeometryA,
-    const iREAL*    yCoordinatesOfPointsOfGeometryA,
-    const iREAL*    zCoordinatesOfPointsOfGeometryA,
-		int             numberOfPointsOfGeometryA,
-    iREAL           epsilonA,
-    bool            frictionA,
-    int 	          particleA,
-
-    const iREAL*    xCoordinatesOfPointsOfGeometryB,
-    const iREAL*    yCoordinatesOfPointsOfGeometryB,
-    const iREAL*    zCoordinatesOfPointsOfGeometryB,
-    int             numberOfPointsOfGeometryB,
-    iREAL           epsilonB,
-    bool            frictionB,
-    int 	          particleB,
-	tarch::multicore::BooleanSemaphore &semaphore)
-#else
 std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
     const iREAL*    xCoordinatesOfPointsOfGeometryA,
     const iREAL*    yCoordinatesOfPointsOfGeometryA,
@@ -135,7 +115,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
     iREAL           epsilonB,
     bool            frictionB,
     int 	          particleB)
-#endif
 {
 #if defined(__INTEL_COMPILER)
   __assume_aligned(xCoordinatesOfPointsOfGeometryA, byteAlignment);
@@ -155,17 +134,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
    * which is what fixes the floating-point accumulation order downstream. */
   std::vector<std::vector<contactpoint>> perTriangle(numberOfTrianglesA / 3);
 
-#if defined(SharedTBB) && defined(peanoCall)
-  // Take care: grain size has to be positive even if loop degenerates
-  const int grainSize = numberOfTrianglesA;
-  tbb::parallel_for(
-   tbb::blocked_range<int>(0, numberOfTrianglesA, grainSize), [&](const tbb::blocked_range<int>& r)
-   {
-	for(std::vector<int>::size_type iA=0; iA<r.size(); iA+=3)
-#else
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
-#endif
   {
     /* Heap, not 560 KB of stack: this runs inside a parallel region and the
      * fixed [10000] bound was never checked against the partner mesh. */
@@ -213,11 +183,7 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
 		nearestContactPoint[next++] = cp;
 	  }
     }
-  #if defined(SharedTBB) && defined(peanoCall)
-  }});
-  #else
   }
-  #endif
 
   std::vector<contactpoint> result;
   for (std::size_t t = 0; t < perTriangle.size(); t++)
