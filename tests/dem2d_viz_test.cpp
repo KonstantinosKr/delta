@@ -30,7 +30,6 @@
  * Run: ctest --test-dir build  (or ./build/delta_dem2d_viz_test)
  */
 
-#include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -43,6 +42,16 @@
 
 using namespace delta::dem2d;
 
+/* assert() is compiled out under -DNDEBUG (the default Release build); CHECK
+ * always runs and fails the test with a nonzero exit status. */
+#define CHECK(cond)                                                        \
+  do {                                                                     \
+    if (!(cond)) {                                                         \
+      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+      return 1;                                                            \
+    }                                                                      \
+  } while (0)
+
 namespace {
 
   std::string slurp(const std::string& file)
@@ -52,11 +61,16 @@ namespace {
                        std::istreambuf_iterator<char>());
   }
 
-  /* Value of an XML attribute, e.g. attr(xml, "NumberOfCells=\"") . */
+  /* Value of an XML attribute, e.g. attr(xml, "NumberOfCells=\"") . Returns
+   * -1 if the attribute is missing, which CHECK then rejects. */
   int attr(const std::string& xml, const std::string& tag)
   {
     std::size_t pos = xml.find(tag);
-    assert(pos != std::string::npos && "attribute missing from the vtu");
+    if (pos == std::string::npos) {
+      std::fprintf(stderr, "dem2d_viz_test: attribute '%s' missing\n",
+                   tag.c_str());
+      return -1;
+    }
     return std::atoi(xml.c_str() + pos + tag.size());
   }
 
@@ -103,30 +117,31 @@ int main()
   writeDem2DToVTK(dir, 1, engine.particles());
 
   const std::string vtu = slurp(dir + "dem2d_0.vtu");
-  assert(!vtu.empty() && "vtu must exist");
-  assert(vtu.find("<VTKFile") != std::string::npos &&
-         "must be an XML vtu, not the legacy vtk format");
+  CHECK(!vtu.empty());
+  CHECK(vtu.find("<VTKFile") != std::string::npos);
 
   /* every particle is one cell: the disk is a filled polygon, not a point */
-  assert(attr(vtu, "NumberOfCells=\"") == 4);
+  const int cells = attr(vtu, "NumberOfCells=\"");
+  const int points = attr(vtu, "NumberOfPoints=\"");
+  CHECK(cells == 4);
   /* 24 ring points for the disk, 3 per triangle */
-  assert(attr(vtu, "NumberOfPoints=\"") == segments + 3 * 3);
+  CHECK(points == segments + 3 * 3);
 
-  assert(vtu.find("Name=\"velocity\"") != std::string::npos);
-  assert(vtu.find("Name=\"radius\"") != std::string::npos);
-  assert(vtu.find("Name=\"global_id\"") != std::string::npos);
-  assert(vtu.find("Name=\"shape\"") != std::string::npos);
-  assert(vtu.find("Name=\"angular_velocity\"") != std::string::npos);
-  assert(vtu.find("Name=\"obstacle\"") != std::string::npos);
+  CHECK(vtu.find("Name=\"velocity\"") != std::string::npos);
+  CHECK(vtu.find("Name=\"radius\"") != std::string::npos);
+  CHECK(vtu.find("Name=\"global_id\"") != std::string::npos);
+  CHECK(vtu.find("Name=\"shape\"") != std::string::npos);
+  CHECK(vtu.find("Name=\"angular_velocity\"") != std::string::npos);
+  CHECK(vtu.find("Name=\"obstacle\"") != std::string::npos);
 
   const std::string pvd = slurp(dir + "dem2d.pvd");
-  assert(count(pvd, "<DataSet") == 2 && "both frames must be in the collection");
-  assert(pvd.find("dem2d_0.vtu") != std::string::npos);
-  assert(pvd.find("dem2d_1.vtu") != std::string::npos);
-  assert(pvd.find("dem2d_0.vtu") < pvd.find("dem2d_1.vtu") &&
-         "frames must be ordered by step");
+  const int frames = count(pvd, "<DataSet");
+  CHECK(frames == 2);
+  CHECK(pvd.find("dem2d_0.vtu") != std::string::npos);
+  CHECK(pvd.find("dem2d_1.vtu") != std::string::npos);
+  CHECK(pvd.find("dem2d_0.vtu") < pvd.find("dem2d_1.vtu"));
 
   std::printf("dem2d_viz_test OK: %d cells, %d points, %d frames\n",
-              4, segments + 9, count(pvd, "<DataSet"));
+              cells, points, frames);
   return 0;
 }

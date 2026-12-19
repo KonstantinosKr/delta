@@ -96,6 +96,8 @@ class delta::core::Engine
 		/* Contacting particle-id pairs found by the last contact detection pass. */
 		std::vector<std::pair<int,int> >	getContactPairs();
 		iREAL 	getMaxForceMagnitude();
+		/* Number of broad-phase candidate cache builds so far. */
+		int 		getBroadphaseRebuildCount();
 
 		CollisionModel	_collisionModel;
 		
@@ -134,6 +136,7 @@ class delta::core::Engine
 
 		void rebuildCandidateCache();
 		CandidateCache _candidateCache;
+		int _broadphaseRebuildCount;
 
 		bool 							_overlapCheck;
 		bool 							_resolveContacts;

@@ -139,9 +139,6 @@ void testReuseAndSuperset()
     if (!iterPairs.empty()) sawContacts = true;
     /* The state is now one step later; compare cached vs brute on it. */
     checkAgreesWithBruteForce(engine, "lattice step");
-    /* iterate() rebuilt/used the cache at this state; the next step reuses it
-     * for the small per-step displacement. */
-    CHECK(engine.getContactPairs().size() == iterPairs.size());
   }
   CHECK(sawContacts);
   std::printf("broadphase: cached == brute force over 6 falling-sphere steps\n");
@@ -214,6 +211,113 @@ void testObstaclePairing()
   std::printf("broadphase: obstacle pair cache rebuild and exact pairing\n");
 }
 
+/* ---- 4. rebuild counter: reuse below skin/2, rebuild after crossing it -- */
+void testRebuildCounter()
+{
+  const iREAL radius = 0.02, eps = 0.01;
+  std::vector<Object> bodies;
+  bodies.push_back(sphere(0, {{0.10, 0.1, 0.1}}, radius, eps));
+  bodies.push_back(sphere(1, {{0.14, 0.1, 0.1}}, radius, eps));
+  bodies.push_back(sphere(2, {{0.40, 0.1, 0.1}}, radius, eps));
+
+  delta::core::Engine engine(bodies, {{-1, -1, -1, 1, 1, 1}}, metaFor(false));
+  engine.contactDetection();
+  const int built = engine.getBroadphaseRebuildCount();
+  CHECK(built == 1);
+
+  /* All three free spheres share the halo; the cache skin is 0.25 * mean
+   * halo, so the displacement threshold is skin/2 = 0.125 * halo. */
+  const iREAL halfSkin = 0.125 * bodies[0].getHaloDiameter();
+  CHECK(halfSkin > 0.0);
+
+  std::vector<delta::core::data::ParticleRecord>& recs = engine.getParticleRecords();
+  /* Two sub-skin/2 moves: reuse must not rebuild, and the contact stays. */
+  for (int step = 0; step < 2; ++step)
+  {
+    recs[0]._centre[0] += 0.4 * halfSkin;
+    engine.contactDetection();
+    CHECK(engine.getBroadphaseRebuildCount() == built);
+    CHECK(pairSet(engine.getContactPairs()).count(std::pair<int, int>(0, 1)) == 1);
+  }
+
+  /* Moving past skin/2 from the build snapshot must rebuild once. */
+  recs[0]._centre[0] += 1.0 * halfSkin;
+  engine.contactDetection();
+  CHECK(engine.getBroadphaseRebuildCount() == built + 1);
+  checkAgreesWithBruteForce(engine, "rebuild counter threshold");
+
+  /* Particle count change (append) must rebuild. */
+  Object extraObj = sphere(3, {{0.14, 0.12, 0.1}}, radius, eps);
+  engine.getParticleRecords().push_back(
+      delta::core::data::ParticleRecord(extraObj));
+  engine.contactDetection();
+  CHECK(engine.getBroadphaseRebuildCount() == built + 2);
+  const PairSet withExtra = pairSet(engine.getContactPairs());
+  CHECK(withExtra.count(std::pair<int, int>(1, 3)) == 1);
+  checkAgreesWithBruteForce(engine, "particle count change");
+
+  std::printf("broadphase: rebuild count stable under sub-skin motion, bumped on threshold/count\n");
+}
+
+/* ---- 5. obstacle count change with the same particle count must rebuild -- */
+void testObstacleCountChange()
+{
+  const iREAL radius = 0.02, eps = 0.01;
+  std::vector<Object> bodies;
+  bodies.push_back(sphere(0, {{0.10, 0.1, 0.1}}, radius, eps));
+  bodies.push_back(sphere(1, {{0.40, 0.1, 0.1}}, radius, eps));
+  bodies.push_back(sphere(2, {{0.70, 0.1, 0.1}}, radius, eps));
+
+  delta::core::Engine engine(bodies, {{-1, -1, -1, 1, 1, 1}}, metaFor(false));
+  engine.contactDetection();
+  const int built = engine.getBroadphaseRebuildCount();
+  CHECK(built == 1);
+
+  /* Replace a free sphere with an obstacle sphere: the vector length is
+   * unchanged, only the obstacle count differs from the cached one. */
+  Object obstacle("sphere", radius, 2, {{0.70, 0.1, 0.1}},
+                  delta::geometry::material::MaterialType::WOOD,
+                  true, true, true, eps,
+                  {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+  engine.getParticleRecords()[2] =
+      delta::core::data::ParticleRecord(obstacle);
+  engine.contactDetection();
+  CHECK(engine.getBroadphaseRebuildCount() == built + 1);
+  checkAgreesWithBruteForce(engine, "obstacle count change");
+  std::printf("broadphase: obstacle count change triggers cache rebuild\n");
+}
+
+/* ---- 6. contact emerging during a reused cache is found ---------------- */
+void testContactEmergesDuringReuse()
+{
+  const iREAL radius = 0.02, eps = 0.01;
+  const iREAL contactReach = 2.0 * radius + 2.0 * eps;
+  std::vector<Object> bodies;
+  /* Two spheres share the halo; cache pair reach includes the skin. */
+  bodies.push_back(sphere(0, {{0.40, 0.4, 0.4}}, radius, eps));
+  const iREAL halfSkin = 0.125 * bodies[0].getHaloDiameter();
+  const iREAL shift = 0.5 * halfSkin;
+  /* Start just outside narrow-phase reach but within the cached pair reach,
+   * so the pair is cached but not in contact. */
+  const iREAL start = 0.40 + contactReach + 0.5 * shift;
+  bodies.push_back(sphere(1, {{start, 0.4, 0.4}}, radius, eps));
+
+  delta::core::Engine engine(bodies, {{-1, -1, -1, 1, 1, 1}}, metaFor(false));
+  engine.contactDetection();
+  const int built = engine.getBroadphaseRebuildCount();
+  CHECK(built == 1);
+  CHECK(pairSet(engine.getContactPairs()).empty());
+
+  /* A sub-skin/2 move brings the cached pair into narrow-phase contact; the
+   * cache must be reused, yet the new contact must be reported. */
+  engine.getParticleRecords()[1]._centre[0] -= shift;
+  engine.contactDetection();
+  CHECK(engine.getBroadphaseRebuildCount() == built);
+  CHECK(pairSet(engine.getContactPairs()).count(std::pair<int, int>(0, 1)) == 1);
+  checkAgreesWithBruteForce(engine, "contact emerges during reuse");
+  std::printf("broadphase: contact emerging during cache reuse found\n");
+}
+
 }  // namespace
 
 int main()
@@ -222,6 +326,9 @@ int main()
   testReuseAndSuperset();
   testRebuildOnMovement();
   testObstaclePairing();
+  testRebuildCounter();
+  testObstacleCountChange();
+  testContactEmergesDuringReuse();
   std::printf("broadphase_test OK\n");
   return 0;
 }

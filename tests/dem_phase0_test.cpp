@@ -550,17 +550,19 @@ int main() {
     for (int k = 0; k < 9; ++k) CHECK(std::isfinite(R[k]));
   }
 
-  // ---- 11. wall tangential damping fires only on a real reflection ------
+  // ---- 11. wall response: resting keeps tangential speed, impact damps ---
   //
   // Regression for the wall response re-firing every step: a body resting on
-  // the floor (clamped but no normal reflection) must keep its tangential
-  // velocity instead of losing 10% of it per step. Also checks that the wall
-  // response records an impulse m*|dv|/dt into getMaxForceMagnitude().
+  // the floor while gravity holds it down must keep its tangential velocity
+  // instead of losing 10% of it per step, and its normal velocity must stay 0
+  // rather than bouncing on the tiny |g|*dt approach. Also checks that a real
+  // impact reflects, damps tangentially once, and records an impulse
+  // m*|dv|/dt into getMaxForceMagnitude().
   {
-    // A. resting on the floor: clamped with no normal velocity, so the wall
-    // branch runs without a reflection and vx must stay constant. Gravity is
-    // off because the AABB wall has restitution, not a resting contact: with
-    // gravity every step reflects and legitimately damps tangentially.
+    // A. resting on the floor under gravity: every step the body sinks by
+    // g*dt^2 below the face and gets clamped, so the wall branch runs on every
+    // step, but the approach speed |g|*dt is below the resting threshold. vx
+    // must stay constant and y must stay clamped at the floor radius.
     std::vector<delta::world::structure::Object> objects;
     delta::world::structure::Object rest(
         "sphere", radius, 0, {{0.5, radius - 1e-6, 0.5}},
@@ -571,17 +573,24 @@ int main() {
     objects.push_back(rest);
 
     auto meta = baseMeta(1e-3);
-    meta.gravity = false;
+    meta.gravity = true;
     delta::core::Engine engine(objects, boundary, meta);
 
     for (int step = 0; step < 50; step++) engine.iterate();
     iREAL lastVx = engine.getParticleRecords()[0]._linearVelocity[0];
     for (int step = 0; step < 10; step++) {
       engine.iterate();
-      const iREAL vx = engine.getParticleRecords()[0]._linearVelocity[0];
+      auto& rec = engine.getParticleRecords()[0];
+      const iREAL vx = rec._linearVelocity[0];
+      const iREAL vy = rec._linearVelocity[1];
+      // Clamped at the floor on every step: the wall branch is exercised.
+      CHECK(std::fabs(rec._centre[1] - radius) < 1e-12);
+      // Resting response zeroes the small normal approach velocity.
+      CHECK(std::fabs(vy) < 1e-12);
       // Still on the wall, so the guard is non-vacuous.
-      CHECK(engine.getParticleRecords()[0]._centre[1] >= radius - 1e-12);
-      CHECK(engine.getParticleRecords()[0]._centre[1] <= radius + 1e-9);
+      CHECK(rec._centre[1] >= radius - 1e-12);
+      CHECK(rec._centre[1] <= radius + 1e-9);
+      // No tangential damping on a resting contact.
       CHECK(std::fabs(vx - lastVx) < 1e-12);
       lastVx = vx;
     }
@@ -622,7 +631,7 @@ int main() {
     CHECK(std::fabs(sv[1] - 0.27) < 1e-12);
     CHECK(std::fabs(engSlide.getMaxForceMagnitude()) < 1e-12);
 
-    std::printf("wall damping OK: resting vx constant, impact damps vy once\n");
+    std::printf("wall response OK: resting vx constant under gravity, impact damps vy once\n");
   }
 
   return 0;
