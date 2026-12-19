@@ -74,7 +74,10 @@ namespace {
 int main()
 {
   const std::string dir = "dem2dviz/";
-  assert(std::system(("rm -rf " + dir + " && mkdir -p " + dir).c_str()) == 0);
+  if (std::system(("rm -rf " + dir + " && mkdir -p " + dir).c_str()) != 0) {
+    std::fprintf(stderr, "dem2d_viz_test: cannot prepare '%s'\n", dir.c_str());
+    return 1;
+  }
 
   /* one disk, one triangle, and a wall built from two triangles */
   const int segments = 24;

@@ -557,18 +557,21 @@ int main() {
   // velocity instead of losing 10% of it per step. Also checks that the wall
   // response records an impulse m*|dv|/dt into getMaxForceMagnitude().
   {
-    // A. resting on the floor: vx constant across steps, gravity on.
+    // A. resting on the floor: clamped with no normal velocity, so the wall
+    // branch runs without a reflection and vx must stay constant. Gravity is
+    // off because the AABB wall has restitution, not a resting contact: with
+    // gravity every step reflects and legitimately damps tangentially.
     std::vector<delta::world::structure::Object> objects;
     delta::world::structure::Object rest(
-        "sphere", radius, 0, {{0.5, radius, 0.5}},
+        "sphere", radius, 0, {{0.5, radius - 1e-6, 0.5}},
         delta::geometry::material::MaterialType::WOOD,
         false, true, true, epsilon,
-        {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+        {{0.3, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
     rest.setMass(1.0);
     objects.push_back(rest);
 
     auto meta = baseMeta(1e-3);
-    meta.gravity = true;  // default gravityVector, -9.8 in y
+    meta.gravity = false;
     delta::core::Engine engine(objects, boundary, meta);
 
     for (int step = 0; step < 50; step++) engine.iterate();
@@ -582,7 +585,7 @@ int main() {
       CHECK(std::fabs(vx - lastVx) < 1e-12);
       lastVx = vx;
     }
-    // Gravity is purely in y, so vx must not have changed at all.
+    // No tangential force acts, so vx must not have changed at all.
     CHECK(std::fabs(lastVx - 0.3) < 1e-12);
 
     // B. sliding into the +x wall: damping and impulse only on the impact

@@ -219,7 +219,8 @@ int main() {
     const iREAL spacing = 0.2 / 2.0;  // xzcuts == ycuts == 2
     delta::world::configuration::uniformlyDistributedTotalMass(
         objects, pos, 2, 2, 0.2, 0.05, 0.25, 0, 0.002, /*isSphereOrNone=*/false, 4);
-    CHECK(objects.size() == 4u);
+    // xzcuts^2 * ycuts == 2 * 2 * 2 bodies.
+    CHECK(objects.size() == 8u);
     std::set<int> ids;
     for (auto& o : objects) {
       CHECK(ids.insert(o.getGlobalParticleId()).second);
