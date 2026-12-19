@@ -28,13 +28,48 @@
 #include "core/Parallel.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace {
+
+/* Broad-phase reach predicate, matching isSphereOverlayInContact but taking the
+ * two records directly and adding an optional skin to the sum of their halos. */
+inline bool haloOverlap(
+  delta::core::data::ParticleRecord& a,
+  delta::core::data::ParticleRecord& b,
+  iREAL extra)
+{
+  const iREAL reach = a.getHaloDiameter() + b.getHaloDiameter() + extra;
+  if(!(reach >= 0.0)) {return false;}
+  const iREAL dx = a._centre[0] - b._centre[0];
+  const iREAL dy = a._centre[1] - b._centre[1];
+  const iREAL dz = a._centre[2] - b._centre[2];
+  return dx*dx + dy*dy + dz*dz <= reach*reach;
+}
+
+inline uint64_t mixCellHash(uint64_t x)
+{
+  x += 0x9e3779b97f4a7c15ull;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ull;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
+  return x ^ (x >> 31);
+}
+
+inline size_t hashCell(const std::array<int,3>& cell)
+{
+  const uint64_t h =
+    (uint64_t)(uint32_t)cell[0] * 73856093ull ^
+    (uint64_t)(uint32_t)cell[1] * 19349663ull ^
+    (uint64_t)(uint32_t)cell[2] * 83492791ull;
+  return (size_t)mixCellHash(h);
+}
 
 /* The driver's own parallel region already fills the machine; a kernel region
  * nested inside it (the detection kernels keep their own pragmas) would fork
@@ -549,109 +584,331 @@ void delta::core::Engine::evaluateCandidates(
   _state.setNumberOfCollisions(storedEndpoints / 2);
 }
 
-/**
- * Uniform-cell (spatial bin) broad phase.
+/* Uniform-cell (spatial bin) broad phase with a persistent Verlet-style pair
+ * cache.
  *
  * Cell size is derived from the interaction range rather than guessed: a pair
  * of spheres can only be in contact when the centre distance is at most
  * haloDiameterA + haloDiameterB, and getHaloDiameter() already folds in
- * (diameter + 2*epsilon)*1.1. With cells of side 2*max(halo) every such pair
- * sits inside one 3x3x3 block of cells, so scanning that block per particle
- * enumerates every candidate pair exactly once (only j > i).
+ * (diameter + 2*epsilon)*1.1. The cache adds a skin on top of that sum, so a
+ * pair within reach at any point during reuse is guaranteed to have been within
+ * reach+skin when the cache was built, provided no body moved more than skin/2
+ * since then. Cached pairs are filtered against the current halo reach on every
+ * step, which keeps the candidate set a superset of the current contact set and
+ * its order identical whatever the thread count.
  *
- * Obstacles are not binned: their halo is the whole wall (a 3x3 m plate has a
- * halo diameter of ~5 m), which would coarsen every cell to the domain size and
- * make the scan all-pairs. They are static, so they are paired with the free
- * particles whose halo sphere they overlap instead.
- */
+ * Bins are stored in flat contiguous arrays (a counting-sorted particle list
+ * plus a small flat hash from cell key to cell id), replacing the per-particle
+ * std::map lookups of the old broad phase. Candidate generation walks the
+ * forward half-stencil of cells, so every unordered pair is produced once.
+ * Obstacles are paired during the cache build too (their halo sphere is tested
+ * against the free-particle bins instead of rescanning every obstacle against
+ * every particle each step). */
+void delta::core::Engine::rebuildCandidateCache()
+{
+  CandidateCache& cache = _candidateCache;
+  const int n = _data.getNumberOfParticles();
+
+  cache.valid = true;
+  cache.particleCount = n;
+  cache.pairs.clear();
+  cache.buildCentres.resize(n);
+
+  std::vector<int> freeParticles;
+  std::vector<int> obstacleParticles;
+  freeParticles.reserve(n);
+  obstacleParticles.reserve(n);
+
+  iREAL haloSum = 0.0;
+  iREAL maxHalo = 0.0;
+  for(int i=0; i<n; i++)
+  {
+	delta::core::data::ParticleRecord& particle = _data.getParticle(i);
+	cache.buildCentres[i] = particle._centre;
+	if(particle.getIsObstacle()) {
+	  obstacleParticles.push_back(i);
+	} else {
+	  freeParticles.push_back(i);
+	  const iREAL halo = particle.getHaloDiameter();
+	  haloSum += halo;
+	  if(halo > maxHalo) {maxHalo = halo;}
+	}
+  }
+  cache.obstacleCount = (int)obstacleParticles.size();
+
+  const int freeCount = (int)freeParticles.size();
+  /* Skin 0.25 * the mean free-particle halo: a hysteresis margin large enough
+   * that the cache survives many steps of small motion, small enough that
+   * rebuilt pair lists stay close to the engaged set. */
+  iREAL skin = (freeCount > 0) ? 0.25 * (haloSum / (iREAL)freeCount) : 0.0;
+  if(!(skin >= 0.0) || !std::isfinite(skin)) {skin = 0.0;}
+  cache.skin = skin;
+
+  if(freeCount == 0) {return;}
+
+  /* Neighbour cells must differ by at most one index for any pair within the
+   * cache reach; the small relative margin keeps an exact-boundary pair from
+   * falling one cell outside due to floor rounding. */
+  iREAL cellSize = (2.0 * maxHalo + skin) * (1.0 + 1e-9);
+  if(!(cellSize > 0.0) || !std::isfinite(cellSize)) {cellSize = 1.0;}
+
+  std::vector<std::array<int,3> > particleCell(freeCount);
+  DELTA_OMP_PARALLEL_FOR_IF(freeCount >= delta::core::parallel::kForkJoinGrain)
+  for(int p=0; p<freeCount; p++)
+  {
+	const std::array<iREAL,3>& c = _data.getParticle(freeParticles[p])._centre;
+	particleCell[p][0] = (int)std::floor(c[0] / cellSize);
+	particleCell[p][1] = (int)std::floor(c[1] / cellSize);
+	particleCell[p][2] = (int)std::floor(c[2] / cellSize);
+  }
+
+  /* Flat open-addressed cell table. Cell ids are assigned in particle order, so
+   * they and every downstream list order are deterministic. */
+  size_t tableCap = 8;
+  while(tableCap < (size_t)freeCount * 2) {tableCap <<= 1;}
+  std::vector<int> cellTable(tableCap, -1);
+  std::vector<std::array<int,3> > cellKeys;
+  cellKeys.reserve(freeCount);
+  std::vector<int> cellOfParticle(freeCount);
+  const size_t tableMask = tableCap - 1;
+
+  for(int p=0; p<freeCount; p++)
+  {
+	const std::array<int,3>& k = particleCell[p];
+	size_t slot = hashCell(k) & tableMask;
+	int id = -1;
+	while(true)
+	{
+	  const int entry = cellTable[slot];
+	  if(entry < 0)
+	  {
+		id = (int)cellKeys.size();
+		cellKeys.push_back(k);
+		cellTable[slot] = id;
+		break;
+	  }
+	  if(cellKeys[entry] == k) {id = entry; break;}
+	  slot = (slot + 1) & tableMask;
+	}
+	cellOfParticle[p] = id;
+  }
+
+  const int numCells = (int)cellKeys.size();
+  std::vector<int> cellStart(numCells + 1, 0);
+  for(int p=0; p<freeCount; p++) {cellStart[cellOfParticle[p] + 1]++;}
+  for(int c=0; c<numCells; c++) {cellStart[c + 1] += cellStart[c];}
+
+  std::vector<int> cellParticles(freeCount);
+  std::vector<int> cursor(cellStart.begin(), cellStart.end() - 1);
+  for(int p=0; p<freeCount; p++)
+  {
+	const int c = cellOfParticle[p];
+	cellParticles[cursor[c]++] = freeParticles[p];
+  }
+
+  auto findCell = [&](const std::array<int,3>& k) -> int
+  {
+	size_t slot = hashCell(k) & tableMask;
+	while(true)
+	{
+	  const int entry = cellTable[slot];
+	  if(entry < 0) {return -1;}
+	  if(cellKeys[entry] == k) {return entry;}
+	  slot = (slot + 1) & tableMask;
+	}
+  };
+
+  if(numCells > 0)
+  {
+	/* Forward half-stencil: offsets lexicographically greater than (0,0,0).
+	 * Each pair of adjacent cells is visited once, from its smaller cell. */
+	static const int offsets[13][3] = {
+	  {1,-1,-1}, {1,-1,0}, {1,-1,1},
+	  {1, 0,-1}, {1, 0,0}, {1, 0,1},
+	  {1, 1,-1}, {1, 1,0}, {1, 1,1},
+	  {0, 1,-1}, {0, 1,0}, {0, 1,1},
+	  {0, 0, 1}
+	};
+
+	/* Parallel over cells; each cell writes only its own vector, and the
+	 * concatenation below replays them in cell-id order. */
+	std::vector<std::vector<std::pair<int,int> > > pairsOfCell(numCells);
+	DELTA_OMP_PARALLEL_FOR_IF(freeCount >= delta::core::parallel::kForkJoinGrain)
+	for(int c=0; c<numCells; c++)
+	{
+	  std::vector<std::pair<int,int> >& out = pairsOfCell[c];
+	  const int start = cellStart[c];
+	  const int end = cellStart[c + 1];
+
+	  for(int a=start; a<end; a++)
+	  {
+		const int ia = cellParticles[a];
+		for(int b=a+1; b<end; b++)
+		{
+		  const int ib = cellParticles[b];
+		  if(haloOverlap(_data.getParticle(ia), _data.getParticle(ib), skin))
+		  {
+			out.push_back(std::pair<int,int>(std::min(ia, ib), std::max(ia, ib)));
+		  }
+		}
+	  }
+
+	  for(int o=0; o<13; o++)
+	  {
+		const std::array<int,3> neighbour = {{
+		  cellKeys[c][0] + offsets[o][0],
+		  cellKeys[c][1] + offsets[o][1],
+		  cellKeys[c][2] + offsets[o][2]
+		}};
+		const int nc = findCell(neighbour);
+		if(nc < 0) {continue;}
+		for(int a=start; a<end; a++)
+		{
+		  const int ia = cellParticles[a];
+		  for(int b=cellStart[nc]; b<cellStart[nc + 1]; b++)
+		  {
+			const int ib = cellParticles[b];
+			if(haloOverlap(_data.getParticle(ia), _data.getParticle(ib), skin))
+			{
+			  out.push_back(std::pair<int,int>(std::min(ia, ib), std::max(ia, ib)));
+			}
+		  }
+		}
+	  }
+	}
+
+	size_t totalPairs = 0;
+	for(int c=0; c<numCells; c++) {totalPairs += pairsOfCell[c].size();}
+	cache.pairs.reserve(totalPairs + cache.pairs.size());
+	for(int c=0; c<numCells; c++)
+	{
+	  cache.pairs.insert(cache.pairs.end(), pairsOfCell[c].begin(), pairsOfCell[c].end());
+	}
+	std::sort(cache.pairs.begin(), cache.pairs.end());
+  }
+
+  /* Static obstacles vs free particles. Obstacles are paired only when the
+   * cache is built; each obstacle queries the free-particle bins over its
+   * bounding cell range (falling back to a full scan when that range covers
+   * more cells than the grid actually holds), then applies the exact reach
+   * predicate with skin. */
+  if(!obstacleParticles.empty())
+  {
+	std::vector<std::pair<int,int> > obstaclePairs;
+	const double gridCells = (double)(numCells > 0 ? numCells : 1);
+	for(std::size_t oi=0; oi<obstacleParticles.size(); oi++)
+	{
+	  const int obstacleIndex = obstacleParticles[oi];
+	  delta::core::data::ParticleRecord& obstacle = _data.getParticle(obstacleIndex);
+	  const iREAL reach = obstacle.getHaloDiameter() + maxHalo + skin;
+	  const iREAL queryReach = (reach > 0.0 ? reach : 0.0) * (1.0 + 1e-9);
+
+	  const double fx0 = std::floor((obstacle._centre[0] - queryReach) / cellSize);
+	  const double fy0 = std::floor((obstacle._centre[1] - queryReach) / cellSize);
+	  const double fz0 = std::floor((obstacle._centre[2] - queryReach) / cellSize);
+	  const double fx1 = std::floor((obstacle._centre[0] + queryReach) / cellSize);
+	  const double fy1 = std::floor((obstacle._centre[1] + queryReach) / cellSize);
+	  const double fz1 = std::floor((obstacle._centre[2] + queryReach) / cellSize);
+	  const double nx = fx1 - fx0 + 1.0;
+	  const double ny = fy1 - fy0 + 1.0;
+	  const double nz = fz1 - fz0 + 1.0;
+	  const double cellsInRange = nx * ny * nz;
+	  const double minInt = (double)std::numeric_limits<int>::min();
+	  const double maxInt = (double)std::numeric_limits<int>::max();
+
+	  const bool useBins =
+		numCells > 0 && std::isfinite(cellsInRange) &&
+		fx0 >= minInt && fx1 <= maxInt &&
+		fy0 >= minInt && fy1 <= maxInt &&
+		fz0 >= minInt && fz1 <= maxInt &&
+		cellsInRange <= 2.0 * gridCells;
+
+	  if(useBins)
+	  {
+		const int loX = (int)fx0, hiX = (int)fx1;
+		const int loY = (int)fy0, hiY = (int)fy1;
+		const int loZ = (int)fz0, hiZ = (int)fz1;
+		for(int x=loX; x<=hiX; x++)
+		for(int y=loY; y<=hiY; y++)
+		for(int z=loZ; z<=hiZ; z++)
+		{
+		  const std::array<int,3> k = {{x, y, z}};
+		  const int c = findCell(k);
+		  if(c < 0) {continue;}
+		  for(int b=cellStart[c]; b<cellStart[c + 1]; b++)
+		  {
+			const int j = cellParticles[b];
+			if(haloOverlap(obstacle, _data.getParticle(j), skin))
+			{
+			  obstaclePairs.push_back(std::pair<int,int>(obstacleIndex, j));
+			}
+		  }
+		}
+	  }
+	  else
+	  {
+		for(int p=0; p<freeCount; p++)
+		{
+		  const int j = freeParticles[p];
+		  if(haloOverlap(obstacle, _data.getParticle(j), skin))
+		  {
+			obstaclePairs.push_back(std::pair<int,int>(obstacleIndex, j));
+		  }
+		}
+	  }
+	}
+	std::sort(obstaclePairs.begin(), obstaclePairs.end());
+	cache.pairs.insert(cache.pairs.end(), obstaclePairs.begin(), obstaclePairs.end());
+  }
+}
+
 void delta::core::Engine::binnedCandidates(
 	std::vector<std::pair<int,int> >& candidates)
 {
   const int n = _data.getNumberOfParticles();
+  bool rebuild = !_candidateCache.valid ||
+		_candidateCache.particleCount != n ||
+		_candidateCache.obstacleCount != _data.getNumberOfObstacles();
 
-  iREAL maxHalo = 0.0;
-  for(int i=0; i<n; i++)
+  /* Reuse the cached pair list while no body has moved more than skin/2 from
+   * the snapshot (Euclidean, so relative displacement stays within skin). */
+  if(!rebuild)
   {
-	if(_data.getParticle(i).getIsObstacle()) {continue;}
-	iREAL halo = _data.getParticle(i).getHaloDiameter();
-	if(halo > maxHalo) {maxHalo = halo;}
-  }
-
-  // ponytail: one global cell size (2*max halo) keeps the 3x3x3 scan exact for
-  // any radius mix. A single outsized particle coarsens every cell and the
-  // scan degrades toward O(N^2); switch to per-bin half-extents or a
-  // hierarchical grid if that ever shows up in a profile.
-  iREAL cellSize = 2.0 * maxHalo;
-  if(!(cellSize > 0.0)) {cellSize = 1.0;}
-
-  std::map<std::array<int,3>, std::vector<int> > cells;
-  std::array<int,3> key;
-  for(int i=0; i<n; i++)
-  {
-	if(_data.getParticle(i).getIsObstacle()) {continue;}
-	const std::array<iREAL,3>& c = _data.getParticle(i)._centre;
-	key[0] = (int)std::floor(c[0]/cellSize);
-	key[1] = (int)std::floor(c[1]/cellSize);
-	key[2] = (int)std::floor(c[2]/cellSize);
-	cells[key].push_back(i);
-  }
-
-  // Scan in parallel over particles. Each thread appends only to its own
-  // particle's list, so concatenating those lists in particle order below
-  // reproduces the serial candidate sequence exactly, whatever the thread count
-  // or schedule. The cells are read-only here, so the map is shared.
-  const std::map<std::array<int,3>, std::vector<int> >& grid = cells;
-  std::vector<std::vector<std::pair<int,int> > > pairsOfParticle(n);
-
-  DELTA_OMP_PARALLEL_FOR_IF(_data.getNumberOfParticles() >= delta::core::parallel::kForkJoinGrain)
-  for(int i=0; i<n; i++)
-  {
-	if(_data.getParticle(i).getIsObstacle()) {continue;}
-	const std::array<iREAL,3>& c = _data.getParticle(i)._centre;
-	int bx = (int)std::floor(c[0]/cellSize);
-	int by = (int)std::floor(c[1]/cellSize);
-	int bz = (int)std::floor(c[2]/cellSize);
-	std::vector<std::pair<int,int> >& out = pairsOfParticle[i];
-
-	for(int dx=-1; dx<=1; dx++)
-	for(int dy=-1; dy<=1; dy++)
-	for(int dz=-1; dz<=1; dz++)
+	const iREAL halfSkin = 0.5 * _candidateCache.skin;
+	const iREAL limit2 = halfSkin * halfSkin;
+	const std::vector<std::array<iREAL,3> >& build = _candidateCache.buildCentres;
+	for(int i=0; i<n; i++)
 	{
-	  const std::array<int,3> cell = {bx+dx, by+dy, bz+dz};
-	  std::map<std::array<int,3>, std::vector<int> >::const_iterator it = grid.find(cell);
-	  if(it == grid.end()) {continue;}
-	  for(unsigned q=0; q<it->second.size(); q++)
-	  {
-		int j = it->second[q];
-		if(j > i) {out.push_back(std::pair<int,int>(i, j));}
-	  }
+	  const std::array<iREAL,3>& c = _data.getParticle(i)._centre;
+	  const iREAL dx = c[0] - build[i][0];
+	  const iREAL dy = c[1] - build[i][1];
+	  const iREAL dz = c[2] - build[i][2];
+	  if(dx*dx + dy*dy + dz*dz > limit2) {rebuild = true; break;}
 	}
   }
 
-  for(int i=0; i<n; i++)
+  if(rebuild) {rebuildCandidateCache();}
+
+  const std::vector<std::pair<int,int> >& cached = _candidateCache.pairs;
+  const std::size_t m = cached.size();
+  if(m == 0) {return;}
+
+  /* Filter the cached pairs against the current halo reach. The flag array and
+   * serial compact keep the candidate order cache order at every thread count. */
+  std::vector<unsigned char> keep(m, 0);
+  DELTA_OMP_PARALLEL_FOR_IF(m >= delta::core::parallel::kForkJoinGrain)
+  for(std::size_t p=0; p<m; p++)
   {
-	candidates.insert(candidates.end(), pairsOfParticle[i].begin(), pairsOfParticle[i].end());
+	keep[p] = haloOverlap(
+	  _data.getParticle(cached[p].first),
+	  _data.getParticle(cached[p].second),
+	  0.0) ? 1 : 0;
   }
 
-  //Static obstacles vs free particles: their halo sphere contains every
-  //particle that can reach any of their triangles.
-  for(int i=0; i<n; i++)
+  candidates.reserve(candidates.size() + m);
+  for(std::size_t p=0; p<m; p++)
   {
-	delta::core::data::ParticleRecord& obstacle = _data.getParticle(i);
-	if(!obstacle.getIsObstacle()) {continue;}
-
-	for(int j=0; j<n; j++)
-	{
-	  delta::core::data::ParticleRecord& particle = _data.getParticle(j);
-	  if(particle.getIsObstacle()) {continue;}
-
-	  if(delta::contact::detection::isSphereOverlayInContact(
-		obstacle._centre[0], obstacle._centre[1], obstacle._centre[2], obstacle.getHaloDiameter(),
-		particle._centre[0], particle._centre[1], particle._centre[2], particle.getHaloDiameter()))
-	  {
-		candidates.push_back(std::pair<int,int>(i, j));
-	  }
-	}
+	if(keep[p]) {candidates.push_back(cached[p]);}
   }
 }
 
