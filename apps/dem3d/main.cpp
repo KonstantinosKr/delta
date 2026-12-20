@@ -28,7 +28,7 @@ static void printUsage(const char* program)
 		  << "  --backend serial|amrex   engine to run (default serial)\n"
 		  << "  --mode nogrid|regular|adaptive|reluctant\n"
 		  << "                           AMReX broadphase grid (default nogrid; amrex only)\n"
-		  << "  --collision-model sphere|convex|bruteforce|penalty|hybrid|hybridbatches\n"
+		  << "  --collision-model sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybridbatches\n"
 		  << "                           contact model (default sphere; amrex: sphere only)\n"
 		  << "  --dt-source fixed|grid  fixed meta.dt or chapter-7 controller (default fixed)\n"
 		  << "  --scenario auto|diagonal|two-particles-crash-diagonal\n"
@@ -203,6 +203,11 @@ int main(int argc, const char *argv[]) {
 	{
 		modelScheme = delta::core::data::Meta::CollisionModel::Penalty;
 	}
+	else if(collisionModelName == "penalty-boundary-aware" ||
+	        collisionModelName == "penaltyboundaryaware")
+	{
+		modelScheme = delta::core::data::Meta::CollisionModel::PenaltyBoundaryAware;
+	}
 	else if(collisionModelName == "hybrid")
 	{
 		modelScheme = delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs;
@@ -214,7 +219,7 @@ int main(int argc, const char *argv[]) {
 	else
 	{
 		std::cerr << "unknown --collision-model '" << collisionModelName
-				  << "' (sphere|convex|bruteforce|penalty|hybrid|hybridbatches)" << std::endl;
+				  << "' (sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybridbatches)" << std::endl;
 		return 2;
 	}
 	if(backendName == "amrex" && modelScheme != delta::core::data::Meta::CollisionModel::Sphere)

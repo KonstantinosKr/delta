@@ -95,6 +95,13 @@ void delta::core::io::HumanInterface::setCollisionScheme(std::string collisionMo
 	_collisionModel = delta::core::data::Meta::CollisionModel::Penalty;
     if(collisionModelID=="sphere-penalty") {_overlapPreCheck = true;}
   }
+  else if((collisionModelID=="penalty-boundary-aware") ||
+          (collisionModelID=="penaltyboundaryaware") ||
+          (collisionModelID=="sphere-penalty-boundary-aware"))
+  {
+	_collisionModel = delta::core::data::Meta::CollisionModel::PenaltyBoundaryAware;
+    if(collisionModelID=="sphere-penalty-boundary-aware") {_overlapPreCheck = true;}
+  }
   //penalty iterations histogram
   //penalty fail rate - maybe no need for this one
   else if (collisionModelID=="penalty-stat") {
@@ -156,7 +163,7 @@ void delta::core::io::HumanInterface::printManualDefault()
     << "steps		    		time steps" << std::endl
     << "step-size           triggers static step size" << std::endl
     << "plot                see plot variants below" << std::endl
-    << "collision-model     choose: sphere, bf, penalty, hybrid-on-triangle-pairs, hybrid-on-batches, convex, gjk, add sphere- for sphere check" << std::endl
+    << "collision-model     choose: sphere, bf, penalty, penalty-boundary-aware, hybrid-on-triangle-pairs, hybrid-on-batches, convex, gjk, add sphere- for sphere check" << std::endl
     << "mesh-density        triangles used to represent one particle" << std::endl
     << std::endl << std::endl << std::endl << std::endl
     << "Usage: ./delta-xxx scenario(string) steps(int) step-size(int) plot(string) collision-model(string) mesh-density(int)" << std::endl  << std::endl
@@ -179,7 +186,7 @@ void printManualPeano()
 	  << " grid-type           which grid type to use. See list below for valid configurations " << std::endl
 	  << " step-size           negative value trigger adaptive step size with a positive initial step size | positive value triggers static step size" << std::endl
 	  << " plot                see plot variants below" << std::endl
-	  << " collision-model     choose from none, sphere, bf, penalty, hybrid-on-triangle-pairs, hybrid-on-batches, gjk, add sphere- for sphere check" << std::endl
+	  << " collision-model     choose from none, sphere, bf, penalty, penalty-boundary-aware, hybrid-on-triangle-pairs, hybrid-on-batches, gjk, add sphere- for sphere check" << std::endl
 	  << " max-step-size       adaptive max step" << std::endl
 	  << " triangles-per-particle    triangles used to represent one particle" << std::endl
 	  << std::endl << std::endl << std::endl << std::endl
