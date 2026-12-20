@@ -27,6 +27,7 @@ namespace delta {
 					Sphere,
 					BruteForce,
 					Penalty,
+					PenaltyBoundaryAware,
 					PenaltyStat,
 					PenaltyTune,
 					HybridOnTrianglePairs,

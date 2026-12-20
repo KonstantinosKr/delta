@@ -28,6 +28,7 @@
 #include "core/Parallel.h"
 #include "dim3/contact/detection/convexity.h"
 #include "dim3/contact/detection/hardennormal.h"
+#include "dim3/contact/detection/penalty_boundary_aware.h"
 
 #include <algorithm>
 #include <array>
@@ -1069,6 +1070,26 @@ void delta::core::Engine::evaluateCandidates(
 			case CollisionModel::Penalty:
 
 			newContactPoints = delta::contact::detection::penalty(
+						particleA._xCoordinates.data(),
+						particleA._yCoordinates.data(),
+						particleA._zCoordinates.data(),
+						particleA.getNumberOfTriangles(),
+						particleA.getEpsilon(),
+						particleA.getIsFriction(),
+						particleA.getGlobalParticleID(),
+
+						particleB._xCoordinates.data(),
+						particleB._yCoordinates.data(),
+						particleB._zCoordinates.data(),
+						particleB.getNumberOfTriangles(),
+						particleB.getEpsilon(),
+						particleB.getIsFriction(),
+						particleB.getGlobalParticleID());
+
+			break;
+			case CollisionModel::PenaltyBoundaryAware:
+
+			newContactPoints = delta::contact::detection::penaltyBoundaryAware(
 						particleA._xCoordinates.data(),
 						particleA._yCoordinates.data(),
 						particleA._zCoordinates.data(),
