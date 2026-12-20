@@ -210,6 +210,10 @@ add_executable(delta_convex_engine_test "${PROJECT_SOURCE_DIR}/tests/convex_engi
 target_link_libraries(delta_convex_engine_test PRIVATE delta3d_core)
 add_test(NAME convex_engine COMMAND delta_convex_engine_test)
 
+add_executable(delta_penalty_boundary_aware_test "${PROJECT_SOURCE_DIR}/tests/penalty_boundary_aware_test.cpp")
+target_link_libraries(delta_penalty_boundary_aware_test PRIVATE delta3d_core)
+add_test(NAME penalty_boundary_aware COMMAND delta_penalty_boundary_aware_test)
+
 # Latent-bug regression guards.
 add_executable(delta_regression_test "${PROJECT_SOURCE_DIR}/tests/regression_test.cpp")
 target_link_libraries(delta_regression_test PRIVATE delta3d_core)
