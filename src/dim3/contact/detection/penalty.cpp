@@ -27,6 +27,8 @@
 
 #include <memory>
 #include "core/Parallel.h"
+#include "dim3/contact/detection/bf.h"
+#include "dim3/contact/detection/coplanar.h"
 #include "dim3/contact/detection/hardennormal.h"
 
 namespace {
@@ -156,6 +158,19 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penaltyStat
 
       _numberOfNewtonIterations[numberOfNewtonIterationsRequired]++;
 
+      /* Max iterations signals a fallback (coplanar/degenerate/near-zero or
+       * non-convergence); use brute force so the reported contact is exact. */
+      if (numberOfNewtonIterationsRequired == MaxNumberOfNewtonIterations)
+      {
+        bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
+					yCoordinatesOfPointsOfGeometryA+(iA),
+					zCoordinatesOfPointsOfGeometryA+(iA),
+					xCoordinatesOfPointsOfGeometryB+(iB),
+					yCoordinatesOfPointsOfGeometryB+(iB),
+					zCoordinatesOfPointsOfGeometryB+(iB),
+					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
+      }
+
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
@@ -243,10 +258,23 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
 
+    // Failed pairs (including coplanar ones) use brute force, so penalty()
+    // returns the exact closest points instead of the Newton guess.
     int penaltyFails = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (failed[iB]) penaltyFails++;
+      if (failed[iB])
+      {
+        penaltyFails++;
+        bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
+					yCoordinatesOfPointsOfGeometryA+(iA),
+					zCoordinatesOfPointsOfGeometryA+(iA),
+					xCoordinatesOfPointsOfGeometryB+(iB),
+					yCoordinatesOfPointsOfGeometryB+(iB),
+					zCoordinatesOfPointsOfGeometryB+(iB),
+					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
+        d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
+      }
     }
     if (penaltyFails > 0)
     {
@@ -301,11 +329,13 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
  * of the two triangles. Near-zero fallback is an additional failure condition:
  * the routine also reports failed == true for degenerate triangles (zero area
  * or sin(angle at vertex 0) <= 1e-12, whose barycentric parameters are not
- * identifiable) and when the closest points are at roundoff-level separation
+ * identifiable), coplanar triangle pairs (unit normals parallel and plane
+ * offset <= 1e-6 * mean edge length, where the closest point is not unique),
+ * and when the closest points are at roundoff-level separation
  * (distance^2 <= 1e-24 * s2), because the hybrid reruns brute force for those
  * so touching contacts stay bit-identical. Index MaxNumberOfNewtonIterations
  * of the iteration statistics means either the certificate was never reached
- * (non-convergence) or the near-zero/degenerate fallback fired; that bucket
+ * (non-convergence) or one of the fallback conditions fired; that bucket
  * conflates both causes.
  *
  * @author Konstantinos Krestenitis
@@ -421,6 +451,18 @@ extern void delta::contact::detection::penaltySolver(
      zPB = zCoordinatesOfTriangleB[0];
      failed = true;
      return;
+   }
+   {
+     const iREAL A0[3] = {xCoordinatesOfTriangleA[0], yCoordinatesOfTriangleA[0], zCoordinatesOfTriangleA[0]};
+     const iREAL B0[3] = {xCoordinatesOfTriangleB[0], yCoordinatesOfTriangleB[0], zCoordinatesOfTriangleB[0]};
+     if (coplanar::isCoplanar(BA, CA, ED, FD, A0, B0, s2))
+     {
+       /* Coplanar faces: Newton has no unique minimiser, fall back to bf. */
+       xPA = A0[0]; yPA = A0[1]; zPA = A0[2];
+       xPB = B0[0]; yPB = B0[1]; zPB = B0[2];
+       failed = true;
+       return;
+     }
    }
    const iREAL r = 1E10 * s2;
    const iREAL delta = 1E-6 * s2;
@@ -603,6 +645,16 @@ void delta::contact::detection::penaltySolver(
     yPB = yCoordinatesOfTriangleB[0];
     zPB = zCoordinatesOfTriangleB[0];
     return;
+  }
+  {
+    const iREAL A0[3] = {xCoordinatesOfTriangleA[0], yCoordinatesOfTriangleA[0], zCoordinatesOfTriangleA[0]};
+    const iREAL B0[3] = {xCoordinatesOfTriangleB[0], yCoordinatesOfTriangleB[0], zCoordinatesOfTriangleB[0]};
+    if (coplanar::isCoplanar(BA, CA, ED, FD, A0, B0, s2))
+    {
+      xPA = A0[0]; yPA = A0[1]; zPA = A0[2];
+      xPB = B0[0]; yPB = B0[1]; zPB = B0[2];
+      return;
+    }
   }
   const iREAL r = 1E10 * s2;
   const iREAL delta = 1E-6 * s2;
@@ -851,16 +903,36 @@ void delta::contact::detection::penaltySolverBlock(
     const v2di degB = (~posB) | (posB & (v2dot3(NB,NB) <= degTol));
 
     const v2di valid = (s2 > zero) & (s2 == s2) & ~degA & ~degB;
+
+    /* Vectorised coplanar test; see coplanar.h for the scalar version. */
+    const v2df lenNA = v2sqrt(v2dot3(NA, NA));
+    const v2df lenNB = v2sqrt(v2dot3(NB, NB));
+    const v2df nA[3] = {NA[0]/lenNA, NA[1]/lenNA, NA[2]/lenNA};
+    const v2df nB[3] = {NB[0]/lenNB, NB[1]/lenNB, NB[2]/lenNB};
+    const v2df nC[3] = {nA[1]*nB[2]-nA[2]*nB[1],
+                        nA[2]*nB[0]-nA[0]*nB[2],
+                        nA[0]*nB[1]-nA[1]*nB[0]};
+    const v2df parTol2 = v2splat(coplanar::kNormalParallelTol *
+                                 coplanar::kNormalParallelTol);
+    const v2df offTol2 = v2splat(coplanar::kPlaneOffsetTol *
+                                 coplanar::kPlaneOffsetTol);
+    const v2df planeOffset = (B0x - A0x) * nA[0] + (B0y - A0y) * nA[1] +
+                             (B0z - A0z) * nA[2];
+    const v2di coplanarMask = valid & (v2dot3(nC, nC) <= parTol2) &
+                              (planeOffset * planeOffset <= offTol2 * s2);
+    const v2di solveValid = valid & ~coplanarMask;
     const v2df r = rhoK * s2;
     const v2df delta = deltaK * s2;
     const v2df tol = tolK * s2;
 
     v2df x[4] = {init, init, init, init};
-    v2di running = valid;
+    v2di running = solveValid;
     v2di converged = v2false();
 
+    bool anySolve = false;
+    for (int l = 0; l < kSimdLanes; ++l) anySolve = anySolve | (solveValid[l] != 0);
     #pragma GCC unroll 9
-    for (int i = 0; i <= MaxNumberOfNewtonIterations; ++i)
+    for (int i = 0; i <= MaxNumberOfNewtonIterations && anySolve; ++i)
     {
       v2df dx[4], a[16], SUBXY[3], bv[4], dh[8], mx[6], g[4];
       v2df tmp1, tmp2, tmp3, tmp4, tmp5, tmp6;
@@ -947,13 +1019,13 @@ void delta::contact::detection::penaltySolverBlock(
     const v2df ddx = axPA - axPB, ddy = ayPA - ayPB, ddz = azPA - azPB;
     const v2di nearZero = (ddx*ddx + ddy*ddy + ddz*ddz <=
                            v2splat(1e-24) * s2);
-    const v2di failMask = (~(valid & converged)) | nearZero;
-    const v2df oPAx = v2sel(valid, axPA, A0x);
-    const v2df oPAy = v2sel(valid, ayPA, A0y);
-    const v2df oPAz = v2sel(valid, azPA, A0z);
-    const v2df oPBx = v2sel(valid, axPB, B0x);
-    const v2df oPBy = v2sel(valid, ayPB, B0y);
-    const v2df oPBz = v2sel(valid, azPB, B0z);
+    const v2di failMask = (~(solveValid & converged)) | nearZero;
+    const v2df oPAx = v2sel(solveValid, axPA, A0x);
+    const v2df oPAy = v2sel(solveValid, ayPA, A0y);
+    const v2df oPAz = v2sel(solveValid, azPA, A0z);
+    const v2df oPBx = v2sel(solveValid, axPB, B0x);
+    const v2df oPBy = v2sel(solveValid, ayPB, B0y);
+    const v2df oPBz = v2sel(solveValid, azPB, B0z);
     for (int l = 0; l < kSimdLanes; ++l)
     {
       const int idx = (b + l) * 3;

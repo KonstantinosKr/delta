@@ -289,6 +289,8 @@ static void testParallelAndCoplanar()
     const iREAL eps = 0.03;
     Contacts bfC = runBF(A, B, eps, eps);
     Contacts hyC = runHybrid(A, B, eps, eps);
+    Contacts hbC = runHybridBatch(A, B, eps, eps);
+    Contacts penC = runPenalty(A, B, eps, eps);
     CHECK(bfC.size() == 1u);
     CHECK(hyC.size() == 1u);
     if (bfC.size() == 1u)
@@ -299,6 +301,8 @@ static void testParallelAndCoplanar()
       CHECK_NEAR(bfC[0].normal[2], 1.0, 1e-12);
     }
     checkSameDistanceAndNormal(bfC, hyC, "parallel faces");
+    checkSameDistanceAndNormal(bfC, hbC, "parallel faces per-batch");
+    checkSameDistanceAndNormal(bfC, penC, "parallel faces penalty");
   }
 
   /* Coplanar identical triangles: distance zero, winding normal is valid. */
@@ -322,6 +326,116 @@ static void testParallelAndCoplanar()
     checkSameFull(bfC, hyC, "coplanar overlap");
     CHECK(getPenaltyFails() == 1);
     CHECK(getBatchFails() == 1);
+  }
+}
+
+static void testCoplanarFastPath()
+{
+  /* Coplanar but disjoint: the same plane still forces the bf fallback. */
+  {
+    Soup A, B;
+    addTri(A, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+    addTri(B, 2.02, 0, 0, 4.02, 0, 0, 2.02, 2, 0);
+    const iREAL eps = 0.03;
+
+    cleanHybridStatistics();
+    cleanPenaltyStatistics();
+    Contacts bfC = runBF(A, B, eps, eps);
+    Contacts hyC = runHybrid(A, B, eps, eps);
+    CHECK(bfC.size() == 1u);
+    if (bfC.size() == 1u)
+    {
+      CHECK_NEAR(bfC[0].getDistance(), 0.02, 1e-12);
+      CHECK(bfC[0].depth == 0.0);
+      checkUnitNormal(bfC[0]);
+      CHECK_NEAR(bfC[0].normal[0], -1.0, 1e-12);
+    }
+    checkSameFull(bfC, hyC, "coplanar separated hybrid");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    cleanHybridStatistics();
+    Contacts hbC = runHybridBatch(A, B, eps, eps);
+    checkSameFull(bfC, hbC, "coplanar separated per-batch");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    Contacts penC = runPenalty(A, B, eps, eps);
+    checkSameFull(bfC, penC, "coplanar separated penalty");
+
+    cleanPenaltyStatistics();
+    Contacts statC = penaltyStat(A.x.data(), A.y.data(), A.z.data(), A.triangles(),
+                                 eps, true, 1, B.x.data(), B.y.data(), B.z.data(),
+                                 B.triangles(), eps, true, 2);
+    checkSameFull(bfC, statC, "coplanar separated penaltyStat");
+    std::vector<int> iterations = getPenaltyIterationStatistics();
+    CHECK(iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1));
+    if (iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1))
+      CHECK(iterations[MaxNumberOfNewtonIterations] == 1);
+  }
+
+  /* Opposite winding on the same plane: |nA x nB| is unchanged. */
+  {
+    Soup A, B;
+    addTri(A, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+    addTri(B, 0, 0, 0, 0, 2, 0, 2, 0, 0);
+    const iREAL eps = 0.01;
+
+    cleanHybridStatistics();
+    Contacts bfC = runBF(A, B, eps, eps);
+    Contacts hyC = runHybrid(A, B, eps, eps);
+    CHECK(bfC.size() == 1u);
+    if (bfC.size() == 1u)
+    {
+      CHECK_NEAR(bfC[0].getDistance(), 0.0, 1e-12);
+      CHECK(bfC[0].depth == 0.0);
+      checkUnitNormal(bfC[0]);
+      CHECK_NEAR(bfC[0].normal[2], 1.0, 1e-12);   /* A winding, B -> A */
+    }
+    checkSameFull(bfC, hyC, "opposite-winding coplanar hybrid");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    cleanHybridStatistics();
+    Contacts hbC = runHybridBatch(A, B, eps, eps);
+    checkSameFull(bfC, hbC, "opposite-winding coplanar per-batch");
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    Contacts penC = runPenalty(A, B, eps, eps);
+    checkSameFull(bfC, penC, "opposite-winding coplanar penalty");
+  }
+
+  /* Coplanar detection is scale-relative across spanning decades. */
+  const iREAL scales[3] = {1.0, 1.0e-3, 1.0e-8};
+  for (int si = 0; si < 3; ++si)
+  {
+    const iREAL s = scales[si];
+    const iREAL eps = 0.03 * s;
+    char label[96];
+
+    Soup A, B;
+    addTri(A, 0, 0, 0, 2*s, 0, 0, 0, 2*s, 0);
+    addTri(B, 2.02*s, 0, 0, 4.02*s, 0, 0, 2.02*s, 2*s, 0);
+    std::snprintf(label, sizeof label, "coplanar separated scale s=%g", s);
+
+    cleanHybridStatistics();
+    Contacts bfC = runBF(A, B, eps, eps);
+    Contacts hyC = runHybrid(A, B, eps, eps);
+    CHECK(bfC.size() == 1u);
+    if (bfC.size() == 1u)
+    {
+      CHECK_NEAR(bfC[0].getDistance(), 0.02*s, 1e-12*s);
+      CHECK(bfC[0].depth == 0.0);
+      checkUnitNormal(bfC[0]);
+      CHECK_NEAR(bfC[0].normal[0], -1.0, 1e-9);
+    }
+    checkSameFull(bfC, hyC, label);
+    CHECK(getPenaltyFails() == 1);
+    CHECK(getBatchFails() == 1);
+
+    Contacts penC = runPenalty(A, B, eps, eps);
+    checkSameFull(bfC, penC, label);
   }
 }
 
@@ -549,6 +663,7 @@ int main()
   testVertexFace();
   testEdgeEdge();
   testParallelAndCoplanar();
+  testCoplanarFastPath();
   testTouching();
   testDegenerateAndFallbackStats();
   testRoundedCollinearFallback();
