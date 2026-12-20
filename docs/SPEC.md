@@ -131,6 +131,16 @@ available at this layer.
 Bounding-sphere filter before any triangle work (7.2: halos are an explicit
 pre-check): reject when `|c_b - c_a| > halo_a + halo_b + margin`.
 
+**Coplanar fast path and penalty boundary-aware (current).** The plain penalty
+and hybrid wrappers pre-detect coplanar triangle pairs with a scale-relative
+normal/plane-offset test; coplanar pairs are flagged before Newton and use
+`bfSolver` (so coplanar walls avoid wasted penalty iterations and return exact
+brute-force contacts). `CollisionModel::PenaltyBoundaryAware` is a separate
+model: it uses interior penalty only when certified and strictly interior, and
+otherwise solves exact vertex-face/edge-edge features plus a 2D coplanar/
+parallel-face projection. See `docs/penalty-boundary-aware.pdf` for the full
+mathematics and comparison.
+
 **Convex / non-convex paths (current engine).** `CollisionModel::Convex`
 classifies mesh bodies at load (`classifyConvexMesh`: closed connected manifold,
 consistent half-edge winding, supporting face planes, `hullVertices`). Convex

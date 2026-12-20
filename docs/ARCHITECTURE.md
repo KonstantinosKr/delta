@@ -245,7 +245,8 @@ scenario loads `input/dim3/hopper.mbfcp` if present.
 |---|---|---|
 | `Sphere` | `sphere()`, `sphereWithBarrierAB/BA` | analytic sphere-sphere / sphere-triangle; default in app |
 | `BruteForce` | `bf()` | 6 point-to-triangle + 9 segment-to-segment evaluations per triangle pair |
-| `Penalty` | `penalty()` | Algorithm 5 Newton penalty solver, fallback stats |
+| `Penalty` | `penalty()` | Algorithm 5 Newton penalty solver (SIMD block); coplanar pairs are pre-flagged and fall back to `bfSolver`, failed pairs also rerun brute force |
+| `PenaltyBoundaryAware` | `penalty_boundary_aware.*` | separate model: interior penalty only when certified/interior; otherwise exact 6 vertex-face + 9 edge-edge + 2D coplanar/parallel-face solver |
 | `HybridOnTrianglePairs` | `hybridWithPerTriangleFallBack()` | penalty first, per failing triangle pair falls back to `bfSolver`; bit-identical to brute force |
 | `HybridOnBatches` | `hybridWithPerBatchFallBack()` | same hybrid structure, batch-labelled |
 | `Convex` | `convex_narrowphase.*`, `TriBvh`, `ObstacleBvh` | new convex/non-convex path (see below) |
@@ -293,6 +294,14 @@ The triangle-triangle `contactpoint` constructor sets `depth = 0` (contact-only
 policy): closest-point distance cannot measure signed penetration for triangle
 soup; overlap forces come from the dashpot while approaching. Sphere contacts
 use real overlap `max(0, −gap)`, convex contacts use EPA depth.
+
+**Penalty boundary-aware (`CollisionModel::PenaltyBoundaryAware`).** Separate
+from the plain penalty kernel: if the interior penalty solve certifies a
+strictly interior separated solution, use it; otherwise solve exact boundary
+features (6 vertex-face + 9 edge-edge, deterministic tie order mirroring `bf`)
+plus a 2D orthonormal-projection solver for coplanar/parallel faces. Triangle
+contacts still use zero depth; see `docs/penalty-boundary-aware.pdf` for the
+math and comparison with plain penalty.
 
 ### Convex / non-convex path (`CollisionModel::Convex`)
 
