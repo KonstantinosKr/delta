@@ -20,6 +20,7 @@ find_package(AMReX CONFIG QUIET)
 # failing. -DDELTA_USE_AMREX=OFF still forces the serial build.
 option(DELTA_USE_AMREX "Build the AMReX-backed backend" ${AMReX_FOUND})
 option(DELTA_BUILD_AMREX_CONTACT "Build the thesis reference implementation in tests/thesis" OFF)
+option(DELTA_ENABLE_AVX2 "Compile the penalty block solver with AVX2 (4-wide, requires AVX2 CPU)" OFF)
 
 if(DELTA_USE_AMREX)
   # AMReX headers need C++17 and its particle machinery needs C++20.
@@ -72,6 +73,10 @@ target_compile_definitions(delta3d_core PUBLIC iREAL=double byteAlignment=32)
 #binaries run from any cwd instead of only from build/.
 target_compile_definitions(delta3d_core PUBLIC DELTA_INPUT_DIR="${PROJECT_SOURCE_DIR}/input/dim3")
 target_include_directories(delta3d_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
+if(DELTA_ENABLE_AVX2)
+  set_source_files_properties("${PROJECT_SOURCE_DIR}/src/dim3/contact/detection/penalty.cpp"
+    PROPERTIES COMPILE_OPTIONS "-mavx2" COMPILE_DEFINITIONS "DELTA_ENABLE_AVX2=1")
+endif()
 
 if(VTK_FOUND)
   target_compile_definitions(delta3d_core PUBLIC DELTA_HAVE_VTK)
@@ -249,6 +254,11 @@ add_test(NAME parallel COMMAND delta_parallel_test)
 # by hand (tools/bench/parallel_bench.cpp).
 add_executable(parallel_bench "${PROJECT_SOURCE_DIR}/tools/bench/parallel_bench.cpp")
 target_link_libraries(parallel_bench PRIVATE delta3d_core)
+
+# Solver-only comparison (bfSolver vs penaltySolver) and Newton-iteration
+# histogram on identical pair sets. Not a test: run by hand.
+add_executable(solver_bench "${PROJECT_SOURCE_DIR}/tools/bench/solver_bench.cpp")
+target_link_libraries(solver_bench PRIVATE delta3d_core)
 
 # Dumps the funnel scenario for the report figures and the video
 # (tools/report/README.md). Not a test: run it by hand when regenerating

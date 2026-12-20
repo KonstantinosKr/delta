@@ -133,18 +133,17 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
     iREAL* d = threadScratch.d.data();
     bool* failed = threadScratch.failed.get();
 
-    DELTA_OMP_SIMD
+    penaltySolverBlock(xCoordinatesOfPointsOfGeometryA+(iA),
+                       yCoordinatesOfPointsOfGeometryA+(iA),
+                       zCoordinatesOfPointsOfGeometryA+(iA),
+                       xCoordinatesOfPointsOfGeometryB,
+                       yCoordinatesOfPointsOfGeometryB,
+                       zCoordinatesOfPointsOfGeometryB,
+                       numberOfTrianglesB / 3,
+                       xPA, yPA, zPA, xPB, yPB, zPB, failed);
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-	  penaltySolver(xCoordinatesOfPointsOfGeometryA+(iA),
-					yCoordinatesOfPointsOfGeometryA+(iA),
-					zCoordinatesOfPointsOfGeometryA+(iA),
-					xCoordinatesOfPointsOfGeometryB+(iB),
-					yCoordinatesOfPointsOfGeometryB+(iB),
-					zCoordinatesOfPointsOfGeometryB+(iB),
-					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB], MaxErrorOfPenalty, failed[iB]);
-
-	  d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
+      d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
     // Per triangle pair fallback: only failed pairs rerun with bf, so a
@@ -274,18 +273,17 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
     #if defined(__INTEL_COMPILER)
       #pragma forceinline recursive
     #endif
-    DELTA_OMP_SIMD
+    penaltySolverBlock(xCoordinatesOfPointsOfGeometryA+(iA),
+                       yCoordinatesOfPointsOfGeometryA+(iA),
+                       zCoordinatesOfPointsOfGeometryA+(iA),
+                       xCoordinatesOfPointsOfGeometryB,
+                       yCoordinatesOfPointsOfGeometryB,
+                       zCoordinatesOfPointsOfGeometryB,
+                       numberOfTrianglesB / 3,
+                       xPA, yPA, zPA, xPB, yPB, zPB, failed);
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-        penaltySolver(	xCoordinatesOfPointsOfGeometryA+(iA),
-						yCoordinatesOfPointsOfGeometryA+(iA),
-						zCoordinatesOfPointsOfGeometryA+(iA),
-						xCoordinatesOfPointsOfGeometryB+(iB),
-						yCoordinatesOfPointsOfGeometryB+(iB),
-						zCoordinatesOfPointsOfGeometryB+(iB),
-						xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB], MaxErrorOfPenaltyMethod, failed[iB]);
-
-        d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
+      d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
     int counter=0;
@@ -389,18 +387,17 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
     iREAL* d = threadScratch.d.data();
     bool* failed = threadScratch.failed.get();
 
-    DELTA_OMP_SIMD
+    penaltySolverBlock(xCoordinatesOfPointsOfGeometryA+(iA),
+                       yCoordinatesOfPointsOfGeometryA+(iA),
+                       zCoordinatesOfPointsOfGeometryA+(iA),
+                       xCoordinatesOfPointsOfGeometryB,
+                       yCoordinatesOfPointsOfGeometryB,
+                       zCoordinatesOfPointsOfGeometryB,
+                       numberOfTrianglesB / 3,
+                       xPA, yPA, zPA, xPB, yPB, zPB, failed);
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-        penaltySolver(	xCoordinatesOfPointsOfGeometryA+(iA),
-						yCoordinatesOfPointsOfGeometryA+(iA),
-						zCoordinatesOfPointsOfGeometryA+(iA),
-						xCoordinatesOfPointsOfGeometryB+(iB),
-						yCoordinatesOfPointsOfGeometryB+(iB),
-						zCoordinatesOfPointsOfGeometryB+(iB),
-						xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB], MaxErrorOfPenalty, failed[iB]);
-
-        d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
+      d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
     // Per triangle pair fallback: only failed pairs rerun with bf, so a
@@ -530,18 +527,17 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
     #if defined(__INTEL_COMPILER)
       #pragma forceinline recursive
     #endif
-    DELTA_OMP_SIMD
+    penaltySolverBlock(xCoordinatesOfPointsOfGeometryA+(iA),
+                       yCoordinatesOfPointsOfGeometryA+(iA),
+                       zCoordinatesOfPointsOfGeometryA+(iA),
+                       xCoordinatesOfPointsOfGeometryB,
+                       yCoordinatesOfPointsOfGeometryB,
+                       zCoordinatesOfPointsOfGeometryB,
+                       numberOfTrianglesB / 3,
+                       xPA, yPA, zPA, xPB, yPB, zPB, failed);
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-        penaltySolver(	xCoordinatesOfPointsOfGeometryA+(iA),
-						yCoordinatesOfPointsOfGeometryA+(iA),
-						zCoordinatesOfPointsOfGeometryA+(iA),
-						xCoordinatesOfPointsOfGeometryB+(iB),
-						yCoordinatesOfPointsOfGeometryB+(iB),
-						zCoordinatesOfPointsOfGeometryB+(iB),
-						xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB], MaxErrorOfPenaltyMethod, failed[iB]);
-
-        d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
+      d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
 
     int counter=0;

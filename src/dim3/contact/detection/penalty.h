@@ -92,6 +92,22 @@ namespace delta {
 	  /* Same lane layout as bfSolver: the call sites keep A fixed for the whole
 	   * inner loop and walk B in stride-3 triangles. Only the B pointers are
 	   * linear. */
+	  void penaltySolverBlock(
+		const iREAL   *xCoordinatesOfTriangleA,
+		const iREAL   *yCoordinatesOfTriangleA,
+		const iREAL   *zCoordinatesOfTriangleA,
+		const iREAL   *xCoordinatesOfTriangleB,
+		const iREAL   *yCoordinatesOfTriangleB,
+		const iREAL   *zCoordinatesOfTriangleB,
+		int            numberOfTrianglesB,
+		iREAL*         xPA,
+		iREAL*         yPA,
+		iREAL*         zPA,
+		iREAL*         xPB,
+		iREAL*         yPB,
+		iREAL*         zPB,
+		bool*          failed);
+
 	  #pragma omp declare simd linear(xCoordinatesOfTriangleB:3) linear(yCoordinatesOfTriangleB:3) linear(zCoordinatesOfTriangleB:3) notinbranch
 	  extern void penaltySolver(
 		const iREAL   *xCoordinatesOfTriangleA,
