@@ -181,7 +181,7 @@ parallelize internally); the CSV now records `threads=16` for them.
 
 - **Newton cap 8 → 4 for hybrid** (`penaltySolverBlock` takes
   `maxNewtonIterations`; hybrid passes 4). Toll reduction on walls
-  (wrapper 362→343 ms in the `132550` experiment). Pairs that would converge
+  (wrapper 363→343 ms in the `132550` experiment). Pairs that would converge
   at 5–8 iterations now take the exact bruteforce path. Marginal but
   positive on AVX2.
 - **Coplanar-check hoisting** (analysed, not implemented): the per-pair
