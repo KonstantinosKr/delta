@@ -353,22 +353,34 @@ def main():
         fig.tight_layout(rect=(0, 0.14, 1, 1))
         figures.append(("thread_scaling.png", fig))
 
-    # 4. hopper ms/step
+    # 4. hopper ms/step (Sphere model has no SIMD path: fold SSE2/AVX2)
     if par:
         fig, ax = plt.subplots(figsize=(7, 4.2))
-        for j, (lab, (hopper, _, _)) in enumerate(par.items()):
-            pts = sorted(hopper.items())
-            ax.plot([p[0] for p in pts], [p[1][0] for p in pts], marker="o",
-                    label=lab, color=colors[j])
+        merged = {}
+        for lab, (hopper, _, _) in par.items():
+            for t, (ms, sp) in hopper.items():
+                merged.setdefault(t, []).append(ms)
+        pts = sorted(merged.items())
+        ax.plot([p[0] for p in pts],
+                [sum(v) / len(v) for v in (p[1] for p in pts)],
+                marker="o", color=colors[0],
+                label="mean of " + ", ".join(par) if len(par) > 1 else par[0])
+        if len(par) > 1:
+            for lab, (hopper, _, _) in par.items():
+                pts = sorted(hopper.items())
+                ax.plot([p[0] for p in pts], [p[1][0] for p in pts],
+                        marker="o", color=colors[0], alpha=0.3, lw=0.8,
+                        label=f"{lab} (spread)")
         ax.set_xscale("log", base=2)
         ax.set_xticks([1, 2, 4, 8, 16])
         ax.set_xticklabels(["1", "2", "4", "8", "16"])
         ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
         ax.set_xlabel("threads")
         ax.set_ylabel("ms / step (lower is better)")
-        ax.set_title("hopper.mbfcp, 15 651 bodies, Sphere (20 steps)")
+        ax.set_title("hopper.mbfcp, 15 651 bodies, Sphere (20 steps)\n"
+                     "Sphere has no SIMD path: builds averaged")
         ax.grid(alpha=0.3)
-        ax.legend()
+        ax.legend(fontsize=7)
         figures.append(("hopper.png", fig))
 
     # 5. kernel parallel speedup
@@ -383,7 +395,8 @@ def main():
             bars = ax.bar(x, vals, w, label=lab, color=colors[j])
             bar_labels(ax, bars, "{:.1f}")
         short = {"penalty-boundary-aware": "penalty-b-aware",
-                 "hybrid-batch": "hybrid-batch"}
+                 "hybrid-batch": "hybrid-batch (dup)",
+                 "hybrid-batch (duplicate)": "hybrid-batch (dup)"}
         ax.set_xticks(range(len(kernels)))
         ax.set_xticklabels([short.get(k, k) for k in kernels])
         ax.set_ylabel("speedup (1 -> max threads)")

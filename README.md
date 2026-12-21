@@ -5,7 +5,7 @@
 - 2026-12-21: Benchmark campaign (SSE2/AVX2, 16 CPUs) — penalty-block SIMD
   verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
   identified. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261221-132550/`.
+  `tools/bench/results/20261221-161008/`.
 - 2026-12-21: Layout change — all build trees now live under `builds/`
   (`builds/build_main` for daily work); `tools/bench/make_report.py`
   generates plots/setup diagrams and `report.pdf` from a benchmark run.
@@ -123,7 +123,7 @@ output file columns.
 
 ### December 2026 campaign (16 CPUs, SSE2 + AVX2)
 
-Latest full run: `tools/bench/results/20261221-132550` (all 18 ctest tests
+Latest full run: `tools/bench/results/20261221-161008` (all 18 ctest tests
 pass on both builds). Conclusions: `docs/SOLVER-FINDINGS.md`.
 
 **The workloads.** Two 45x45 triangle grids in the *same* plane shifted
@@ -160,6 +160,9 @@ dominates — the next optimization target, not the solvers.
 ![Kernel parallel speedup](docs/benchmarks/kernel_speedup.png)
 ![36-box pile scaling](docs/benchmarks/thread_scaling.png)
 ![Hopper scaling](docs/benchmarks/hopper.png)
+
+(The hopper uses the Sphere model, which has no SIMD path — SSE2 and AVX2
+differences there are compile noise, so its plot averages the two builds.)
 
 Bottom line: default to `hybrid`/`penalty-block` with AVX2 for converging
 meshes and plain `bruteforce` for degenerate-heavy ones; both are

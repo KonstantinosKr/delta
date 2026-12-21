@@ -185,7 +185,7 @@ const char* solverName(PairSolver s)
 {
   switch (s)
   {
-    case PairSolver::BF: return "bf";
+    case PairSolver::BF: return "bruteforce";
     case PairSolver::PenaltyScalar: return "penalty-scalar";
     case PairSolver::PenaltyBlock: return "penalty-block";
     case PairSolver::PenaltyBoundaryAware: return "penalty-boundary-aware";
@@ -330,7 +330,7 @@ WrapperRow timeWrapper(const Wall& a, const Wall& b, const std::string& solver, 
   {
     if (r == 0) t0 = now();
     std::vector<delta::contact::contactpoint> cps;
-    if (solver == "bf")
+    if (solver == "bruteforce")
       cps = delta::contact::detection::bf(
           a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
           b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
@@ -342,7 +342,7 @@ WrapperRow timeWrapper(const Wall& a, const Wall& b, const std::string& solver, 
       cps = delta::contact::detection::penaltyBoundaryAware(
           a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
           b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
-    else if (solver == "hybrid-triangle")
+    else if (solver == "hybrid")
       cps = delta::contact::detection::hybridWithPerTriangleFallBack(
           a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
           b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
@@ -477,8 +477,8 @@ int main(int argc, char** argv)
   std::printf("  wall triangles=%d  triangle pairs=%ld  reps=%d\n",
               wallA.triangles,
               static_cast<long>(wallA.triangles) * wallB.triangles, wrapperReps);
-  const char* wrappers[] = {"bf", "penalty", "penalty-boundary-aware",
-                            "hybrid-triangle", "hybrid-batch"};
+  const char* wrappers[] = {"bruteforce", "penalty", "penalty-boundary-aware",
+                            "hybrid", "hybrid-batch"};
   std::printf("  %-24s %10s %10s\n", "solver", "ms/call", "contacts");
   for (const char* w : wrappers)
   {

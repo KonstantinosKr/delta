@@ -190,7 +190,7 @@ double kernelCall(const char* which, int threads)
   for (int r = 0; r < reps; ++r)
   {
     std::vector<delta::contact::contactpoint> cps;
-    if (std::string(which) == "bf")
+    if (std::string(which) == "bruteforce")
       cps = delta::contact::detection::bf(a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
                                           b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
     else if (std::string(which) == "penalty")
@@ -220,13 +220,13 @@ const char* nameOf(delta::core::data::Meta::CollisionModel m)
 {
   switch (m)
   {
-    case delta::core::data::Meta::CollisionModel::Sphere:               return "Sphere";
-    case delta::core::data::Meta::CollisionModel::BruteForce:           return "BruteForce";
-    case delta::core::data::Meta::CollisionModel::Penalty:              return "Penalty";
-    case delta::core::data::Meta::CollisionModel::PenaltyBoundaryAware: return "PenaltyBoundaryAware";
-    case delta::core::data::Meta::CollisionModel::HybridOnBatches:      return "HybridOnBatches";
-    case delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs:return "HybridOnTrianglePairs";
-    case delta::core::data::Meta::CollisionModel::Convex:               return "Convex";
+    case delta::core::data::Meta::CollisionModel::Sphere:               return "sphere";
+    case delta::core::data::Meta::CollisionModel::BruteForce:           return "bruteforce";
+    case delta::core::data::Meta::CollisionModel::Penalty:              return "penalty";
+    case delta::core::data::Meta::CollisionModel::PenaltyBoundaryAware: return "penalty-boundary-aware";
+    case delta::core::data::Meta::CollisionModel::HybridOnBatches:      return "hybrid-batch (duplicate)";
+    case delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs:return "hybrid";
+    case delta::core::data::Meta::CollisionModel::Convex:               return "convex";
     default:                                                            return "?";
   }
 }
@@ -290,7 +290,7 @@ int main()
 
   const int maxT = counts.empty() ? 1 : counts.back();
   std::printf("\n3. single kernel call, two 4050-triangle walls, 1 vs %d threads\n", maxT);
-  for (const char* which : {"bf", "penalty", "penalty-boundary-aware", "hybrid", "hybrid-batch"})
+  for (const char* which : {"bruteforce", "penalty", "penalty-boundary-aware", "hybrid", "hybrid-batch"})
   {
     const double one = kernelCall(which, 1);
     const double many = kernelCall(which, maxT);
