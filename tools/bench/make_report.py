@@ -366,7 +366,8 @@ def main():
             if any(sv in data[w] for w in wls)]
     slot = 0.0
     ticks, centers = [], []
-    group_w = len(sols) * (2 if len(labels) > 1 else 1) * 0.28
+    nb = max(len(labels), 1)
+    group_w = len(sols) * nb * 0.28
     for w in wls:
         base = slot
         for si, sv in enumerate(sols):
@@ -374,9 +375,9 @@ def main():
                 if sv not in data[w] or lab not in data[w][sv]:
                     continue
                 v = data[w][sv][lab]
-                x = slot + k * 0.28
+                x = slot + (si * nb + k) * 0.28
                 b = ax.bar(x, v, 0.26, color=mcolor(sv, si),
-                           alpha=0.5 if k == 0 and len(labels) > 1 else 1.0)
+                           alpha=0.5 if k == 0 and nb > 1 else 1.0)
                 ax.annotate(f"{v:.0f}",
                             (b[0].get_x() + b[0].get_width() / 2, v),
                             ha="center", va="bottom", fontsize=6)
