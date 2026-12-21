@@ -138,11 +138,11 @@ is within about 6\% (341 vs 322\,ms). \\
 Converging meshes & \code{hybrid}, never plain \code{penalty} & Plain penalty
 loses about 62\% contacts on walls without the fallback. \\
 Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
-(0.9\,ms/step); scaling saturates at about 1.7$\times$. \\
+(0.9\,ms/step); scaling saturates at about 1.5$\times$. \\
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
 solver-bound. \\
 Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
-about $12\times$ wrapper cost (4.4\,s vs 0.34\,s) and 1.01$\times$ scaling. \\
+about $12\times$ wrapper cost (4.4\,s vs 0.34\,s) and 1.00$\times$ scaling. \\
 \bottomrule
 \end{longtable}
 

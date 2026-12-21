@@ -84,14 +84,17 @@ arithmetic volume, decides who wins**:
 The random-oriented row is the subtle one: SIMD block "wins" there while
 producing **zero solved pairs** — its 130 ns is the cost of *trying and
 failing* Newton in vectorized form, which is still cheaper than bruteforce's
-356 ns of exact evaluation, but every answer comes from the fallback. Any
+379 ns of exact evaluation, but every answer comes from the fallback. Any
 claim that "SIMD wins on general geometry" must be read as "SIMD fails
 cheaper on general geometry".
 
 `hybrid-pair` (penalty-first + bruteforce on fallback, measured per pair
-without SIMD amortization) confirms the arithmetic: on coplanar walls it
+without SIMD amortization; cap 8 vs production cap 4, so it slightly
+overstates the production toll) confirms the arithmetic: on coplanar walls it
 pays penalty + bruteforce (262 vs 145 ns), on random pairs likewise
-(880 vs 379 ns), and on converging pairs it is just penalty (222 ns). The
+(880 vs 379 ns, within timing noise of penalty+bruteforce), on coplanar
+walls a little over the sum (262 vs 225 ns, single-shot reps=1), and on
+converging pairs it is just penalty (222 ns). The
 production `hybrid` wrapper amortizes the penalty toll over SIMD lanes and
 threads, which is why at wrapper level it lands within ~6 % of bruteforce
 (341 vs 322 ms) instead of ~2× worse.
@@ -137,8 +140,8 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
   workloads at the kernel level (kernel call 8.6× scaling, ~320 ms/call
   walls, 5.7× pile). Does not benefit from SIMD lanes (branch-heavy
   closed-form evaluations), but scales fine over threads.
-- **`penalty` (block)** — 3–4× over scalar penalty everywhere and 2–5×
-  faster than bruteforce per pair, but remember *what it is faster at*: on
+- **`penalty` (block)** — 2.7–3.8× over scalar penalty and 1.9× (converging)
+  to 7× (coplanar rejection) vs bruteforce per pair, but remember *what it is faster at*: on
   parallel overlap it solves; on coplanar walls it rejects cheaply; on
   random pairs it fails cheaply and everything falls back. Not usable
   without the fallback.
@@ -194,7 +197,7 @@ parallelize internally); the CSV now records `threads=16` for them.
 1. **Broadphase for the triangle models** — kernels currently receive all
    A×B pairs; `TriBvh`/`ObstacleBvh`/Verlet grid already exist but only the
    `Convex` model uses them. Fewer pairs beats faster pairs, and it is the
-   only fix for the hopper's 1.87× ceiling.
+   only fix for the hopper's 1.84× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
 3. **Vectorized bruteforce fallback** (`bfSolverBlock`) — hybrid's failed
@@ -203,7 +206,7 @@ parallelize internally); the CSV now records `threads=16` for them.
    count and halves memory traffic. Verify accuracy against bruteforce
    first.
 5. **Parallelize the serial parts** — boundary-aware's exact coplanar solver
-   (1.01×) and the Sphere driver pair-loop (loses speed at 16 threads).
+   (1.00×) and the Sphere driver pair-loop (loses speed at 16 threads).
 
 Not worth more effort: more cap tuning, bruteforce SIMD lanes, hoisting the
 coplanar check — all measured or bounded to noise by this campaign.

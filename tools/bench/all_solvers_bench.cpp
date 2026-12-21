@@ -259,8 +259,10 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
             /* Per-pair hybrid contract: penalty Newton first, exact
              * bruteforce rerun when it fails. This is the hybrid decision
              * cost WITHOUT the SIMD block amortisation (the real hybrid
-             * kernel solves 2-4 pairs per block); the wrapper-level cost is
-             * the wrapper section. */
+             * kernel solves 2-4 pairs per block and caps Newton at 4, so
+             * pairs converging at 5-8 iterations take bf in production but
+             * Newton here — hybrid-pair slightly overstates the toll); the
+             * wrapper-level cost is the wrapper section. */
             delta::contact::detection::penaltySolver(
                 w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
                 w.B.x.data() + bi, w.B.y.data() + bi, w.B.z.data() + bi,

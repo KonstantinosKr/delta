@@ -118,7 +118,7 @@ Outputs a console table plus `--csv <path>` with columns:
 
 | Section | Solvers | Workload | Meaning of columns |
 |---|---|---|---|
-| `pair-solver` | `bf`, `penalty-scalar`, `penalty-block`, `penalty-boundary-aware` | Coplanar 4050-tri walls (~500k pairs), random oriented pairs (~200k), parallel overlapping faces (~200k) | `ns_per_pair` = solver-only loop time; `contacts` = pairs with distance ≤ 4 mm; `fallback` = failed/certificate/boundary-feature count; `checksum` sanity value |
+| `pair-solver` | `bruteforce`, `penalty-scalar`, `penalty-block`, `hybrid-pair`, `penalty-boundary-aware` | Coplanar 4050-tri walls (~500k pairs), random oriented pairs (~200k), parallel overlapping faces (~200k) | `ns_per_pair` = solver-only loop time; `contacts` = pairs with distance ≤ 4 mm; `fallback` = failed/certificate/boundary-feature count; `checksum` sanity value |
 | `wrapper` | `bruteforce`, `penalty`, `penalty-boundary-aware`, `hybrid`, `hybrid-batch` | Two 4050-triangle coplanar walls (1.5 mm apart), `BENCH_WALL_N` triangles per wall | `ms_per_call` = full narrowphase wrapper call; `contacts` = returned contactpoints |
 | `convex` | `convexContact` | 200 cube pairs with gaps from −4 mm to +4 mm, repeated `BENCH_CONVEX_REPS` times | `ns_per_pair` = GJK/EPA call time; `contacts` = intersecting/within 4 mm; `checksum` = distance/depth sum |
 
