@@ -140,7 +140,7 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
   workloads at the kernel level (kernel call 8.6× scaling, ~320 ms/call
   walls, 5.7× pile). Does not benefit from SIMD lanes (branch-heavy
   closed-form evaluations), but scales fine over threads.
-- **`penalty` (block)** — 2.7–3.8× over scalar penalty and 1.9× (converging)
+- **`penalty` (block)** — 2.7–4.0× over scalar penalty and 1.9× (converging)
   to 7× (coplanar rejection) vs bruteforce per pair, but remember *what it is faster at*: on
   parallel overlap it solves; on coplanar walls it rejects cheaply; on
   random pairs it fails cheaply and everything falls back. Not usable

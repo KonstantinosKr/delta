@@ -130,8 +130,8 @@ geometry.
 Workload & Model & Why \\
 \midrule
 General triangle meshes & \code{hybrid} + AVX2 & Bit-identical to brute force
-by fallback; $\approx$brute-force cost on degenerate pairs; 2--5$\times$
-faster per pair on converging pairs. \\
+by fallback; $\approx$brute-force cost on degenerate pairs; 1.9$\times$
+faster per pair on the converging regime. \\
 Degenerate/coplanar-heavy & \code{bruteforce} or \code{hybrid} & Brute force is
 the fastest accurate kernel (~320\,ms/call walls, 8.6$\times$ scaling); hybrid
 is within about 6\% (341 vs 322\,ms). \\
@@ -146,8 +146,8 @@ about $12\times$ wrapper cost (4.4\,s vs 0.34\,s) and 1.00$\times$ scaling. \\
 \bottomrule
 \end{longtable}
 
-Thread scaling (1 to 16 threads, AVX2): kernels reach 8--9$\times$ on the
-16.4M-pair wall workload; engine models 5.3--7.1$\times$ on the 36-box pile;
+Thread scaling (1 to 16 threads, AVX2): kernels reach 8--8.6$\times$ on the
+16.4M-pair wall workload; engine models 5.6--7.2$\times$ on the 36-box pile;
 the hopper (15\,651 bodies) caps near 1.8$\times$ because the serial
 driver/broadphase dominates. Detailed numbers and raw logs are in
 \code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}

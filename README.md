@@ -189,7 +189,7 @@ the production contract without SIMD amortization:
 **Step 2 — a full narrowphase call on two whole meshes.** Now we include
 contact-point construction, normal hardening and filtering
 (`wrapper_calls.png`). All bruteforce-accurate models land within ~320–360 ms
-per call; `penalty-boundary-aware` is ~12× (4.4 s) — use it to check others,
+per call; `penalty-boundary-aware` is ~13.5× (4.3 s) — use it to check others,
 not in production.
 
 ![Wrapper calls](docs/benchmarks/wrapper_calls.png)
@@ -219,7 +219,7 @@ fastest before any threading. The right panel shows how the SIMD models
 
 | workload | use | why |
 |---|---|---|
-| General triangle meshes (safe default) | `hybrid` with AVX2 | penalty-block first, per-pair bruteforce fallback: bit-identical to bruteforce, ≈bruteforce cost on degenerate pairs, 2–5× faster per pair when Newton converges |
+| General triangle meshes (safe default) | `hybrid` with AVX2 | penalty-block first, per-pair bruteforce fallback: bit-identical to bruteforce, ≈bruteforce cost on degenerate pairs, 1.9× faster per pair on the converging regime |
 | Degenerate/coplanar-heavy (coplanar walls, dense pile) | `bruteforce`, or `hybrid` to keep the converging-mesh upside | bruteforce is the fastest accurate kernel there (322 ms/call walls, 8.6× scaling); hybrid is within ~6 % (341 vs 322 ms) |
 | Converging triangle meshes (few degenerate pairs) | `hybrid` with AVX2 — never plain `penalty` | plain penalty without fallback loses ~62 % contacts on coplanar walls |
 | Convex bodies | `convex` (GJK/EPA) | fastest engine model on the 36-box pile (0.9 ms/step); saturates at ~1.5× |
