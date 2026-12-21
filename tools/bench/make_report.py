@@ -289,7 +289,9 @@ def main():
     out = res / "plots"
     out.mkdir(exist_ok=True)
 
-    labels = [lab for lab in ("sse2", "avx2")
+    # SSE2 rows are the AVX2 rows minus vector width; the report focuses on
+    # AVX2 (the build you would ship) and ignores the sse2 variant.
+    labels = [lab for lab in ("avx2",)
               if (res / f"{lab}-all_solvers.csv").exists()]
     assert labels, f"no benchmark CSVs in {res}"
     csvs = {lab: load_csv(res / f"{lab}-all_solvers.csv") for lab in labels}
@@ -304,7 +306,8 @@ def main():
     figures = []
 
     # 1. pair-solver ns/pair (one thread): scalar vs SIMD per workload
-    fig, axes = plt.subplots(1, len(labels), figsize=(11.5, 4.8), squeeze=False)
+    fig, axes = plt.subplots(1, max(len(labels), 1), figsize=(11.5, 4.8),
+                             squeeze=False)
     for ax, lab in zip(axes[0], labels):
         rows = [r for r in csvs[lab] if r["section"] == "pair-solver"]
         workloads = list(OrderedDict.fromkeys(r["workload"] for r in rows))
@@ -333,6 +336,102 @@ def main():
                  "per workload", fontsize=11)
     fig.tight_layout(rect=(0, 0.08, 1, 0.94))
     figures.append(("pair_solvers.png", fig))
+
+    # 1b. the comparison that reveals the difference: same solvers, three
+    # geometries, 1 thread (left) and the only multithread pair-level data we
+    # have, the 16.4M-pair kernel call at 1 vs 16 threads (right).
+    fig, axes = plt.subplots(1, 2, figsize=(13.5, 5.0),
+                             gridspec_kw={"width_ratios": [3, 2]})
+    ax = axes[0]
+    # collect: workload -> solver -> {build: ns}
+    wl_order = ["coplanar 4050-triangle walls (1.5 mm apart)",
+                "random oriented triangle pairs",
+                "parallel overlapping triangle pairs (varied gap)"]
+    wl_short = {"coplanar 4050-triangle walls (1.5 mm apart)":
+                "coplanar walls\n(degenerate)",
+                "random oriented triangle pairs": "random oriented\n(general)",
+                "parallel overlapping triangle pairs (varied gap)":
+                "parallel overlap\n(easy)"}
+    sol_order = ["bruteforce", "penalty-scalar", "penalty-block",
+                 "penalty-boundary-aware"]
+    data = {}
+    for lab in labels:
+        for r in csvs[lab]:
+            if r["section"] != "pair-solver":
+                continue
+            data.setdefault(r["workload"], {})\
+                .setdefault(r["solver"], {})[lab] = float(r["ns_per_pair"])
+    wls = [w for w in wl_order if w in data]
+    sols = [sv for sv in sol_order
+            if any(sv in data[w] for w in wls)]
+    slot = 0.0
+    ticks, centers = [], []
+    group_w = len(sols) * (2 if len(labels) > 1 else 1) * 0.28
+    for w in wls:
+        base = slot
+        for si, sv in enumerate(sols):
+            for k, lab in enumerate(labels):
+                if sv not in data[w] or lab not in data[w][sv]:
+                    continue
+                v = data[w][sv][lab]
+                x = slot + k * 0.28
+                b = ax.bar(x, v, 0.26, color=mcolor(sv, si),
+                           alpha=0.5 if k == 0 and len(labels) > 1 else 1.0)
+                ax.annotate(f"{v:.0f}",
+                            (b[0].get_x() + b[0].get_width() / 2, v),
+                            ha="center", va="bottom", fontsize=6)
+        centers.append(base + group_w / 2 - 0.14)
+        ticks.append(wl_short.get(w, w))
+        slot += group_w + 0.9
+    ax.set_xticks(centers)
+    ax.set_xticklabels(ticks, fontsize=8.5)
+    handles = [plt.Rectangle((0, 0), 1, 1, color=mcolor(sv, i)) for i, sv in enumerate(sols)]
+    names = list(sols)
+    ax.legend(handles, names, fontsize=7, ncol=3)
+    ax.set_ylabel("ns / pair at 1 thread (lower is better)")
+    ax.set_title("Pair solvers per geometry: where SIMD pays off and where\n"
+                 "it cannot (coplanar = every pair falls back to bruteforce)",
+                 fontsize=10)
+    ax.grid(axis="y", alpha=0.3)
+
+    # right panel: multithread side of the same story (wall workload kernel)
+    ax2 = axes[1]
+    xs, labels2 = [], []
+    kx = 0
+    kernels = list(OrderedDict.fromkeys(
+        k for lab in par for k in par[lab][2]))
+    for kn in kernels:
+        vals, hues = [], []
+        for lab in par:
+            ms = par[lab][2].get(kn, {}).get("ms")
+            if ms and len(ms) >= 2:
+                vals.append((ms[0], ms[1]))
+                hues.append(lab)
+        if not vals:
+            continue
+        for (t1, t16), hue in zip(vals, hues):
+            ax2.bar(kx - 0.19, t1, 0.36, color=mcolor(kn, 0), alpha=0.55)
+            b = ax2.bar(kx + 0.19, t16, 0.36, color=mcolor(kn, 0))
+            ax2.annotate(f"{t1:.0f}", (kx - 0.19, t1),
+                         ha="center", va="bottom", fontsize=6)
+            ax2.annotate(f"{t16:.0f}", (kx + 0.19, t16),
+                         ha="center", va="bottom", fontsize=6)
+        labels2.append(kn)
+        kx += 1
+    ax2.set_xticks(range(len(labels2)))
+    ax2.set_xticklabels([{"penalty-boundary-aware": "penalty-b-aware",
+                          "hybrid-batch (duplicate)": "hybrid-batch (dup)"}
+                         .get(x, x) for x in labels2],
+                        rotation=15, ha="right", fontsize=8)
+    ax2.set_yscale("log")
+    ax2.set_ylabel("ms per kernel call (log)")
+    ax2.set_title("16 threads cannot rescue a slow kernel:\n"
+                  "wall-workload kernel, light=1T solid=16T", fontsize=10)
+    ax2.grid(axis="y", alpha=0.3)
+    fig.suptitle("Scalar vs SIMD across geometries (left) and 1 vs 16 "
+                 "threads (right)", fontsize=11)
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
+    figures.append(("scalar_vs_simd.png", fig))
 
     # 2. wrapper ms/call
     fig, ax = plt.subplots(figsize=(9, 4.5))
@@ -410,9 +509,7 @@ def main():
                            rotation=20, ha="right", fontsize=7.5)
         ax.set_yscale("log")
         ax.set_ylabel("ms / step at 1 thread (log scale)")
-        ax.set_title("1 thread: which model is fastest?\n"
-                     "(SIMD models: light bar = SSE2, solid = AVX2)",
-                     fontsize=10)
+        ax.set_title("1 thread: which model is fastest?", fontsize=10)
         ax.grid(axis="y", alpha=0.3)
         ymin = min(par[lab][1][m][0][1] for lab in par for m in par[lab][1])
         ymax = max(par[lab][1][m][0][1] for lab in par for m in par[lab][1])
@@ -426,13 +523,10 @@ def main():
             for k, (lab, (_, pile, _)) in enumerate(par.items()):
                 pts = sorted(pile.get(model, []))
                 ax2.plot([p[0] for p in pts], [p[2] for p in pts],
-                         marker="o", ls="--" if k == 0 else "-",
-                         color=mcolor(model),
-                         label=f"{model} ({'SSE2' if k == 0 else 'AVX2'})",
-                         alpha=0.85)
+                         marker="o", color=mcolor(model),
+                         label=model, alpha=0.85)
         ax2.axhline(1.0, color="#9ca3af", lw=0.8)
-        ax2.set_title("thread scaling of the SIMD models\n"
-                      "(dashed = SSE2, solid = AVX2)", fontsize=10)
+        ax2.set_title("thread scaling of the SIMD models", fontsize=10)
         ax2.set_ylabel("speedup vs 1 thread")
         ax2.grid(alpha=0.3)
         ax2.legend(fontsize=6.5, loc="lower right")
@@ -459,13 +553,8 @@ def main():
         ax.plot([p[0] for p in pts],
                 [sum(v) / len(v) for v in (p[1] for p in pts)],
                 marker="o", color=colors[0],
-                label="mean of " + ", ".join(par) if len(par) > 1 else par[0])
-        if len(par) > 1:
-            for lab, (hopper, _, _) in par.items():
-                pts = sorted(hopper.items())
-                ax.plot([p[0] for p in pts], [p[1][0] for p in pts],
-                        marker="o", color=colors[0], alpha=0.3, lw=0.8,
-                        label=f"{lab} (spread)")
+                label=("mean of " + ", ".join(par)) if len(par) > 1
+                else "avx2 build")
         ax.set_xscale("log", base=2)
         ax.set_xticks([1, 2, 4, 8, 16])
         ax.set_xticklabels(["1", "2", "4", "8", "16"])
@@ -473,7 +562,6 @@ def main():
         ax.set_xlabel("threads")
         ax.set_ylabel("ms / step (lower is better)")
         ax.set_title("hopper.mbfcp, 15 651 bodies, Sphere (20 steps)\n"
-                     "Sphere has no SIMD path: builds averaged\n"
                      "plateau = serial driver/broadphase dominates")
         ax.grid(alpha=0.3)
         ax.legend(fontsize=7)
@@ -531,10 +619,11 @@ def main():
             "",
             "Plots:",
             "  A. Pair-solver latency (ns/pair)",
-            "  B. Full wrapper call latency (ms/call)",
-            "  C. 36-box pile thread scaling",
-            "  D. hopper.mbfcp ms/step vs threads",
-            "  E. Kernel parallel speedup (4050-triangle walls)",
+            "  B. Per-geometry scalar/SIMD comparison + 1 vs 16 threads",
+            "  C. Full wrapper call latency (ms/call)",
+            "  D. 36-box pile thread scaling",
+            "  E. hopper.mbfcp ms/step vs threads",
+            "  F. Kernel parallel speedup (4050-triangle walls)",
         ]
         for i, line in enumerate(lines):
             weight = "bold" if line.endswith(":") else "normal"

@@ -31,7 +31,7 @@ One bullet, newest first, at the top of the list:
 Example:
 
 ```
-- 2026-12-21: Benchmark campaign (SSE2/AVX2) — hybrid Newton cap reduced to 4,
+- 2026-12-21: Benchmark campaign (AVX2) — hybrid Newton cap reduced to 4,
   solver verdicts and roadmap documented. See docs/SOLVER-FINDINGS.md and
   tools/bench/results/20261221-162707/.
 ```

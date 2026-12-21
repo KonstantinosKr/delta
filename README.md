@@ -2,7 +2,7 @@
 
 ## Major updates
 
-- 2026-12-21: Benchmark campaign (SSE2/AVX2, 16 CPUs) — penalty-block SIMD
+- 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
   verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
   identified. See `docs/SOLVER-FINDINGS.md` and
   `tools/bench/results/20261221-162707/`.
@@ -113,7 +113,7 @@ benchmark) on a dedicated machine with one command:
 tools/bench/run_all.sh
 ```
 
-It builds default SSE2 and AVX2 (when supported), runs every configured ctest
+It builds AVX2 (when supported), runs every configured ctest
 test, then runs `solver_bench`, `all_solvers_bench` (bf, penalty scalar/block,
 penalty-boundary-aware, wrappers, convex GJK/EPA, CSV output) and
 `parallel_bench` (engine models and thread scaling). Results are written under
@@ -137,8 +137,7 @@ deep:
   everything else is measured against.
 - **`penalty`** — instead of case analysis, solves a small optimization
   problem (Newton iterations on a 4x4 system) for the closest points. The
-  inner loop is pure arithmetic, so it can process 2 (SSE2) or 4 (AVX2)
-  pairs at once — that vectorized kernel is called *penalty-block*. When
+  inner loop is pure arithmetic, so it can process 4 (AVX2) pairs at once — that vectorized kernel is called *penalty-block*. When
   Newton fails (degenerate, coplanar geometry) the wrapper falls back to
   bruteforce, so results stay exact.
 - **`hybrid`** — the same penalty-first-then-fallback contract, guaranteed
@@ -156,13 +155,18 @@ with a 0.5–3.5 mm gap (the easy case). Reading `pair_solvers.png`:
 
 ![Pair solver latency](docs/benchmarks/pair_solvers.png)
 
+The per-geometry comparison makes the trade-off explicit — same solvers,
+three geometries side by side, plus the 1-vs-16-thread kernel picture on the
+right (light = 1 thread, solid = 16):
+
+![Scalar vs SIMD per geometry](docs/benchmarks/scalar_vs_simd.png)
+
 - On *easy* pairs penalty converges in 2–3 Newton iterations and its SIMD
   block kernel wins outright (84 vs 161 ns/pair).
 - On *coplanar* pairs Newton can't converge; penalty-block detects that with
   a cheap pre-check and exits (21 ns), and the wrapper then pays bruteforce.
 - `bruteforce` gains nothing from SIMD — its case analysis doesn't
   vectorize — so scalar vs SIMD is only meaningful for penalty/hybrid.
-- AVX2 (4 lanes vs 2) roughly halves penalty-block's cost.
 
 **Step 2 — a full narrowphase call on two whole meshes.** Now we include
 contact-point construction, normal hardening and filtering
@@ -178,23 +182,16 @@ Three regimes, one per plot:
 - The **kernel call** on 16.4 M pairs scales 8–9× — there is enough work per
   fork/join. (`kernel_speedup.png`)
 - The **36-box pile** — the same models inside the engine — scales 5–7×; the
-  driver eats part of the win. SSE2/AVX2 is only split for penalty and
-  hybrid (the models with the SIMD path); models without one are averaged
-  across builds. (`thread_scaling.png`)
+  driver eats part of the win. (`thread_scaling.png`)
 - The **hopper** (15 651 spheres) caps at ~1.8×: the serial
   driver/broadphase dominates, so parallelizing solvers further won't help —
-  the broadphase is the next target. Sphere has no SIMD path, so its plot
-  averages both builds. (`hopper.png`)
+  the broadphase is the next target. (`hopper.png`)
 
 ![Kernel parallel speedup](docs/benchmarks/kernel_speedup.png)
 ![36-box pile scaling](docs/benchmarks/thread_scaling.png)
 
 The left panel asks the SIMD question at **one thread**: which model is
-fastest before any threading, with the SIMD-path models (penalty, hybrid)
-shown for both builds (light = SSE2, solid = AVX2). The right panel shows how
-those SIMD models then scale with threads.
-
-(The hopper uses the Sphere model, which has no SIMD path — SSE2 and AVX2
-differences there are compile noise, so its plot averages the two builds.)
+fastest before any threading. The right panel shows how the SIMD models
+(penalty, hybrid) then scale with threads.
 
 ![Hopper scaling](docs/benchmarks/hopper.png)
