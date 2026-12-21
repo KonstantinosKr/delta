@@ -1,23 +1,50 @@
 # Solver findings (December 2026 benchmark campaign)
 
-Consolidated conclusions from the `tools/bench/run_all.sh` campaigns of
-2026-12-21: baseline `20261221-103854`, cap-4 experiment `20261221-132550`,
-and the final consistent-naming rerun `20261221-161008` (numbers below are
-from that run unless noted). Machine: 16 CPUs, SSE2 + AVX2 Release builds,
-commit `fc30131`.
-Raw logs, CSVs, plots and the PDF report live in
-`tools/bench/results/<run>/` (`report.pdf` combines setup diagrams and plots;
-regenerate with `tools/bench/make_report.py`).
+**How to read this document.** Section 1 tells the story in plain language:
+what the solvers do, where each wins, and why. Sections 2–5 carry the numbers
+behind each claim, in the same order (per-pair → wrapper → threads →
+experiments). Section 7 is the actionable roadmap. If you read only one
+section, read section 1; if you doubt a claim, follow its pointer to the
+table that supports it.
 
-## 1. The workloads and what each one measures
+**Runs.** Campaigns of 2026-12-21 via `tools/bench/run_all.sh`: baseline
+`20261221-103854`, cap-4 experiment `20261221-132550`, final
+consistent-naming rerun `20261221-162707` (numbers below are from that run
+unless noted). Machine: 16 CPUs, SSE2 + AVX2 Release builds, commit
+`fc30131`. Raw logs, CSVs, plots and the PDF report live in
+`tools/bench/results/<run>/` (`report.pdf` combines setup diagrams and
+plots; regenerate with `tools/bench/make_report.py`).
+
+**Glossary.** *Pair* = two triangles (or bodies) that might touch.
+*Newton iteration* = one step of the iterative closest-point solve in the
+penalty method (4x4 linear system per iteration). *SIMD lanes* = pairs
+processed simultaneously by one vector instruction (2 on SSE2, 4 on AVX2).
+*Coplanar* = both triangles lie in the same plane — the degenerate case
+where Newton does not converge. *Fallback* = rerunning bruteforce for pairs
+the penalty solver gave up on. *Wrapper* = the full narrowphase call
+(pairs → contact points → hardened normals → filtering).*
+
+## 1. What we measured, and the story
+
+Three solver-level workloads isolate three regimes, plus two engine scenes
+for the whole-system picture:
 
 | workload | geometry | what it isolates |
 |---|---|---|
 | Coplanar walls | two 45x45 grids (4050 tris each) **in the same plane**, shifted 1.5 mm laterally — *not* two parallel planes | the degenerate case: penalty Newton hits the iteration cap on 100 % of pairs; measures coplanar pre-check and fallback cost |
 | Random oriented pairs | 200 A x 1000 B (~200 k pairs), random positions/orientations | general triangle-triangle cost, bruteforce-agreement, fallback rates |
-| Parallel overlap | 1 A x 200 k B aligned in projection, z gap 0.5–3.5 mm | converging path: Newton needs 2–3 iterations, 0 fallbacks, exact bf agreement |
+| Parallel overlap | 1 A x 200 k B aligned in projection, z gap 0.5–3.5 mm | converging path: Newton needs 2–3 iterations, 0 fallbacks, exact bruteforce agreement |
 | Convex cubes | 200 cube pairs, gap −4..+4 mm, 100 reps | GJK/EPA per-pair cost |
 | 36-box pile / hopper | engine scenes, 10/20 steps, 1–16 threads | driver vs kernel parallel scaling |
+
+The story in three sentences: **on easy (converging) pairs the SIMD penalty
+block is the fastest thing we have** (2–5× over bruteforce); **on degenerate
+(coplanar) pairs penalty degenerates into bruteforce plus a small pre-check
+toll**, because every pair fails Newton and falls back; **and at the engine
+level the serial driver/broadphase, not the solvers, is what limits
+throughput** — the hopper gains only 1.8× from 16 threads while the same
+kernels scale 8–9× when called directly. Everything else in this document
+quantifies those three sentences.
 
 ## 2. Per-pair results (1 thread, ns/pair)
 
@@ -37,8 +64,8 @@ bf-cost + pre-check (344 vs 320 ms).
 ## 3. Solver verdicts
 
 - **`bruteforce`** — the fastest *accurate* model on degenerate-heavy workloads
-  (walls, pile) at 16 threads: kernel 8.5× scaling, 327 ms/call walls,
-  2.7 ms/step pile (AVX2, run 161008). Does not benefit from SIMD lanes (0.86–0.93×,
+  (walls, pile) at 16 threads: kernel 8.5× scaling, ~330 ms/call walls,
+  ~2.7 ms/step pile (AVX2). Does not benefit from SIMD lanes (0.86–0.93×,
   branch-heavy closed-form evaluations), but scales fine over threads.
 - **`penalty` (block)** — 3–4× over scalar penalty everywhere; 2–5× faster
   than bf on *converging* workloads (random pairs 131 vs 364 ns). AVX2 doubles
@@ -50,7 +77,7 @@ bf-cost + pre-check (344 vs 320 ms).
   wrapper call (4.4 s vs ~0.34 s), and does not parallelize (1.01×). Reference
   tool, not a production path.
 - **`hybrid` (triangle-pairs fallback)** — bruteforce-accuracy at ≈bf-cost
-  (wrapper ≈bf-cost (343 vs 339 ms at cap 4; 362 vs 327 ms in the naming rerun)), bit-identical to brute force
+  (wrapper ≈bf-cost (343 vs 339 ms at cap 4)), bit-identical to brute force
   by test contract. An insurance policy: never much slower than bf, sometimes
   much faster (converging meshes). With the Newton cap at 4 the toll shrank
   from 362→343 ms; SSE2 hybrid remains noisier (469/571 vs bruteforce 369).
@@ -69,7 +96,7 @@ bf-cost + pre-check (344 vs 320 ms).
 | engine models, 36-box pile | 5.3–7.1× for triangle models; Sphere driver-bound (can *lose* speed at 16 T) |
 | hopper, 15 651 bodies | 1.8× ceiling — serial driver/broadphase dominates (Amdahl) |
 
-## 6. Experiments performed
+## 5. Experiments performed
 
 - **Newton cap 8 → 4 for hybrid** (this change is in the tree:
   `penaltySolverBlock` takes `maxNewtonIterations`; hybrid passes 4).
@@ -81,7 +108,7 @@ bf-cost + pre-check (344 vs 320 ms).
   inside the block; expected gain ≤ ~7 % on the wall workload only, within
   noise. Not worth restructuring for.
 
-## 7. Roadmap (ordered by expected payoff)
+## 6. Roadmap (ordered by expected payoff)
 
 1. **Broadphase for the triangle models** — kernels currently receive all
    A×B pairs; `TriBvh`/`ObstacleBvh`/Verlet grid already exist but only the

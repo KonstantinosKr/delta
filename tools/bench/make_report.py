@@ -332,25 +332,52 @@ def main():
     ax.legend()
     figures.append(("wrapper_calls.png", fig))
 
-    # 3. 36-box pile thread scaling
+    # 3. 36-box pile thread scaling. Only penalty/hybrid have the AVX2-gated
+    # SIMD block path; other models are averaged across builds (their SSE2/AVX2
+    # differences are compile noise, as with Sphere in the hopper).
     if par:
-        fig, axes = plt.subplots(1, len(par), figsize=(11, 4.5), squeeze=False)
-        for ax, (lab, (_, pile, _)) in zip(axes[0], par.items()):
-            for j, (model, pts) in enumerate(pile.items()):
-                pts = sorted(pts)
-                ax.plot([p[0] for p in pts], [p[2] for p in pts], marker="o",
-                        label=model, color=colors[j % len(colors)])
-            ax.set_xscale("log", base=2)
-            ax.set_xticks([1, 2, 4, 8, 16])
-            ax.set_xticklabels(["1", "2", "4", "8", "16"])
-            ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
-            ax.set_xlabel("threads")
-            ax.set_ylabel("speedup vs 1 thread")
-            ax.set_title(f"{lab}: 36-box pile speedup")
-            ax.grid(alpha=0.3)
-        handles, names = axes[0][0].get_legend_handles_labels()
-        fig.legend(handles, names, loc="lower center", ncol=4, fontsize=8)
-        fig.tight_layout(rect=(0, 0.14, 1, 1))
+        def is_simd(model):
+            return model == "penalty" or model.startswith("hybrid")
+
+        fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
+        ax = axes[0]
+        non_simd = list(OrderedDict.fromkeys(
+            m for lab in par for m in par[lab][1] if not is_simd(m)))
+        for j, model in enumerate(non_simd):
+            by_t = {}
+            for lab in par:
+                for t, _, sp in par[lab][1].get(model, []):
+                    by_t.setdefault(t, []).append(sp)
+            pts = sorted(by_t.items())
+            ax.plot([t for t, _ in pts],
+                    [sum(v) / len(v) for _, v in pts],
+                    marker="o", label=model, color=colors[j % len(colors)])
+        ax.set_title("no SIMD path (builds averaged)")
+        ax.set_ylabel("speedup vs 1 thread")
+        ax.grid(alpha=0.3)
+        ax2 = axes[1]
+        simd_models = list(OrderedDict.fromkeys(
+            m for lab in par for m in par[lab][1] if is_simd(m)))
+        for j, model in enumerate(simd_models):
+            for k, (lab, (_, pile, _)) in enumerate(par.items()):
+                pts = sorted(pile.get(model, []))
+                ax2.plot([p[0] for p in pts], [p[2] for p in pts], marker="o",
+                         ls="--" if k == 0 else "-",
+                         color=colors[j % len(colors)],
+                         label=f"{model} ({lab})")
+        ax2.set_title("AVX2 SIMD path (SSE2 dashed vs AVX2 solid)")
+        ax2.grid(alpha=0.3)
+        for a in (ax, ax2):
+            a.set_xscale("log", base=2)
+            a.set_xticks([1, 2, 4, 8, 16])
+            a.set_xticklabels(["1", "2", "4", "8", "16"])
+            a.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+            a.set_xlabel("threads")
+        handles, names = ax.get_legend_handles_labels()
+        h2, n2 = ax2.get_legend_handles_labels()
+        fig.legend(handles + h2, names + n2, loc="lower center", ncol=5,
+                   fontsize=7)
+        fig.tight_layout(rect=(0, 0.17, 1, 1))
         figures.append(("thread_scaling.png", fig))
 
     # 4. hopper ms/step (Sphere model has no SIMD path: fold SSE2/AVX2)

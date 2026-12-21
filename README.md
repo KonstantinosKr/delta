@@ -5,7 +5,7 @@
 - 2026-12-21: Benchmark campaign (SSE2/AVX2, 16 CPUs) — penalty-block SIMD
   verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
   identified. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261221-161008/`.
+  `tools/bench/results/20261221-162707/`.
 - 2026-12-21: Layout change — all build trees now live under `builds/`
   (`builds/build_main` for daily work); `tools/bench/make_report.py`
   generates plots/setup diagrams and `report.pdf` from a benchmark run.
@@ -48,14 +48,14 @@ output/       generated artefacts, git-ignored
 ## Build
 
 ```sh
-cmake -S . -B builds/build -DCMAKE_BUILD_TYPE=Release
-cmake --build builds/build -j && (cd builds/build && ctest)   # all tests pass on the serial build
+cmake -S . -B builds/build_main -DCMAKE_BUILD_TYPE=Release
+cmake --build builds/build_main -j && (cd builds/build_main && ctest)   # all tests pass on the serial build
 ```
 
 Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.
 
 `delta` runs either 3D backend from the same binary (`--scenario diagonal` runs
-the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybridbatches` selects the narrowphase, default sphere):
+the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid` selects the narrowphase, default sphere):
 
 ```sh
 ./builds/build_main/delta --backend serial              # default
@@ -121,73 +121,84 @@ penalty-boundary-aware, wrappers, convex GJK/EPA, CSV output) and
 descriptions of every test and benchmark table, environment overrides, and
 output file columns.
 
-### December 2026 campaign (16 CPUs, SSE2 + AVX2)
+### December 2026 campaign — how to read the numbers
 
-Latest full run: `tools/bench/results/20261221-161008` (all 18 ctest tests
-pass on both builds). Conclusions: `docs/SOLVER-FINDINGS.md`.
+Latest full run: `tools/bench/results/20261221-162707` (all 18 ctest tests
+pass on both builds). This section builds the picture in three steps, from
+one solver call to the whole simulation. Full analysis with tables:
+`docs/SOLVER-FINDINGS.md`.
 
-**The workloads.** Two 45x45 triangle grids in the *same* plane shifted
-1.5 mm laterally (the degenerate coplanar case), random oriented pairs, and
-near-parallel pairs with a 0.5–3.5 mm gap; plus convex cube pairs (GJK/EPA)
-and two engine scenes (36-box pile, 15 651-body hopper).
+**Step 0 — the solvers in plain English.** For every pair of *triangles* (or
+bodies) that might touch, the narrowphase computes where they touch and how
+deep:
 
-![Coplanar walls workload](docs/benchmarks/setup_coplanar_walls.png)
-![Random pairs workload](docs/benchmarks/setup_random_pairs.png)
-![Parallel overlap workload](docs/benchmarks/setup_parallel_overlap.png)
-![Convex cubes workload](docs/benchmarks/setup_convex_cubes.png)
+- **`bruteforce`** — the exact answer, evaluated directly (6 point-to-triangle
+  + 9 edge-edge checks per pair). Slow-ish but always right. The reference
+  everything else is measured against.
+- **`penalty`** — instead of case analysis, solves a small optimization
+  problem (Newton iterations on a 4x4 system) for the closest points. The
+  inner loop is pure arithmetic, so it can process 2 (SSE2) or 4 (AVX2)
+  pairs at once — that vectorized kernel is called *penalty-block*. When
+  Newton fails (degenerate, coplanar geometry) the wrapper falls back to
+  bruteforce, so results stay exact.
+- **`hybrid`** — the same penalty-first-then-fallback contract, guaranteed
+  bit-identical to bruteforce by a test.
+- **`penalty-boundary-aware`** — a mathematically certified penalty variant
+  (see `docs/penalty-boundary-aware.pdf`). As accurate as bruteforce, much
+  slower — our accuracy oracle.
+- **`sphere` / `convex`** — the fast paths for spheres and convex bodies
+  (analytic overlap / GJK+EPA).
 
-**Per-pair latency** (ns/pair, 1 thread, lower is better). `penalty-block`
-(SIMD Newton) is the fastest solver on every workload — 21 ns on coplanar
-walls, where it detects coplanarity and exits early (all pairs fall back to
-exact brute force at wrapper level). AVX2 roughly halves its cost versus
-SSE2. `bf` does not benefit from SIMD (branch-heavy) but is the fastest
-*accurate* model on degenerate-heavy geometry.
+**Step 1 — one solver call, one thread: scalar vs SIMD.** The workloads are
+two same-plane triangle grids shifted 1.5 mm (worst case: everything is
+coplanar), random oriented pairs (the general case), and near-parallel pairs
+with a 0.5–3.5 mm gap (the easy case). Reading `pair_solvers.png`:
 
 ![Pair solver latency](docs/benchmarks/pair_solvers.png)
 
-**Full wrapper calls** on the wall workload (ms/call, log scale). All
-accurate models cluster at ~340–400 ms; `penalty-boundary-aware` costs ~12×
-(4.4 s) but matches bf exactly — it is the accuracy oracle, not a production
-default.
+- On *easy* pairs penalty converges in 2–3 Newton iterations and its SIMD
+  block kernel wins outright (84 vs 161 ns/pair).
+- On *coplanar* pairs Newton can't converge; penalty-block detects that with
+  a cheap pre-check and exits (21 ns), and the wrapper then pays bruteforce.
+- `bruteforce` gains nothing from SIMD — its case analysis doesn't
+  vectorize — so scalar vs SIMD is only meaningful for penalty/hybrid.
+- AVX2 (4 lanes vs 2) roughly halves penalty-block's cost.
+
+**Step 2 — a full narrowphase call on two whole meshes.** Now we include
+contact-point construction, normal hardening and filtering
+(`wrapper_calls.png`). All bruteforce-accurate models land within ~340–400 ms
+per call; `penalty-boundary-aware` is ~12× (4.4 s) — use it to check others,
+not in production.
 
 ![Wrapper calls](docs/benchmarks/wrapper_calls.png)
 
-**Thread scaling**, 1 → 16 threads (AVX2). Kernels reach 8–9× on the
-16.4 M-pair wall workload; engine models 5.3–7.1× on the 36-box pile; the
-hopper (15 651 bodies) caps at ~1.8× because the serial driver/broadphase
-dominates — the next optimization target, not the solvers.
+**Step 3 — many threads.** The final question: what happens at 16 threads?
+Three regimes, one per plot:
+
+- The **kernel call** on 16.4 M pairs scales 8–9× — there is enough work per
+  fork/join. (`kernel_speedup.png`)
+- The **36-box pile** — the same models inside the engine — scales 5–7×; the
+  driver eats part of the win. SSE2/AVX2 is only split for penalty and
+  hybrid (the models with the SIMD path); models without one are averaged
+  across builds. (`thread_scaling.png`)
+- The **hopper** (15 651 spheres) caps at ~1.8×: the serial
+  driver/broadphase dominates, so parallelizing solvers further won't help —
+  the broadphase is the next target. Sphere has no SIMD path, so its plot
+  averages both builds. (`hopper.png`)
 
 ![Kernel parallel speedup](docs/benchmarks/kernel_speedup.png)
 ![36-box pile scaling](docs/benchmarks/thread_scaling.png)
 ![Hopper scaling](docs/benchmarks/hopper.png)
 
-(The hopper uses the Sphere model, which has no SIMD path — SSE2 and AVX2
-differences there are compile noise, so its plot averages the two builds.)
+**Which solver should I use?**
 
-Bottom line: default to `hybrid`/`penalty-block` with AVX2 for converging
-meshes and plain `bruteforce` for degenerate-heavy ones; both are
-bf-accurate. Raw plots and diagrams for every run are in
-`tools/bench/results/<run>/plots/` (regenerate with
-`tools/bench/make_report.py`).
+| situation | model |
+|---|---|
+| spheres / convex bodies | `sphere` / `convex` (fast paths) |
+| general meshes, want exactness with SIMD speed where possible | `hybrid` |
+| degenerate-heavy geometry (coplanar walls) | `bruteforce` |
+| verifying another model's accuracy | `penalty-boundary-aware` |
 
-One CMake project builds the core, `apps/dem3d` (`delta`), and the default test
-suites. The AMReX backend is built whenever an AMReX install is found; a machine
-without one builds serial-only instead of failing. The thesis reference suites
-in `tests/thesis/` are opt-in (`-DDELTA_BUILD_AMREX_CONTACT=ON`, default OFF) and
-nothing in the core links them. Options: `-DDELTA_USE_AMREX=OFF` forces the
-serial build, `-DDELTA_BUILD_AMREX_CONTACT=OFF` keeps the experiment tree out.
-The AMReX install is built by `tools/build_amrex.sh`.
-
-The MPI test (`dem_phase1_amrex`, run at 1 and 2 ranks) is only configured when
-AMReX itself was built with MPI; the vendored 25.11 install is built with
-`AMReX_MPI=OFF`, so it is skipped there with a status message.
-
-We present a novel DEM (discrete element method) code with explicit time stepping. DEM codes simulate billions of small particles that interact with each other primarily through collisions. Different to state-of-the-art codes, we rely on triangulated non-spherical particles. This is computationally demanding, and we thus devise an asynchronous data exchange communication technique using MPI (Message Passing Interface) on manycore supercomputers, we discuss possible solutions to handle ghost particles that overlap multiple subdomains. At the compute node level, shared memory parallelism as well as vectorised SIMD executions are studied. On the algorithmic side, we explore a hybrid parallelisation approach and memory layouts that are suited to combine robust exact geometry checks with a fast penalty-based method.
-
-The following research would not have been possible without the funding from both the Engineering and Physical Sciences Research Council (EPSRC) and EDF Energy Generation.
-
-I would like to thank Durham University for the supercomputing resources and technical assistance. This work was made possible with the use of Durham University's local HPC facilities Hamilton and Intel Xeon Phi coprocessor cluster. I appreciate the support from Intel through Durham's Intel Parallel Computing Centre (IPCC) which gave me access to latest Intel software. I also made use of the facilities of N8 HPC provided and funded by the N8 consortium and EPSRC (Grant No. N8HPC_DUR_TW_PEANO). The Centre is coordinated at the time by the Universities of Leeds and Manchester. I'm also grateful for the access to ATHOS HPC resources provided by EDF R\&D in France and Advanced Research Computing High End Resource (ARCHER) HPC services at the Edinburgh Parallel Computing Centre.
-
-Experiment videos can be found here: https://www.youtube.com/channel/UCZNTVjbweeKB0eKhsqBmXZQ
-
-Konstantinos Krestenitis (contact @ ikonstantinos [dot] com)
+Workload setup diagrams (what each benchmark actually builds) are in
+`report.pdf` of every results directory and in `plots/setup_*.png`;
+regenerate with `python3 tools/bench/make_report.py [results-dir]`.
