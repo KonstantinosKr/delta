@@ -18,7 +18,7 @@ src/core/     shared platform: ParticleRecord, State, FrameStaging, mbcfp/STL re
 src/dim2/     the 2D solver (circles and triangles, SAT narrowphase)
 src/dim3/     the 3D solver
   contact/    broad + narrow phase, contact forces
-              detection/: sphere, bf, penalty, coplanar, hybrid,
+              detection/: sphere, bruteforce, penalty, coplanar, hybrid,
               penalty_boundary_aware, convexity, convex_narrowphase,
               tri_bvh, obstacle_bvh
   geometry/   mesh/ (exact), hull/ (approximate), structure/ and operators/
@@ -114,7 +114,7 @@ tools/bench/run_all.sh
 ```
 
 It builds AVX2 (when supported), runs every configured ctest
-test, then runs `solver_bench`, `all_solvers_bench` (bf, penalty scalar/block,
+test, then runs `solver_bench`, `all_solvers_bench` (bruteforce, penalty scalar/block,
 penalty-boundary-aware, wrappers, convex GJK/EPA, CSV output) and
 `parallel_bench` (engine models and thread scaling). Results are written under
 `tools/bench/results/<UTC timestamp>/`. See `tools/bench/README.md` for the
@@ -124,7 +124,7 @@ output file columns.
 ### December 2026 campaign — how to read the numbers
 
 Latest full run: `tools/bench/results/20261221-162707` (all 18 ctest tests
-pass on both builds). This section builds the picture in three steps, from
+pass on the AVX2 build). This section builds the picture in three steps, from
 one solver call to the whole simulation. Full analysis with tables:
 `docs/SOLVER-FINDINGS.md`.
 
@@ -162,9 +162,9 @@ right (light = 1 thread, solid = 16):
 ![Scalar vs SIMD per geometry](docs/benchmarks/scalar_vs_simd.png)
 
 - On *easy* pairs penalty converges in 2–3 Newton iterations and its SIMD
-  block kernel wins outright (84 vs 161 ns/pair).
+  block kernel wins outright (93 vs 162 ns/pair).
 - On *coplanar* pairs Newton can't converge; penalty-block detects that with
-  a cheap pre-check and exits (21 ns), and the wrapper then pays bruteforce.
+  a cheap pre-check and exits (20 ns), and the wrapper then pays bruteforce.
 - `bruteforce` gains nothing from SIMD — its case analysis doesn't
   vectorize — so scalar vs SIMD is only meaningful for penalty/hybrid.
 
@@ -179,9 +179,9 @@ not in production.
 **Step 3 — many threads.** The final question: what happens at 16 threads?
 Three regimes, one per plot:
 
-- The **kernel call** on 16.4 M pairs scales 8–9× — there is enough work per
+- The **kernel call** on 16.4 M pairs scales 8.0–8.5× — there is enough work per
   fork/join. (`kernel_speedup.png`)
-- The **36-box pile** — the same models inside the engine — scales 5–7×; the
+- The **36-box pile** — the same models inside the engine — scales 5.3–7.1×; the
   driver eats part of the win. (`thread_scaling.png`)
 - The **hopper** (15 651 spheres) caps at ~1.8×: the serial
   driver/broadphase dominates, so parallelizing solvers further won't help —
@@ -200,15 +200,16 @@ fastest before any threading. The right panel shows how the SIMD models
 
 | workload | use | why |
 |---|---|---|
-| General triangle meshes (safe default) | `hybrid` with AVX2 | penalty-block first, per-pair bf fallback: bit-identical to bf, ≈bf cost on degenerate pairs, 2–5× faster per pair when Newton converges |
-| Degenerate/coplanar-heavy (coplanar walls, dense pile) | `bruteforce`, or `hybrid` to keep the converging-mesh upside | bf is the fastest accurate kernel there (327 ms/call walls, 8.5× scaling); hybrid is within ~5 % (343 vs 339 ms AVX2) |
+| General triangle meshes (safe default) | `hybrid` with AVX2 | penalty-block first, per-pair bruteforce fallback: bit-identical to bruteforce, ≈bruteforce cost on degenerate pairs, 2–5× faster per pair when Newton converges |
+| Degenerate/coplanar-heavy (coplanar walls, dense pile) | `bruteforce`, or `hybrid` to keep the converging-mesh upside | bruteforce is the fastest accurate kernel there (350 ms/call walls, 8.0× scaling); hybrid is within ~5 % (354 vs 350 ms AVX2) |
 | Converging triangle meshes (few degenerate pairs) | `hybrid` with AVX2 — never plain `penalty` | plain penalty without fallback loses ~62 % contacts on coplanar walls |
 | Convex bodies | `convex` (GJK/EPA) | fastest engine model on the 36-box pile (0.9 ms/step); saturates at ~1.7× |
 | Sphere scenes | `sphere` | engine default; driver-bound, not solver-bound |
-| Accuracy oracle / debugging | `penalty-boundary-aware` | matches bf exactly, 0 certified mismatches, but ~12× wrapper cost and 1.01× thread scaling — not a production path |
+| Accuracy oracle / debugging | `penalty-boundary-aware` | matches bruteforce exactly, 0 certified mismatches, but ~12× wrapper cost and 1.01× thread scaling — not a production path |
 
 Bottom line: use `hybrid` with AVX2 as the production triangle model
-(bf-accurate, ≈bf cost on degenerate input, faster when Newton converges),
+(bruteforce-accurate, ≈bruteforce cost on degenerate input, faster when Newton
+converges),
 or plain `bruteforce` on known degenerate-heavy meshes. `penalty-block` alone
 is not a drop-in (no fallback); `penalty-boundary-aware` is an oracle only.
 

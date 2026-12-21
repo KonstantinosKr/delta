@@ -339,7 +339,7 @@ def main():
 
     # 1b. the comparison that reveals the difference: same solvers, three
     # geometries, 1 thread (left) and the only multithread pair-level data we
-    # have, the 16.4M-pair kernel call at 1 vs 16 threads (right).
+    # have, the 16.4M-pair kernel call at 1 vs max threads (right).
     fig, axes = plt.subplots(1, 2, figsize=(13.5, 5.0),
                              gridspec_kw={"width_ratios": [3, 2]})
     ax = axes[0]
@@ -425,8 +425,8 @@ def main():
                         rotation=15, ha="right", fontsize=8)
     ax2.set_yscale("log")
     ax2.set_ylabel("ms per kernel call (log)")
-    ax2.set_title("16 threads cannot rescue a slow kernel:\n"
-                  "wall-workload kernel, light=1T solid=16T", fontsize=10)
+    ax2.set_title("More threads cannot rescue a slow kernel:\n"
+                  "wall-workload kernel, light=1T solid=maxT", fontsize=10)
     ax2.grid(axis="y", alpha=0.3)
     fig.suptitle("Scalar vs SIMD across geometries (left) and 1 vs 16 "
                  "threads (right)", fontsize=11)
@@ -498,7 +498,7 @@ def main():
                 off = 0 if not simd else (k - 0.5) * 0.38
                 b = ax.bar(j + off, v, width,
                            color=mcolor(model, j),
-                           alpha=0.5 if (simd and k == 0) else 1.0)
+                           alpha=0.5 if (simd and len(vals_1t) == 2 and k == 0) else 1.0)
                 ax.annotate(f"{v:.1f}",
                             (b[0].get_x() + b[0].get_width() / 2, v),
                             ha="center", va="bottom", fontsize=6.5)
@@ -533,7 +533,7 @@ def main():
         for a in (ax2,):
             a.set_xscale("log", base=2)
             a.set_xticks([1, 2, 4, 8, 16])
-            a.set_xticklabels(["1", "2", "4", "8", "16"])
+            a.set_xticklabels([str(t) for t in a.get_xticks()])
             a.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
             a.set_xlabel("threads")
         ax2.set_ylim(0, max(ax2.get_ylim()[1], 7))
@@ -557,7 +557,7 @@ def main():
                 else "avx2 build")
         ax.set_xscale("log", base=2)
         ax.set_xticks([1, 2, 4, 8, 16])
-        ax.set_xticklabels(["1", "2", "4", "8", "16"])
+        ax.set_xticklabels([str(t) for t in ax.get_xticks()])
         ax.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
         ax.set_xlabel("threads")
         ax.set_ylabel("ms / step (lower is better)")
@@ -619,7 +619,7 @@ def main():
             "",
             "Plots:",
             "  A. Pair-solver latency (ns/pair)",
-            "  B. Per-geometry scalar/SIMD comparison + 1 vs 16 threads",
+            "  B. Per-geometry scalar/SIMD comparison + 1 vs max threads",
             "  C. Full wrapper call latency (ms/call)",
             "  D. 36-box pile thread scaling",
             "  E. hopper.mbfcp ms/step vs threads",

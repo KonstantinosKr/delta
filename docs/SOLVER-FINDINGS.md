@@ -3,7 +3,7 @@
 **How to read this document.** Section 1 tells the story in plain language:
 what the solvers do, where each wins, and why. Sections 2–5 carry the numbers
 behind each claim, in the same order (per-pair → wrapper → threads →
-experiments). Section 7 is the actionable roadmap. If you read only one
+experiments). Section 6 is the actionable roadmap. If you read only one
 section, read section 1; if you doubt a claim, follow its pointer to the
 table that supports it.
 
@@ -50,27 +50,27 @@ quantifies those three sentences.
 
 | workload | bruteforce | penalty-scalar | penalty-block | penalty-boundary-aware |
 |---|---|---|---|---|
-| coplanar walls | 147 | 82 | **21** | 259 |
-| random oriented | 364 | 496 | **131** | 908 |
-| parallel overlap | 161 | 224 | **84** | 300 |
+| coplanar walls | 144 | 81 | **20** | 261 |
+| random oriented | 356 | 492 | **130** | 899 |
+| parallel overlap | 162 | 231 | **93** | 301 |
 
 Key reading of the coplanar row: penalty-block "wins" there because the
 coplanar pre-check (a few SIMD dot products) *exits* instead of solving —
 every pair is flagged `failed` and the callers rerun the bruteforce kernel (`bfSolver`). The 21 ns is
 a cheap refusal, not a fast contact answer; wrapper-level penalty ends at
-bruteforce-cost + pre-check (344 vs 320 ms). The ns/pair chart therefore ranks
+bruteforce-cost + pre-check (wrapper 372 vs 350 ms). The ns/pair chart therefore ranks
 a rejection path alongside real contact solves; compare wrapper calls
 (`wrapper_calls.png`) for end-to-end cost.
 
 ## 3. Solver verdicts
 
 - **`bruteforce`** — the fastest *accurate* model on degenerate-heavy workloads
-  (walls, pile) at 16 threads: kernel 8.5× scaling, ~330 ms/call walls,
-  ~2.7 ms/step pile (AVX2). Does not benefit from SIMD lanes (0.86–0.93×,
+  (walls, pile) at 16 threads: kernel 8.0× scaling, 350 ms/call walls,
+  2.8 ms/step pile (AVX2, run 162707). Does not benefit from SIMD lanes (0.86–0.93×,
   branch-heavy closed-form evaluations), but scales fine over threads.
 - **`penalty` (block)** — 3–4× over scalar penalty everywhere; 2–5× faster
   than bruteforce on *converging* workloads (random pairs 131 vs 364 ns).
-  its lanes (128→80 ns random). On coplanar geometry it degenerates to
+  its lanes: random 492→130 ns, parallel overlap 231→93 ns. On coplanar geometry it degenerates to
   pre-check + bruteforce fallback. Plain penalty without the fallback is unsafe:
   −62 % contacts on walls.
 - **`penalty-boundary-aware`** — accuracy oracle: bruteforce-level agreement, 0
@@ -78,7 +78,7 @@ a rejection path alongside real contact solves; compare wrapper calls
   wrapper call (4.4 s vs ~0.34 s), and does not parallelize (1.01×). Reference
   tool, not a production path.
 - **`hybrid` (triangle-pairs fallback)** — bruteforce-accuracy at ≈bruteforce
-  cost (wrapper 343 vs 339 ms at cap 4), bit-identical to bruteforce by test
+  cost (wrapper 354 vs 350 ms at cap 4; the cap-4 experiment itself measured 343 vs 339), bit-identical to bruteforce by test
   contract. An insurance policy: never much slower, sometimes much faster
   (converging meshes). With the Newton cap at 4 the toll shrank
   from 362→343 ms on the AVX2 build.
@@ -93,12 +93,12 @@ a rejection path alongside real contact solves; compare wrapper calls
 
 | workload | best choice | why |
 |---|---|---|
-| General triangle meshes (safe default) | `hybrid` + AVX2 | bf-identical via per-pair fallback; ≈bf cost on degenerate pairs, 2–5× faster per pair when Newton converges |
-| Degenerate/coplanar-heavy (walls, dense pile) | `bruteforce`, or `hybrid` | bf is the fastest accurate kernel and scales 8.5×; hybrid ≈bf within ~5 % at cap 4 (343 vs 339 ms) |
+| General triangle meshes (safe default) | `hybrid` + AVX2 | bruteforce-identical via per-pair fallback; ≈bruteforce cost on degenerate pairs, 2–5× faster per pair when Newton converges |
+| Degenerate/coplanar-heavy (walls, dense pile) | `bruteforce`, or `hybrid` | bruteforce is the fastest accurate kernel and scales 8.0×; hybrid ≈bruteforce within ~1 % (wrapper 354 vs 350 ms) |
 | Converging triangle meshes | `hybrid` + AVX2, never plain `penalty` | penalty-block wins per pair (131 vs 364 ns random), but plain penalty loses ~62 % contacts without fallback |
 | Convex bodies | `convex` (GJK/EPA) | 1.26 µs/pair, 0.9 ms/step on the pile; scaling capped at ~1.7× |
 | Sphere scenes (hopper) | `sphere` | engine default; serial driver/broadphase dominates |
-| Accuracy oracle / debugging | `penalty-boundary-aware` | exact bf agreement, but ~12× wrapper cost and 1.01× scaling — not production |
+| Accuracy oracle / debugging | `penalty-boundary-aware` | exact bruteforce agreement, but ~12× wrapper cost and 1.01× scaling — not production |
 
 ## 4. Parallelism picture
 
@@ -114,7 +114,8 @@ a rejection path alongside real contact solves; compare wrapper calls
   `penaltySolverBlock` takes `maxNewtonIterations`; hybrid passes 4).
   Effect: toll reduction on walls (wrapper 362→343 ms AVX2), pile 1T
   20.7→17.6 ms; pairs that would converge at 5–8 iterations now take the
-  exact bruteforce path. Marginal but positive on AVX2.
+  exact bruteforce path. Marginal but positive on AVX2 (toll 362→343 ms in
+  the 132550 experiment; 354 vs 350 ms in the final rerun).
 - **Coplanar-check hoisting** (analysed, not implemented): the per-pair
   coplanarity test must be paid wherever it sits and is already SIMD-amortized
   inside the block; expected gain ≤ ~7 % on the wall workload only, within

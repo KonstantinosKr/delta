@@ -37,6 +37,7 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 RUN_AVX2="${RUN_AVX2:-auto}"
 RUN_TESTS="${RUN_TESTS:-1}"
 RUN_SOLVERS="${RUN_SOLVERS:-1}"
+RUN_SSE2="${RUN_SSE2:-0}"
 mkdir -p "$OUT" "$BUILD_ROOT"
 
 # Thread list for parallel_bench: keep only counts <= available CPUs.
@@ -75,6 +76,7 @@ write_environment() {
     echo "cmake=$(cmake --version 2>/dev/null | head -1 || true)"
     echo "BENCH_THREADS=$BENCH_THREADS"
     echo "RUN_AVX2=$RUN_AVX2"
+    echo "RUN_SSE2=$RUN_SSE2"
     echo "JOBS=$JOBS"
     echo "WITH_AMREX=${WITH_AMREX:-auto}"
     echo "CMAKE_FLAGS=${EXTRA[*]}"
@@ -117,8 +119,6 @@ echo "BENCH_THREADS=$BENCH_THREADS RUN_AVX2=$RUN_AVX2 JOBS=$JOBS"
 
 # The report renders the AVX2 build only (see tools/bench/make_report.py);
 # set RUN_SSE2=1 to also build and benchmark the SSE2 variant.
-RUN_SSE2="${RUN_SSE2:-0}"
-
 if [ "$RUN_SSE2" = "1" ]; then
   run_config sse2 OFF
 fi
@@ -137,7 +137,7 @@ fi
   echo "- CPUs: $(nproc 2>/dev/null || echo unknown)"
   echo "- BENCH_THREADS: $BENCH_THREADS"
   echo "- AVX2: $RUN_AVX2"
-echo "- SSE2: $RUN_SSE2"
+  echo "- SSE2: $RUN_SSE2"
   echo "- Tests: $([ "$RUN_TESTS" = 1 ] && echo run || echo skipped)"
   echo "- Solvers: $([ "$RUN_SOLVERS" = 1 ] && echo run || echo skipped)"
   echo "- Exit status: $overall"
