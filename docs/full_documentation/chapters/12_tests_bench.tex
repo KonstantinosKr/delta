@@ -91,7 +91,7 @@ The protocol in \code{docs/SPEC.md} requires:
 
 \section{Benchmarks and thesis figures}
 
-\code{tools/bench/run_all.sh} builds SSE2 and AVX2 (when supported), runs all
+\code{tools/bench/run_all.sh} builds AVX2 (SSE2 via \code{RUN\_SSE2=1}), runs all
 configured tests and then runs \code{solver_bench}, \code{all_solvers_bench}
 (per-pair solvers, wrappers, convex GJK/EPA, CSV output) and
 \code{parallel_bench} (engine models and thread scaling). Results live under
@@ -104,14 +104,23 @@ candidate pairs (Figure 7.3 top), time step vs time (middle), wall time
 (bottom), plus contacts/tri-pairs/fallback frequency for the chapter-5 cost
 model.
 
-\paragraph{Reading the coplanar result.} The per-pair chart is kernel-only.
-On coplanar walls every pair is degenerate: the penalty solver's coplanar
-pre-check exits immediately (21\,ns/pair AVX2, 32\,ns SSE2) and the caller
-falls back to brute force; the 21\,ns is a cheap refusal, not a contact
-answer. At wrapper level penalty costs brute force plus pre-check
-(344 vs 320\,ms). Penalty-block is genuinely faster on converging workloads
-(random oriented 131 vs 364\,ns; parallel overlap 84 vs 161\,ns), where AVX2
-roughly halves its cost versus SSE2. \code{bf} is branch-heavy, does not
+\paragraph{Reading the three geometry regimes (AVX2, run 20261221-213205).}
+The per-pair chart is kernel-only. Newton convergence, not arithmetic
+volume, decides who wins. On coplanar walls every pair is degenerate: the
+penalty block's coplanar pre-check exits immediately (20\,ns/pair) and the
+caller falls back to brute force; the 20\,ns is a cheap refusal, not a
+contact answer (100\% fallback). On random oriented pairs Newton also fails
+on essentially every pair (100\% fallback), but only after burning its
+iterations: penalty-block still costs less than brute force
+(131 vs 379\,ns) while producing zero solved pairs. Only the
+parallel-overlap workload converges (2--3 iterations, 0\% fallback), where
+penalty-block wins outright (84 vs 160\,ns). The per-pair
+\code{hybrid-pair} row (penalty first, brute force on fallback, no SIMD
+amortisation) confirms the arithmetic: 262 vs 145\,ns on walls,
+880 vs 379\,ns on random pairs, 222\,ns on converging pairs. At wrapper
+level the block amortisation plus threading close the gap:
+brute force 322\,ms, penalty 358\,ms, hybrid 341\,ms, boundary-aware
+4350\,ms per call at 16 threads. \code{bf} is branch-heavy, does not
 benefit from SIMD lanes, but is the fastest accurate kernel on degenerate
 geometry.
 
@@ -121,24 +130,24 @@ geometry.
 Workload & Model & Why \\
 \midrule
 General triangle meshes & \code{hybrid} + AVX2 & Bit-identical to brute force
-by fallback; $\approx$brute-force cost on degenerate pairs; 2--5$\times$
-faster per pair on converging pairs. \\
+by fallback; $\approx$brute-force cost on degenerate pairs; 1.9$\times$
+faster per pair on the converging regime. \\
 Degenerate/coplanar-heavy & \code{bruteforce} or \code{hybrid} & Brute force is
-the fastest accurate kernel (327\,ms/call walls, 8.5$\times$ scaling); hybrid
-is within about 5\% (343 vs 339\,ms at cap 4). \\
+the fastest accurate kernel (~320\,ms/call walls, 8.6$\times$ scaling); hybrid
+is within about 6\% (341 vs 322\,ms). \\
 Converging meshes & \code{hybrid}, never plain \code{penalty} & Plain penalty
 loses about 62\% contacts on walls without the fallback. \\
 Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
-(0.9\,ms/step); scaling saturates at about 1.7$\times$. \\
+(0.9\,ms/step); scaling saturates at about 1.5$\times$. \\
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
 solver-bound. \\
 Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
-about $12\times$ wrapper cost (4.4\,s vs 0.34\,s) and 1.01$\times$ scaling. \\
+about $13.5\times$ wrapper cost (4.35\,s vs 0.32\,s) and 1.00$\times$ scaling. \\
 \bottomrule
 \end{longtable}
 
-Thread scaling (1 to 16 threads, AVX2): kernels reach 8--9$\times$ on the
-16.4M-pair wall workload; engine models 5.3--7.1$\times$ on the 36-box pile;
+Thread scaling (1 to 16 threads, AVX2): kernels reach 8--8.6$\times$ on the
+16.4M-pair wall workload; engine models 5.6--7.2$\times$ on the 36-box pile;
 the hopper (15\,651 bodies) caps near 1.8$\times$ because the serial
 driver/broadphase dominates. Detailed numbers and raw logs are in
 \code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}

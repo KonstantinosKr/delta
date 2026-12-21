@@ -66,6 +66,7 @@ _MODEL_COLORS = {
     "penalty": "#2ca02c",
     "penalty-scalar": "#98df8a",
     "penalty-block": "#2ca02c",
+    "hybrid-pair": "#e377c2",
     "penalty-boundary-aware": "#d62728",
     "hybrid": "#ff7f0e",
     "hybrid-batch": "#ffbb78",
@@ -202,8 +203,8 @@ def make_setup_figures():
     # 5. parallel_bench: hopper
     fig, ax = _setup_ax(
         "Setup 5: hopper.mbfcp (15 651 bodies)",
-        "The real hopper scene: 15,651 spherical bodies against 208 wall triangles, run "
-        "for 20 steps. CollisionModel::Sphere measures driver, broadphase, and force "
+        "The real hopper scene: 15,625 spheres + 26 obstacle bodies (208 wall "
+        "triangles), run for 20 steps. CollisionModel::Sphere measures driver, broadphase, and force "
         "scaling from 1 to 16 OpenMP threads.")
     ax.add_patch(Polygon([[1.2, 4.2], [2.7, 1.1], [7.3, 1.1],
                           [8.8, 4.2]], closed=True, facecolor="#f3f4f6",
@@ -239,11 +240,11 @@ def make_setup_figures():
 
     # 7. parallel_bench: kernel call
     fig, ax = _setup_ax(
-        "Setup 7: Single kernel call (4050-triangle walls)",
-        "The same two same-plane, 1.5 mm-shifted 4050-triangle walls (16.4M coplanar "
-        "triangle pairs per call), timing one full narrowphase kernel call on 1 thread "
-        "vs the max thread count. Isolates fork/join and partitioning speedup for bf, "
-        "penalty, boundary-aware, and hybrid kernels.")
+        "Setup 7: Full kernel call, 1 vs max threads (4050-triangle walls)",
+        "The same full narrowphase path as setup 8, but calling the detection "
+        "kernels directly on two same-plane 1.5 mm-shifted 4050-triangle walls "
+        "(16.4M coplanar pairs per call) at 1 thread vs the max thread count. "
+        "Isolates fork/join and partitioning speedup.")
     _grid_wall(ax, 1.2, 2.6, 2.8, 1.6, n=7)
     _grid_wall(ax, 5.0, 2.6, 2.8, 1.6, n=7)
     ax.text(4.5, 1.95, "same wall pair, 1 thread vs N threads", ha="center",
@@ -257,9 +258,10 @@ def make_setup_figures():
     # 8. all_solvers_bench: wrapper calls
     fig, ax = _setup_ax(
         "Setup 8: Full wrapper calls on 4050-triangle walls",
-        "Two same-plane 4050-triangle walls shifted 1.5 mm laterally, timed end-to-end through the "
-        "narrowphase wrapper: pair search, contactpoint construction, normal hardening, "
-        "acceptance filtering, and stats collection for each solver variant.")
+        "The full narrowphase path (pair search, contactpoint construction, "
+        "normal hardening, acceptance filtering, stats) for each solver variant "
+        "on two same-plane 1.5 mm-shifted 4050-triangle walls. Setup 7 times the "
+        "same path directly per kernel; this one compares solver variants.")
     _grid_wall(ax, 0.8, 3.4, 2.4, 1.2, n=7)
     _grid_wall(ax, 3.6, 3.4, 2.4, 1.2, n=7)
     ax.annotate("", xy=(5.0, 2.55), xytext=(5.0, 3.25),
@@ -317,9 +319,22 @@ def main():
             vals = [next((float(r["ns_per_pair"]) for r in rows
                           if r["workload"] == wl and r["solver"] == sname), 0)
                     for wl in workloads]
+            fb = [next((float(r["fallback"]) for r in rows
+                        if r["workload"] == wl and r["solver"] == sname), 0)
+                  for wl in workloads]
             x = [i - 0.4 + (j + 0.5) * w for i in range(len(workloads))]
             bars = ax.bar(x, vals, w, label=sname, color=mcolor(sname, j))
-            bar_labels(ax, bars, rotation=90)
+            pairs = {"coplanar 4050-triangle walls (1.5 mm apart)": 498150,
+                     "random oriented triangle pairs": 200000,
+                     "parallel overlapping triangle pairs (varied gap)": 200000}
+            for b, v, f, wl in zip(bars, vals, fb, workloads):
+                label = f"{v:.0f}"
+                total = pairs.get(wl)
+                if f > 0 and sname != "bruteforce" and total:
+                    pct = 100.0 * f / total
+                    label += f"\n{pct:.0f}% fb"
+                ax.annotate(label, (b.get_x() + b.get_width() / 2, v),
+                            ha="center", va="bottom", fontsize=6, rotation=90)
         ax.set_xticks(range(len(workloads)))
         ax.set_xticklabels(["coplanar walls\n(degenerate)",
                             "random oriented\n(general)",
@@ -353,14 +368,17 @@ def main():
                 "parallel overlapping triangle pairs (varied gap)":
                 "parallel overlap\n(easy)"}
     sol_order = ["bruteforce", "penalty-scalar", "penalty-block",
-                 "penalty-boundary-aware"]
+                 "hybrid-pair", "penalty-boundary-aware"]
     data = {}
+    data_fb = {}
     for lab in labels:
         for r in csvs[lab]:
             if r["section"] != "pair-solver":
                 continue
             data.setdefault(r["workload"], {})\
                 .setdefault(r["solver"], {})[lab] = float(r["ns_per_pair"])
+            data_fb.setdefault(r["workload"], {})\
+                .setdefault(r["solver"], {})[lab] = float(r["fallback"])
     wls = [w for w in wl_order if w in data]
     sols = [sv for sv in sol_order
             if any(sv in data[w] for w in wls)]
@@ -378,7 +396,11 @@ def main():
                 x = slot + (si * nb + k) * 0.28
                 b = ax.bar(x, v, 0.26, color=mcolor(sv, si),
                            alpha=0.5 if k == 0 and nb > 1 else 1.0)
-                ax.annotate(f"{v:.0f}",
+                fbv = data_fb.get(w, {}).get(sv, {}).get(lab, 0.0)
+                lbl = f"{v:.0f}"
+                if fbv > 0 and sv != "bruteforce":
+                    lbl += f"\nfb"
+                ax.annotate(lbl,
                             (b[0].get_x() + b[0].get_width() / 2, v),
                             ha="center", va="bottom", fontsize=6)
         centers.append(base + group_w / 2 - 0.14)
@@ -391,7 +413,9 @@ def main():
     ax.legend(handles, names, fontsize=7, ncol=3)
     ax.set_ylabel("ns / pair at 1 thread (lower is better)")
     ax.set_title("Pair solvers per geometry: where SIMD pays off and where\n"
-                 "it cannot (coplanar = every pair falls back to bruteforce)",
+                 "it cannot (coplanar = every pair falls back to bruteforce;\n"
+                 "hybrid-pair = penalty + bruteforce on fallback; fb = the\n"
+                 "fraction of pairs where Newton failed and the exact path ran)",
                  fontsize=10)
     ax.grid(axis="y", alpha=0.3)
 
@@ -443,10 +467,13 @@ def main():
     all_vals = []
     for j, lab in enumerate(labels):
         rows = {r["solver"]: r for r in csvs[lab] if r["section"] == "wrapper"}
+        wthreads = next((r["threads"] for r in csvs[lab]
+                         if r["section"] == "wrapper"), "1")
         vals = [float(rows[s]["ms_per_call"]) if s in rows else 0 for s in all_solvers]
         all_vals.extend(vals)
         y = [i - 0.4 + (j + 0.5) * w for i in range(len(all_solvers))]
-        bars = ax.barh(y, vals, w, label=lab, color=colors[j])
+        bars = ax.barh(y, vals, w,
+                       color=[mcolor(sv, i) for i, sv in enumerate(all_solvers)])
         for b, v in zip(bars, vals):
             ax.annotate(f"{v:.0f}", (v * 1.12, b.get_y() + b.get_height() / 2),
                         va="center", fontsize=8)
@@ -461,16 +488,14 @@ def main():
     ax.xaxis.set_major_locator(matplotlib.ticker.FixedLocator([300, 500, 1000, 2000, 4000, 5000]))
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}"))
     ax.xaxis.set_minor_locator(NullLocator())
-    ax.set_xlabel("ms / wrapper call (log scale, lower is better)\n"
-                  "one full narrowphase call, two 4050-triangle walls")
+    ax.set_xlabel(f"ms / wrapper call at {wthreads} threads (log scale)\n"
+                  "one full narrowphase call, two 4050-triangle walls\n"
+                  "(hybrid-batch is the duplicate of hybrid)")
     ax.set_title(f"Wrapper calls: {title}")
     ax.grid(axis="x", alpha=0.3)
-    ax.legend()
     figures.append(("wrapper_calls.png", fig))
 
-    # 3. 36-box pile thread scaling. Only penalty/hybrid have the AVX2-gated
-    # SIMD block path; other models are averaged across builds (their SSE2/AVX2
-    # differences are compile noise, as with Sphere in the hopper).
+    # 3. 36-box pile thread scaling (AVX2 build).
     if par:
         def is_simd(model):
             return model == "penalty" or model.startswith("hybrid")
@@ -496,7 +521,8 @@ def main():
             simd = is_simd(model)
             width = 0.36 if (simd and len(vals_1t) == 2) else 0.6
             for k, v in enumerate(vals_1t):
-                off = 0 if not simd else (k - 0.5) * 0.38
+                off = 0 if len(vals_1t) == 1 else \
+                    ((k - 0.5) * 0.38 if simd else (k - 0.5) * 0.38)
                 b = ax.bar(j + off, v, width,
                            color=mcolor(model, j),
                            alpha=0.5 if (simd and len(vals_1t) == 2 and k == 0) else 1.0)
@@ -504,7 +530,8 @@ def main():
                             (b[0].get_x() + b[0].get_width() / 2, v),
                             ha="center", va="bottom", fontsize=6.5)
         short = {"penalty-boundary-aware": "penalty-b-aware",
-                 "hybrid-batch (duplicate)": "hybrid-batch (dup)"}
+                 "hybrid-batch (duplicate)": "hybrid-batch (dup)",
+                 "hybrid-pair": "hybrid (pair)"}
         ax.set_xticks(range(len(order)))
         ax.set_xticklabels([short.get(m, m) for m in order],
                            rotation=20, ha="right", fontsize=7.5)
@@ -516,21 +543,28 @@ def main():
         ymax = max(par[lab][1][m][0][1] for lab in par for m in par[lab][1])
         ax.set_ylim(ymin * 0.6, ymax * 1.6)
 
-        # right panel: how the SIMD-path models scale with threads
+        # right panel: how every engine model scales with threads (the
+        # hybrid-batch duplicate is left out; it is the same code as hybrid)
         ax2 = axes[1]
-        simd_models = list(OrderedDict.fromkeys(
-            m for lab in par for m in par[lab][1] if is_simd(m)))
-        for model in simd_models:
+        shown = []
+        for lab in par:
+            for m in par[lab][1]:
+                if m not in shown and m != "hybrid-batch (duplicate)":
+                    shown.append(m)
+        for model in shown:
             for k, (lab, (_, pile, _)) in enumerate(par.items()):
                 pts = sorted(pile.get(model, []))
                 ax2.plot([p[0] for p in pts], [p[2] for p in pts],
                          marker="o", color=mcolor(model),
-                         label=model, alpha=0.85)
+                         label=model, alpha=0.85,
+                         lw=2.0 if is_simd(model) else 1.2)
         ax2.axhline(1.0, color="#9ca3af", lw=0.8)
-        ax2.set_title("thread scaling of the SIMD models", fontsize=10)
+        ax2.set_title("thread scaling, every engine model\n"
+                      "(thick = SIMD-path models; hybrid-batch (dup) omitted)",
+                      fontsize=10)
         ax2.set_ylabel("speedup vs 1 thread")
         ax2.grid(alpha=0.3)
-        ax2.legend(fontsize=6.5, loc="lower right")
+        ax2.legend(fontsize=6, loc="lower right", ncol=2)
         for a in (ax2,):
             a.set_xscale("log", base=2)
             a.set_xticks([1, 2, 4, 8, 16])
@@ -577,7 +611,8 @@ def main():
         for j, (lab, (_, _, kernel)) in enumerate(par.items()):
             vals = [kernel.get(sname, {}).get("speedup", 0) for sname in kernels]
             x = [i - 0.4 + (j + 0.5) * w for i in range(len(kernels))]
-            bars = ax.bar(x, vals, w, label=lab, color=colors[j])
+            bars = ax.bar(x, vals, w, label=lab,
+                          color=[mcolor(kn, i) for i, kn in enumerate(kernels)])
             bar_labels(ax, bars, "{:.1f}")
         short = {"penalty-boundary-aware": "penalty-b-aware",
                  "hybrid-batch": "hybrid-batch (dup)",
@@ -585,10 +620,30 @@ def main():
         ax.set_xticks(range(len(kernels)))
         ax.set_xticklabels([short.get(k, k) for k in kernels])
         ax.set_ylabel("speedup (1 -> max threads)")
-        ax.set_title("Single kernel call, two 4050-triangle walls")
+        ax.set_title("Full kernel call on two 4050-triangle walls:\n"
+                     "speedup 1 -> max threads", fontsize=10)
         ax.grid(axis="y", alpha=0.3)
-        ax.legend()
         figures.append(("kernel_speedup.png", fig))
+
+    # 6. convex GJK/EPA (measured but previously never plotted)
+    fig, ax = plt.subplots(figsize=(7, 3.6))
+    for j, lab in enumerate(labels):
+        rows = [r for r in csvs[lab] if r["section"] == "convex"]
+        if not rows:
+            continue
+        r = rows[0]
+        ns = float(r["ns_per_pair"])
+        contacts = int(r["contacts"])
+        b = ax.barh([0], [ns], 0.5, color=mcolor("convex"))
+        ax.annotate(f"{ns:.0f} ns/pair, {contacts}/200 within 4 mm",
+                    (ns * 1.05, 0), va="center", fontsize=9)
+    ax.set_yticks([])
+    ax.set_xlim(0, 2000)
+    ax.set_xlabel("ns per convex cube pair (lower is better)")
+    ax.set_title("convexContact (GJK/EPA): 200 cube pairs,\n"
+                 "gap -4 mm (overlap) to +4 mm, 100 reps", fontsize=10)
+    ax.grid(axis="x", alpha=0.3)
+    figures.append(("convex.png", fig))
 
     setup_figures = make_setup_figures()
 
@@ -625,6 +680,7 @@ def main():
             "  D. 36-box pile thread scaling",
             "  E. hopper.mbfcp ms/step vs threads",
             "  F. Kernel parallel speedup (4050-triangle walls)",
+            "  G. Convex GJK/EPA (cube pairs)",
         ]
         for i, line in enumerate(lines):
             weight = "bold" if line.endswith(":") else "normal"
