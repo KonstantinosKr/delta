@@ -1,5 +1,15 @@
 # Delta
 
+## Major updates
+
+- 2026-12-21: Benchmark campaign (SSE2/AVX2, 16 CPUs) — penalty-block SIMD
+  verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
+  identified. See `docs/SOLVER-FINDINGS.md` and
+  `tools/bench/results/20261221-132550/`.
+- 2026-12-21: Layout change — all build trees now live under `builds/`
+  (`builds/build_main` for daily work); `tools/bench/make_report.py`
+  generates plots/setup diagrams and `report.pdf` from a benchmark run.
+
 ## Layout
 
 ```
@@ -38,8 +48,8 @@ output/       generated artefacts, git-ignored
 ## Build
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j && (cd build && ctest)   # 16 tests pass on the serial build
+cmake -S . -B builds/build -DCMAKE_BUILD_TYPE=Release
+cmake --build builds/build -j && (cd builds/build && ctest)   # all tests pass on the serial build
 ```
 
 Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.
@@ -48,14 +58,14 @@ Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.
 the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybridbatches` selects the narrowphase, default sphere):
 
 ```sh
-./build/delta --backend serial              # default
-./build/delta --backend serial --collision-model convex
-./build/delta --backend serial --collision-model penalty-boundary-aware
-./build/delta --backend amrex               # parallel, uniform grid
-./build/delta --backend amrex --mode regular  # parallel, refined to smallest body
-./build/delta --backend amrex --mode adaptive   # levels by body size
-./build/delta --backend amrex --mode reluctant  # refine only approaching pairs
-./build/delta --backend amrex --mode reluctant --dt-source grid  # ch.7 step bound
+./builds/build_main/delta --backend serial              # default
+./builds/build_main/delta --backend serial --collision-model convex
+./builds/build_main/delta --backend serial --collision-model penalty-boundary-aware
+./builds/build_main/delta --backend amrex               # parallel, uniform grid
+./builds/build_main/delta --backend amrex --mode regular  # parallel, refined to smallest body
+./builds/build_main/delta --backend amrex --mode adaptive   # levels by body size
+./builds/build_main/delta --backend amrex --mode reluctant  # refine only approaching pairs
+./builds/build_main/delta --backend amrex --mode reluctant --dt-source grid  # ch.7 step bound
 ```
 
 `--mode` applies to the amrex backend only:
@@ -110,6 +120,52 @@ penalty-boundary-aware, wrappers, convex GJK/EPA, CSV output) and
 `tools/bench/results/<UTC timestamp>/`. See `tools/bench/README.md` for the
 descriptions of every test and benchmark table, environment overrides, and
 output file columns.
+
+### December 2026 campaign (16 CPUs, SSE2 + AVX2)
+
+Latest full run: `tools/bench/results/20261221-132550` (all 18 ctest tests
+pass on both builds). Conclusions: `docs/SOLVER-FINDINGS.md`.
+
+**The workloads.** Two 45x45 triangle grids in the *same* plane shifted
+1.5 mm laterally (the degenerate coplanar case), random oriented pairs, and
+near-parallel pairs with a 0.5–3.5 mm gap; plus convex cube pairs (GJK/EPA)
+and two engine scenes (36-box pile, 15 651-body hopper).
+
+![Coplanar walls workload](docs/benchmarks/setup_coplanar_walls.png)
+![Random pairs workload](docs/benchmarks/setup_random_pairs.png)
+![Parallel overlap workload](docs/benchmarks/setup_parallel_overlap.png)
+![Convex cubes workload](docs/benchmarks/setup_convex_cubes.png)
+
+**Per-pair latency** (ns/pair, 1 thread, lower is better). `penalty-block`
+(SIMD Newton) is the fastest solver on every workload — 21 ns on coplanar
+walls, where it detects coplanarity and exits early (all pairs fall back to
+exact brute force at wrapper level). AVX2 roughly halves its cost versus
+SSE2. `bf` does not benefit from SIMD (branch-heavy) but is the fastest
+*accurate* model on degenerate-heavy geometry.
+
+![Pair solver latency](docs/benchmarks/pair_solvers.png)
+
+**Full wrapper calls** on the wall workload (ms/call, log scale). All
+accurate models cluster at ~340–400 ms; `penalty-boundary-aware` costs ~12×
+(4.4 s) but matches bf exactly — it is the accuracy oracle, not a production
+default.
+
+![Wrapper calls](docs/benchmarks/wrapper_calls.png)
+
+**Thread scaling**, 1 → 16 threads (AVX2). Kernels reach 8–9× on the
+16.4 M-pair wall workload; engine models 5.3–7.1× on the 36-box pile; the
+hopper (15 651 bodies) caps at ~1.8× because the serial driver/broadphase
+dominates — the next optimization target, not the solvers.
+
+![Kernel parallel speedup](docs/benchmarks/kernel_speedup.png)
+![36-box pile scaling](docs/benchmarks/thread_scaling.png)
+![Hopper scaling](docs/benchmarks/hopper.png)
+
+Bottom line: default to `hybrid`/`penalty-block` with AVX2 for converging
+meshes and plain `bruteforce` for degenerate-heavy ones; both are
+bf-accurate. Raw plots and diagrams for every run are in
+`tools/bench/results/<run>/plots/` (regenerate with
+`tools/bench/make_report.py`).
 
 One CMake project builds the core, `apps/dem3d` (`delta`), and the default test
 suites. The AMReX backend is built whenever an AMReX install is found; a machine

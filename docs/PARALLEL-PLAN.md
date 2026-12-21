@@ -88,7 +88,7 @@ threads). Without libomp the build prints a status line and stays scalar.
 
 ## Result (measured)
 
-`./build/parallel_bench` on this machine (8 CPUs, macOS, AppleClang, Release).
+`./builds/build_main/parallel_bench` on this machine (8 CPUs, macOS, AppleClang, Release).
 All numbers are ms/step; speedup is against 1 thread.
 
 **1. The real scenario — `hopper.mbfcp`, 15 651 bodies, `CollisionModel::Sphere`**

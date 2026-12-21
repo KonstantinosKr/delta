@@ -12,7 +12,7 @@
 #
 # Environment:
 #   OUT               result directory (default tools/bench/results/<UTC time>)
-#   BUILD_ROOT        where build-bench-<label> directories live (default repo root)
+#   BUILD_ROOT        where build-bench-<label> directories live (default repo builds/)
 #   JOBS              build parallelism (default nproc)
 #   BENCH_THREADS     comma list for parallel_bench; default derived from nproc
 #   RUN_AVX2          auto|on|off (default auto: on if /proc/cpuinfo has avx2)
@@ -31,12 +31,12 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 OUT="${OUT:-$ROOT/tools/bench/results/$(date -u +%Y%m%d-%H%M%S)}"
-BUILD_ROOT="${BUILD_ROOT:-$ROOT}"
+BUILD_ROOT="${BUILD_ROOT:-$ROOT/builds}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 RUN_AVX2="${RUN_AVX2:-auto}"
 RUN_TESTS="${RUN_TESTS:-1}"
 RUN_SOLVERS="${RUN_SOLVERS:-1}"
-mkdir -p "$OUT"
+mkdir -p "$OUT" "$BUILD_ROOT"
 
 # Thread list for parallel_bench: keep only counts <= available CPUs.
 if [ -z "${BENCH_THREADS:-}" ]; then

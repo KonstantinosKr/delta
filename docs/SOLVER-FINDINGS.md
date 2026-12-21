@@ -1,0 +1,98 @@
+# Solver findings (December 2026 benchmark campaign)
+
+Consolidated conclusions from the `tools/bench/run_all.sh` runs
+`20261221-103854` (baseline) and `20261221-132550` (hybrid Newton cap reduced
+to 4). Machine: 16 CPUs, SSE2 + AVX2 Release builds, commit `fc30131`.
+Raw logs, CSVs, plots and the PDF report live in
+`tools/bench/results/<run>/` (`report.pdf` combines setup diagrams and plots;
+regenerate with `tools/bench/make_report.py`).
+
+## 1. The workloads and what each one measures
+
+| workload | geometry | what it isolates |
+|---|---|---|
+| Coplanar walls | two 45x45 grids (4050 tris each) **in the same plane**, shifted 1.5 mm laterally — *not* two parallel planes | the degenerate case: penalty Newton hits the iteration cap on 100 % of pairs; measures coplanar pre-check and fallback cost |
+| Random oriented pairs | 200 A x 1000 B (~200 k pairs), random positions/orientations | general triangle-triangle cost, bf-agreement, fallback rates |
+| Parallel overlap | 1 A x 200 k B aligned in projection, z gap 0.5–3.5 mm | converging path: Newton needs 2–3 iterations, 0 fallbacks, exact bf agreement |
+| Convex cubes | 200 cube pairs, gap −4..+4 mm, 100 reps | GJK/EPA per-pair cost |
+| 36-box pile / hopper | engine scenes, 10/20 steps, 1–16 threads | driver vs kernel parallel scaling |
+
+## 2. Per-pair results (1 thread, ns/pair)
+
+| workload | bf | penalty-scalar | penalty-block | penalty-boundary-aware |
+|---|---|---|---|---|
+| coplanar walls (sse2) | 178 | 91 | 32 | 295 |
+| coplanar walls (avx2) | 147 | 82 | **21** | 259 |
+| random oriented (avx2) | 364 | 496 | **131** | 908 |
+| parallel overlap (avx2) | 161 | 224 | **84** | 300 |
+
+Key reading of the coplanar row: penalty-block "wins" there because the
+coplanar pre-check (a few SIMD dot products) *exits* instead of solving —
+every pair is flagged `failed` and the callers rerun `bfSolver`. The 21 ns is
+a cheap refusal, not a fast contact answer; wrapper-level penalty ends at
+bf-cost + pre-check (344 vs 320 ms).
+
+## 3. Solver verdicts
+
+- **`bf`** — the fastest *accurate* model on degenerate-heavy workloads
+  (walls, pile) at 16 threads: kernel 8.6× scaling, 320 ms/call walls,
+  2.67 ms/step pile (AVX2). Does not benefit from SIMD lanes (0.86–0.93×,
+  branch-heavy closed-form evaluations), but scales fine over threads.
+- **`penalty` (block)** — 3–4× over scalar penalty everywhere; 2–5× faster
+  than bf on *converging* workloads (random pairs 131 vs 364 ns). AVX2 doubles
+  its lanes (128→80 ns random). On coplanar geometry it degenerates to
+  pre-check + bf fallback. Plain penalty without the fallback is unsafe:
+  −62 % contacts on walls.
+- **`penalty-boundary-aware`** — accuracy oracle: bf-level agreement, 0
+  certified mismatches on all workloads. ~1.7–2.4× bf per pair, ~12× per
+  wrapper call (4.4 s vs ~0.34 s), and does not parallelize (1.01×). Reference
+  tool, not a production path.
+- **`hybrid` (triangle-pairs fallback)** — bf-accuracy at ≈bf-cost
+  (wrapper 343 vs 339 ms after the cap-4 change), bit-identical to brute force
+  by test contract. An insurance policy: never much slower than bf, sometimes
+  much faster (converging meshes). With the Newton cap at 4 the toll shrank
+  from 362→343 ms; SSE2 hybrid remains noisier (469/571 vs bf 369).
+- **`hybridWithPerBatchFallBack` is a duplicate** of
+  `hybridWithPerTriangleFallBack` — the source diff is cosmetic only and
+  benchmarks agree (identical contacts, timings within noise). Recorded in
+  `docs/ARCHITECTURE.md`; remove or actually differentiate.
+- **`Convex` (GJK/EPA)** — 1.26 µs/pair; by far the fastest engine model on
+  the pile (0.9 ms/step) but scaling saturates at ~1.7× (per-pair serial work).
+
+## 4. Parallelism picture
+
+| level | result |
+|---|---|
+| kernel call, 1→16 threads | 8–9× for bf/penalty/hybrid; 1.01× for boundary-aware |
+| engine models, 36-box pile | 5.3–7.1× for triangle models; Sphere driver-bound (can *lose* speed at 16 T) |
+| hopper, 15 651 bodies | 1.8× ceiling — serial driver/broadphase dominates (Amdahl) |
+
+## 5. Experiments performed
+
+- **Newton cap 8 → 4 for hybrid** (this change is in the tree:
+  `penaltySolverBlock` takes `maxNewtonIterations`; hybrid passes 4).
+  Effect: toll reduction on walls (wrapper 362→343 ms AVX2), pile 1T
+  20.7→17.6 ms; pairs that would converge at 5–8 iterations now take the
+  exact bf path. Marginal but positive; AVX2 clean, SSE2 hybrid noisy.
+- **Coplanar-check hoisting** (analysed, not implemented): the per-pair
+  coplanarity test must be paid wherever it sits and is already SIMD-amortized
+  inside the block; expected gain ≤ ~7 % on the wall workload only, within
+  noise. Not worth restructuring for.
+
+## 6. Roadmap (ordered by expected payoff)
+
+1. **Broadphase for the triangle models** — kernels currently receive all
+   A×B pairs; `TriBvh`/`ObstacleBvh`/Verlet grid already exist but only the
+   `Convex` model uses them. Fewer pairs beats faster pairs, and it is the
+   only fix for the hopper's 1.8× ceiling.
+2. **Warm-started Newton** — seed iteration *t* from the previous step's
+   barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
+3. **Vectorized bf fallback** (`bfSolverBlock`) — hybrid's failed pairs
+   currently rerun scalar `bfSolver` pair by pair.
+4. **Single precision** — `iREAL` is double; float doubles the AVX2 lane
+   count and halves memory traffic. Verify accuracy against bf first.
+5. **Parallelize the serial parts** — boundary-aware's exact coplanar solver
+   (1.01×) and the Sphere driver pair-loop (loses speed at 16 threads).
+
+Not worth more effort: more cap tuning, bf SIMD lanes, hoisting the coplanar
+check — all measured or bounded to noise by this campaign.

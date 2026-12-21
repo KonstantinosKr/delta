@@ -22,6 +22,8 @@
  SOFTWARE.
  */
 
+#pragma once
+
 #include "dim3/contact/contactpoint.h"
 #include <vector>
 
@@ -106,7 +108,8 @@ namespace delta {
 		iREAL*         xPB,
 		iREAL*         yPB,
 		iREAL*         zPB,
-		bool*          failed);
+		bool*          failed,
+		int            maxNewtonIterations = MaxNumberOfNewtonIterations);
 
 	  #pragma omp declare simd linear(xCoordinatesOfTriangleB:3) linear(yCoordinatesOfTriangleB:3) linear(zCoordinatesOfTriangleB:3) notinbranch
 	  extern void penaltySolver(

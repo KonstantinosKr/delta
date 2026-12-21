@@ -34,7 +34,7 @@ WITH_AMREX=off tools/bench/run_all.sh
 | Variable | Default | Meaning |
 |---|---|---|
 | `OUT` | `tools/bench/results/<UTC-time>` | result directory |
-| `BUILD_ROOT` | repo root | where `build-bench-<label>/` trees are created |
+| `BUILD_ROOT` | `builds/` | where `build-bench-<label>/` trees are created |
 | `JOBS` | `nproc` | build parallelism |
 | `BENCH_THREADS` | 1,2,4,8 up to cores | comma-separated thread counts for `parallel_bench` |
 | `RUN_AVX2` | `auto` | `auto` = on if CPU has AVX2, else `on`/`off` |
@@ -156,3 +156,8 @@ The historical `tools/bench/comparisons.md` table description is preserved as
 the reference format; master runs produce the raw logs/CSV needed to refresh
 it. `tools/bench/run_comparisons.sh` remains the older focused SSE2/AVX2
 solver+parallel comparison script; use `run_all.sh` for the complete suite.
+
+Consolidated conclusions from the December-2026 campaign (solver verdicts,
+hybrid duplication, Newton-cap experiment, roadmap) are written up in
+`docs/SOLVER-FINDINGS.md`; `python3 tools/bench/make_report.py [results-dir]`
+regenerates the plots, setup diagrams and `report.pdf` for a run.

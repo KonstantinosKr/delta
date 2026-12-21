@@ -2,7 +2,7 @@
 #
 # STALE: this harness still drives the amrex_contact `contact_dem` binaries,
 # which were removed when the morphologies moved into the delta backend. It has
-# not been ported. What it should do now: run `build/delta --backend amrex
+# not been ported. What it should do now: run `builds/build_main/delta --backend amrex
 # --mode <mode>` per morphology and `ctest -R "grid_modes|dt_controller"` for the
 # equivalence checks, then regenerate docs/RESULTS.md from those numbers.
 # Full verification: unit tests, cross-mode contact equivalence, benchmarks.
@@ -11,13 +11,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "${ROOT}"
 
-BIN="${ROOT}/build/contact_dem"
+BIN="${ROOT}/builds/build_main/contact_dem"
 OUT="${ROOT}/results"
 CTEST="${CTEST:-ctest}"
 mkdir -p "${OUT}"
 
 echo "== 1. unit tests =="
-"${CTEST}" --test-dir build --output-on-failure
+"${CTEST}" --test-dir builds/build --output-on-failure
 
 echo "== 1b. narrowphase variants on one trajectory (brute / hybrid / hybrid-fast) =="
 for np in brute hybrid hybrid-fast; do

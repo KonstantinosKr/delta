@@ -140,7 +140,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
                        yCoordinatesOfPointsOfGeometryB,
                        zCoordinatesOfPointsOfGeometryB,
                        numberOfTrianglesB / 3,
-                       xPA, yPA, zPA, xPB, yPB, zPB, failed);
+                       xPA, yPA, zPA, xPB, yPB, zPB, failed,
+                       4 /* bail to bf after 4 Newton iterations */);
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
@@ -280,7 +281,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
                        yCoordinatesOfPointsOfGeometryB,
                        zCoordinatesOfPointsOfGeometryB,
                        numberOfTrianglesB / 3,
-                       xPA, yPA, zPA, xPB, yPB, zPB, failed);
+                       xPA, yPA, zPA, xPB, yPB, zPB, failed,
+                       4 /* bail to bf after 4 Newton iterations */);
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
@@ -394,7 +396,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
                        yCoordinatesOfPointsOfGeometryB,
                        zCoordinatesOfPointsOfGeometryB,
                        numberOfTrianglesB / 3,
-                       xPA, yPA, zPA, xPB, yPB, zPB, failed);
+                       xPA, yPA, zPA, xPB, yPB, zPB, failed,
+                       4 /* bail to bf after 4 Newton iterations */);
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
@@ -534,7 +537,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
                        yCoordinatesOfPointsOfGeometryB,
                        zCoordinatesOfPointsOfGeometryB,
                        numberOfTrianglesB / 3,
-                       xPA, yPA, zPA, xPB, yPB, zPB, failed);
+                       xPA, yPA, zPA, xPB, yPB, zPB, failed,
+                       4 /* bail to bf after 4 Newton iterations */);
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));

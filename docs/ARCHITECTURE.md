@@ -17,17 +17,17 @@ The build currently passes **15/15 ctest** on the serial build
 ## 1. Quick start
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
-(cd build && ctest --output-on-failure)
+cmake -S . -B builds/build -DCMAKE_BUILD_TYPE=Release
+cmake --build builds/build -j
+(cd builds/build && ctest --output-on-failure)
 
 # Serial 3D app (default: hopper.mbfcp if present, otherwise 10^3 sphere pile)
-./build/delta --help
-./build/delta --scenario diagonal --collision-model convex
-./build/delta --backend amrex --mode adaptive --dt-source grid
+./builds/build_main/delta --help
+./builds/build_main/delta --scenario diagonal --collision-model convex
+./builds/build_main/delta --backend amrex --mode adaptive --dt-source grid
 
 # 2D app
-./build/delta2d --help
+./builds/build_main/delta2d --help
 ```
 
 CMake options:
@@ -248,10 +248,24 @@ scenario loads `input/dim3/hopper.mbfcp` if present.
 | `Penalty` | `penalty()` | Algorithm 5 Newton penalty solver (SIMD block); coplanar pairs are pre-flagged and fall back to `bfSolver`, failed pairs also rerun brute force |
 | `PenaltyBoundaryAware` | `penalty_boundary_aware.*` | separate model: interior penalty only when certified/interior; otherwise exact 6 vertex-face + 9 edge-edge + 2D coplanar/parallel-face solver |
 | `HybridOnTrianglePairs` | `hybridWithPerTriangleFallBack()` | penalty first, per failing triangle pair falls back to `bfSolver`; bit-identical to brute force |
-| `HybridOnBatches` | `hybridWithPerBatchFallBack()` | same hybrid structure, batch-labelled |
+| `HybridOnBatches` | `hybridWithPerBatchFallBack()` | duplicate of `hybridWithPerTriangleFallBack()`: the two functions are identical apart from variable names (see “Hybrid duplicates” below) |
 | `Convex` | `convex_narrowphase.*`, `TriBvh`, `ObstacleBvh` | new convex/non-convex path (see below) |
 | `none` | none | no contacts |
 | `PenaltyStat`, `Hybrid*Stat`, `GJK` | legacy/unwired in serial switch; report unsupported | listed in `Meta.h` for reference software |
+
+### Hybrid duplicates (2026-12 benchmark finding)
+
+`hybridWithPerTriangleFallBack()` and `hybridWithPerBatchFallBack()` are the
+same algorithm: both parallelize over triangles of A, run `penaltySolverBlock`
+on all B triangles, and fall back to `bfSolver` per failing triangle pair. The
+source diff shows only cosmetic differences, and the benchmarks agree:
+identical contact counts (205 194 on the 4050-triangle-wall workload) and
+timings within noise (wrapper 361.75 vs 364.68 ms/call on SSE2).
+
+The “batch” name promises a different fallback or contact-granularity
+(e.g. one nearest contact per batch) that was never implemented. Until it is,
+keep `HybridOnTrianglePairs` and treat `HybridOnBatches` as a duplicate to
+remove or actually implement — do not rely on it for different behaviour.
 
 ### `contactpoint` and normals
 

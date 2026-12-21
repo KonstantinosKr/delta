@@ -39,7 +39,6 @@ geometry.pvd
 dem2dviz/
 
 # CMake build trees (Phase 0 scaffolding)
-/build/
 /build-amrex/
 viztest/
 
@@ -60,6 +59,7 @@ tests/thesis/render_morphology.py
 # Generated benchmark logs/build trees from tools/bench/run_comparisons.sh
 /tools/bench/logs/
 /build-bench-*/
+/builds/
 
 # Benchmark result directory from tools/bench/run_all.sh
 /tools/bench/results/

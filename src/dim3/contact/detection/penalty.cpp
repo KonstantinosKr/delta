@@ -824,7 +824,8 @@ void delta::contact::detection::penaltySolverBlock(
   int          numberOfTrianglesB,
   iREAL*       xPA, iREAL* yPA, iREAL* zPA,
   iREAL*       xPB, iREAL* yPB, iREAL* zPB,
-  bool*        failed)
+  bool*        failed,
+  int          maxNewtonIterations)
 {
   const v2df A0x = v2splat(xCoordinatesOfTriangleA[0]);
   const v2df A0y = v2splat(yCoordinatesOfTriangleA[0]);
@@ -932,7 +933,7 @@ void delta::contact::detection::penaltySolverBlock(
     bool anySolve = false;
     for (int l = 0; l < kSimdLanes; ++l) anySolve = anySolve | (solveValid[l] != 0);
     #pragma GCC unroll 9
-    for (int i = 0; i <= MaxNumberOfNewtonIterations && anySolve; ++i)
+    for (int i = 0; i <= maxNewtonIterations && anySolve; ++i)
     {
       v2df dx[4], a[16], SUBXY[3], bv[4], dh[8], mx[6], g[4];
       v2df tmp1, tmp2, tmp3, tmp4, tmp5, tmp6;
@@ -999,7 +1000,7 @@ void delta::contact::detection::penaltySolverBlock(
 
       const v2di dxFinite = (dx[0] == dx[0]) & (dx[1] == dx[1]) &
                             (dx[2] == dx[2]) & (dx[3] == dx[3]);
-      const v2di apply = running & (i < MaxNumberOfNewtonIterations ? allTrue : v2false()) & dxFinite;
+      const v2di apply = running & (i < maxNewtonIterations ? allTrue : v2false()) & dxFinite;
       x[0] = v2sel(apply, x[0] - dx[0], x[0]);
       x[1] = v2sel(apply, x[1] - dx[1], x[1]);
       x[2] = v2sel(apply, x[2] - dx[2], x[2]);

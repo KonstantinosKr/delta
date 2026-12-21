@@ -99,5 +99,5 @@ Pre-SIMD = original scalar penalty loops.
   `tools/bench/run_comparisons.sh` (logs to `tools/bench/logs/`,
   override with `OUT=...`). Individually:
   `cmake --build build --target parallel_bench solver_bench`
-  then `./build/parallel_bench` / `./build/solver_bench`.
+  then `./builds/build_main/parallel_bench` / `./builds/build_main/solver_bench`.
   AVX2: configure with `-DDELTA_ENABLE_AVX2=ON` (requires AVX2 CPU).
