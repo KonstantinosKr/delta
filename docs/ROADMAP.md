@@ -10,8 +10,8 @@ Completed rows are removed; see `TODO.md` for the detailed open list and
 | # | Goal | Why it blocks use today |
 |---|---|---|
 | 1 | **`delta` runs a scenario from the CLI** | `--help`, `--scenario auto|diagonal`, `--collision-model`, `--mode`, `--dt-source` exist. Still missing `--steps`, `--dt`, `--out`, `--save-every`; `steps` is a literal 10. |
-| 3 | **One-command demo** | Build → run → view is split across README, `apps/dem3d/viz/state.pvsm` and `tools/`. A `make demo` equivalent is still missing. |
-| 4 | **Regenerate benchmark/CI table** | `docs/RESULTS.md` is now empty of stale numbers; `tools/bench/verify.sh` still references removed `contact_dem` binaries and no CI gates speed/physics. |
+| 3 | **One-command demo** | Build → run → view is split across README and `tools/report/`; the stale `state.pvsm` session was removed and a regenerated CLI-driven ParaView session + `make demo` equivalent is still missing. |
+| 4 | **Regenerate benchmark/CI table** | `docs/RESULTS.md` is now empty of stale numbers; `tools/bench/run_all.sh` runs tests + benchmarks, but no CI gates speed/physics yet. |
 
 ## P1 — short term (usable by others)
 
@@ -33,11 +33,12 @@ Completed rows are removed; see `TODO.md` for the detailed open list and
 | 15 | GPU / partitioned contact (8.3) | Only after 7/13 give a correct parallel baseline. |
 
 Additional open items (persistent contacts, offline convex decomposition,
-dynamic-dt subcycling, threading/NUMA, removing dead `gjk.cpp`) are tracked in
+dynamic-dt subcycling, threading/NUMA) are tracked in
 `TODO.md`.
 
 ## Explicitly not planned
 
 - More geometry formats. STL covers the shipped input; assimp handles the rest when present.
-- A GUI. ParaView sessions in `apps/dem3d/viz/` are the visualisation layer.
+- A GUI. VTU/PVD output + ParaView can be the visualisation layer once a
+  regenerated session/CLI frame flag exists.
 - Reimplementing every thesis chapter; `docs/THESIS-MAPPING.md` is the source of truth.

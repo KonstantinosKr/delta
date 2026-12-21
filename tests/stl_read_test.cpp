@@ -4,7 +4,7 @@
  * readPartGeometry used to go through assimp for every format, including STL.
  * STL now has a native reader (binary and ascii) and assimp is kept only for the
  * formats the repo does not ship. That swap is only safe if the two agree, so
- * this test checks the native path against the meshes actually in input/dim3:
+ * this test checks the native path with synthetic binary/ASCII STL data:
  *
  *   - the triangle and vertex counts match the header of each binary file,
  *   - the first triangle's coordinates are exact (the format has no compression),
@@ -33,31 +33,6 @@
 
 namespace {
 
-struct StlHeader {
-  unsigned int triangles;
-  std::string  path;
-  bool         present;
-};
-
-/* Read the declared triangle count straight out of the file, without using the
- * reader under test. */
-StlHeader probeBinaryStl(const std::string& path) {
-  StlHeader h;
-  h.path = path;
-  h.present = false;
-  h.triangles = 0;
-  std::ifstream in(path.c_str(), std::ios::binary);
-  if (!in) return h;
-  char header[84];
-  in.read(header, 84);
-  if (in.gcount() != 84) return h;
-  unsigned int n = 0;
-  std::memcpy(&n, header + 80, sizeof(n));
-  h.triangles = n;
-  h.present = true;
-  return h;
-}
-
 void writeFile(const std::string& path, const std::string& data) {
   std::ofstream out(path.c_str(), std::ios::binary);
   out.write(data.data(), (std::streamsize)data.size());
@@ -66,48 +41,6 @@ void writeFile(const std::string& path, const std::string& data) {
 }  // namespace
 
 int main() {
-  const std::string dir = std::string(DELTA_INPUT_DIR) + "/";
-
-  /* ---- the real meshes ------------------------------------------------ */
-  const char* names[] = {"Body.STL", "Rotor.STL", "TailRotor.STL", "turbine.stl"};
-  int checked = 0;
-
-  for (int i = 0; i < 4; ++i) {
-    const std::string path = dir + names[i];
-    const StlHeader h = probeBinaryStl(path);
-    if (!h.present) {
-      std::printf("  %-16s missing, skipped\n", names[i]);
-      continue;
-    }
-
-    delta::geometry::mesh::Mesh* mesh = delta::core::io::readPartGeometry(path);
-    CHECK(mesh != nullptr);
-
-    /* The native binary reader emits one face per triangle record, so the face
-     * count is what has to match the header. Mesh::replace() reads FROM the
-     * vectors you pass in (a confusing name); the accessors are the way out. */
-    std::vector<std::array<int, 3> > faces = mesh->getTriangleFaces();
-    CHECK(faces.size() == (std::size_t)h.triangles);
-
-    const std::vector<iREAL> x = mesh->getXCoordinatesAsVector();
-    const std::vector<iREAL> y = mesh->getYCoordinatesAsVector();
-    const std::vector<iREAL> z = mesh->getZCoordinatesAsVector();
-    CHECK(x.size() == 3u * (std::size_t)h.triangles);
-    CHECK(y.size() == x.size() && z.size() == x.size());
-
-    /* every face must index inside the emitted vertex list */
-    for (std::size_t f = 0; f < faces.size(); ++f)
-      for (int k = 0; k < 3; ++k)
-        CHECK(faces[f][k] >= 0 && (std::size_t)faces[f][k] < x.size());
-
-    std::printf("  %-16s %6u triangles -> %6zu coords  ok\n",
-                names[i], h.triangles, x.size());
-    delete mesh;
-    ++checked;
-  }
-
-  CHECK(checked > 0);
-
   /* ---- ascii and binary agree ----------------------------------------- */
   {
     /* Two triangles, one shared edge, written both ways. */
@@ -204,7 +137,7 @@ int main() {
   {
     bool threw = false;
     try {
-      delta::core::io::readPartGeometry(dir + "no-such-mesh.stl");
+      delta::core::io::readPartGeometry(std::string(DELTA_INPUT_DIR) + "/no-such-mesh.stl");
     } catch (const std::runtime_error&) {
       threw = true;
     }

@@ -53,12 +53,10 @@ src/core/                 shared types and IO plumbing
   State.{h,cpp}           iteration counter, dt, comparison/collision stats
   Parallel.h              OpenMP/SIMD macros + fork/join grain thresholds
   data/ParticleRecord.*   runtime body (state, geometry SoA, mass, inertia)
-  data/Structure.*        owns ParticleRecord vector + OctTree
-  data/OctTree.*          per-body spatial tree helper
+  data/Structure.*        owns ParticleRecord vector
   data/Meta.h             CollisionModel, Plot enums, Simulation meta
   io/read.*               native STL + `.mbfcp` readers
   io/FrameStaging.*       validation + .vtu/.pvd ASCII and VTK emitters
-  io/HumanInterface.*     legacy text help/CLI parsing helpers
 
 src/dim2/                 plane DEM solver
   Vec2.h, Dem2D.{h,cpp}   particles, contact routines, Engine2D
@@ -85,7 +83,7 @@ src/dim3/
     operators/             mesh/triangle/vertex/physics helpers
       physics.*            signed volume, mass, inertia, inverse inertia
     hull/granulate.* hullcube.*  procedural convex meshes
-    mesh/hopper.* cube.* surface.* blender.*  mesh constructors
+    mesh/hopper.* cube.* surface.*  mesh constructors
     material.*             material enum + density map
   dynamics/
     dynamics.{h,cpp}       rotation update (exponential map + SO(3) renormalise)
@@ -182,7 +180,7 @@ mass/inertia/inverse (set by `BodySpec` or loaders).
 - mesh geometry in SoA vectors `_xCoordinates/_yCoordinates/_zCoordinates`
   (3·numTriangles points, triangle order) plus `_ref*` body-frame copies;
 - mass, radius, diameter, halo diameter, epsilon, inertia 3×3, inverse 3×3,
-  bounding box, material, flags, `OctTree`.
+  bounding box, material, flags.
 
 `Sphere` shapes keep empty mesh arrays; collision model `Sphere` uses the
 radius/diameter fields directly.
@@ -232,8 +230,9 @@ integrals (density rescaled by `BodySpec`); sphere bodies use solid-sphere
 `world/scenario/configuration.cpp` builds lattice grids and computes
 sphere/mesh radii/masses so total mass matches the requested value; validates
 lattice spacing, positive finite mass/radius, and rejects initial overlap.
-The `scenarios::hopper` helper builds funnel/floor meshes; the app's default
-scenario loads `input/dim3/hopper.mbfcp` if present.
+The legacy helicopter/turbine/kaikoura/hopper scenarios and their STL assets
+were removed; only the two-particle crash scenarios and the `hopper.mbfcp`
+scenario remain. The app's default scenario loads `input/dim3/hopper.mbfcp` if present.
 
 ---
 
@@ -485,7 +484,8 @@ Dynamics (`dynamics.cpp`):
     throws on open/close failure;
   - both call `writePVD()` which scans existing frames via `glob`, sorts frames,
     writes/replaces `.pvd`, throws on failure.
-- `apps/dem3d/viz/state.pvsm`: ParaView session for hopper output.
+- The stale `apps/dem3d/viz/state.pvsm` ParaView session was removed (it had
+  hard-coded developer paths); VTU output is emitted through `FrameStaging`.
 
 ---
 
@@ -507,11 +507,10 @@ Dynamics (`dynamics.cpp`):
 `apps/dem2d/main.cpp`: 2D CLI and demo writer.
 
 Tools:
-- `tools/bench/bench.py`: CSV report/summary/verification utility;
-  `tools/bench/verify.sh` is stale (still references removed experiment
-  binaries).
+- `tools/bench/run_all.sh`: master benchmark runner; old `bench.py`/`verify.sh`
+  were removed.
 - `tools/report/*`: regenerate bug-report figures/videos; `hf_big`,
-  `hf_granulate`, `hf_video` drivers.
+  `hf_video` drivers; `make_penalty_boundary_pdf.py` builds the math PDF.
 
 ---
 
@@ -572,8 +571,8 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
     paths; dead `.ispc` prototypes were deleted (git history keeps them).
 11. **Known approximations**: one contact per pair (no manifolds), triangle
     contact zero-depth policy, scalar sphere inertia approximation remains on
-    some sphere paths, `HumanInterface` legacy `printManualPeano` is commented
-    out, `gjk.cpp` is dead legacy code with a `delete`/`new[]` mismatch.
+    some sphere paths. Dead legacy helpers (HumanInterface, OctTree, filter,
+    box/point/gjk/tune detection, blender, MultiBodyObject) were removed.
 
 ---
 
@@ -582,7 +581,7 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
 - **New narrowphase model**: add enum in `core/data/Meta.h`, implement kernel
   under `dim3/contact/detection/`, dispatch in `Engine::evaluateCandidates`
   (and AMReX if applicable), add tests, CLI mapping in `apps/dem3d/main.cpp`
-  and `HumanInterface`.
+  and the CLI.
 - **New broadphase**: replace `rebuildCandidateCache`/`binnedCandidates` in
   `Engine.cpp`; keep canonical order, superset contract, and rebuild count;
   update `tests/broadphase_test.cpp`.

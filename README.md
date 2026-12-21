@@ -28,7 +28,7 @@ src/dim3/     the 3D solver
   backends/   serial (Engine) and amrex (DemAmrexEngine, particle container,
               GridHierarchy for the four grid modes, DtController)
 apps/         one directory per app
-  dem3d/      main.cpp, backend.h, tools/ (scenario generators), viz/ (ParaView sessions)
+  dem3d/      main.cpp, backend.h
   dem2d/      main.cpp
 tests/        one executable per suite (ctest), plus thesis/ (opt-in)
 docs/         ARCHITECTURE (how the code works), SPEC, thesis mapping,
@@ -41,7 +41,7 @@ tools/        build_amrex.sh (vendored AMReX bootstrap), bench/ (measurements),
 tests/thesis/ thesis reference implementation of the hierarchy + contact law,
                 opt-in (-DDELTA_BUILD_AMREX_CONTACT=ON); nothing links it
 third_party/  vendored AMReX install (git-ignored)
-input/dim3/   scenarios (*.mbfcp) and geometry (*.STL)
+input/dim3/   hopper.mbfcp scenario data
 output/       generated artefacts, git-ignored
 ```
 

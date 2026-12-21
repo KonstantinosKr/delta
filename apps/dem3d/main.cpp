@@ -83,7 +83,6 @@ static std::vector<delta::world::structure::Object> makeSpherePile(
 
 int main(int argc, const char *argv[]) {
 
-	delta::core::Delta delta;
 	std::vector<delta::world::structure::Object> particles;
 
 	bool isSphere = true;

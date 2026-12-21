@@ -69,21 +69,7 @@ namespace delta {
 		  unsigned 				seed
 		);
 
-		/*
-		 *  Generate Particle
-		 *
-		 *  Creates granulate using hull algorithm.
-		 *
-		 *  @param center : center of geometry
-		 *  @param h : radius
-		 *  @returns mesh
-		 */
-		delta::geometry::mesh::Mesh *loadParticle(
-		  iREAL  				center[3],
-		  iREAL  				h
-		);
-
-		/*
+				/*
 		 *  Generate Particle
 		 *
 		 *  Creates granulate using hull algorithm.

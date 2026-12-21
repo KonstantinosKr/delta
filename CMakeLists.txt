@@ -175,12 +175,6 @@ add_executable(delta_dem2d_test "${PROJECT_SOURCE_DIR}/tests/dem2d_test.cpp")
 target_link_libraries(delta_dem2d_test PRIVATE delta2d_core)
 add_test(NAME dem2d COMMAND delta_dem2d_test)
 
-add_executable(delta_dem2d_demo "${PROJECT_SOURCE_DIR}/tests/dem2d_demo.cpp")
-target_link_libraries(delta_dem2d_demo PRIVATE delta2d_io)
-if(VTK_FOUND)
-  vtk_module_autoinit(TARGETS delta_dem2d_demo MODULES ${VTK_LIBRARIES})
-endif()
-
 add_executable(delta_dem2d_viz_test "${PROJECT_SOURCE_DIR}/tests/dem2d_viz_test.cpp")
 target_link_libraries(delta_dem2d_viz_test PRIVATE delta2d_io)
 if(VTK_FOUND)
@@ -277,11 +271,6 @@ target_link_libraries(hf_video PRIVATE delta3d_core)
 # The same for the full hopper.mbfcp scenario (15 651 bodies) and its timing.
 add_executable(hf_big "${PROJECT_SOURCE_DIR}/tools/report/hf_big.cpp")
 target_link_libraries(hf_big PRIVATE delta3d_core)
-
-# Ten convex granulates dropped into the funnel hopper (granulate hulls, so the
-# triangle contact model). Report/video driver, not a test.
-add_executable(hf_granulate "${PROJECT_SOURCE_DIR}/tools/report/hf_granulate.cpp")
-target_link_libraries(hf_granulate PRIVATE delta3d_core)
 
 # Guard for the shared .vtu writer: FrameStaging::validate() must reject the
 # geometry that would otherwise be written silently wrong.

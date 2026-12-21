@@ -112,21 +112,6 @@ void delta::world::World::createWorld()
     delta::world::scenarios::twoParticlesCrash(
     	_particles, _isSphere, _globalPrescribedMeshDensity, _globalPrescribedEpsilon);
   }
-  else if(_scenario == "turbine")
-  {
-    delta::world::scenarios::turbine(
-    	_particles, _globalPrescribedEpsilon);
-  }
-  else if(_scenario == "kaikoura")
-  {
-    delta::world::scenarios::kaikoura(
-    	_particles, _globalPrescribedEpsilon);
-  }
-  else if(_scenario == "helicopter")
-  {
-	delta::world::scenarios::helicopter(
-	_particles, _globalPrescribedEpsilon);
-  }
 }
 
 bool delta::world::World::hasGravity()

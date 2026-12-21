@@ -25,12 +25,9 @@ namespace delta {
 
 				for(int i=0; i<objects.size(); i++)
 				{
+					(void)maxMeshRefinement;
+					(void)enforceRefinement;
 					delta::core::data::ParticleRecord record(objects[i]);
-					if(maxMeshRefinement > record.getAvgMeshSize() || enforceRefinement)
-					{
-						record.refineTree(maxMeshRefinement);
-					}
-
 					this->_particles.push_back(record);
 					if(record.getIsObstacle())
 					{
@@ -49,9 +46,8 @@ namespace delta {
 				{
 					
 					delta::core::data::ParticleRecord record(objects[i]);
-					if (record.getIsMesh()) 
+					if (record.getIsMesh())
 					{
-						record.refineTree(record.getAvgMeshSize());
 						_numberOfTriangles += record.getNumberOfTriangles();
 					}
 					this->_particles.push_back(record);
@@ -85,16 +81,6 @@ namespace delta {
 			delta::core::data::ParticleRecord& Structure::getParticle(int i)
 			{
 				return this->_particles[i];
-			}
-
-			std::vector<std::array<iREAL, 6>> Structure::getGeometryGrid()
-			{
-				std::vector<std::array<iREAL, 6>> grid;
-				for(int i=0; i<_particles.size(); i++)
-				{
-					_particles[i].getTree().getBoundary(grid);
-				}
-				return grid;
 			}
 
 			std::vector<delta::core::data::ParticleRecord>& Structure::getAll()

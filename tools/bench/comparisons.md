@@ -96,7 +96,7 @@ Pre-SIMD = original scalar penalty loops.
   `delta_convex_narrowphase_test` all pass on SSE2 and the narrowphase test
   passes on AVX2.
 - Reproduce both SSE2 and AVX2 runs:
-  `tools/bench/run_comparisons.sh` (logs to `tools/bench/logs/`,
+  `tools/bench/run_all.sh` (historical logs were under `tools/bench/logs/`,
   override with `OUT=...`). Individually:
   `cmake --build build --target parallel_bench solver_bench`
   then `./builds/build_main/parallel_bench` / `./builds/build_main/solver_bench`.

@@ -30,8 +30,6 @@
 #include "dim3/contact/detection/bf.h"
 #include "dim3/contact/detection/penalty.h"
 #include "dim3/contact/detection/hybrid.h"
-#include "dim3/contact/detection/point.h"
-#include "dim3/contact/detection/box.h"
 #include "dim3/contact/detection/convex_narrowphase.h"
 #include "dim3/contact/detection/tri_bvh.h"
 #include "dim3/contact/detection/obstacle_bvh.h"
@@ -47,7 +45,6 @@
 #include "core/State.h"
 
 #include "dim3/geometry/material.h"
-#include "dim3/geometry/operators/vertex.h"
 #include "dim3/dynamics/dynamics.h"
 
 #include "dim3/world/World.h"
@@ -79,15 +76,6 @@ class delta::core::Engine
 
 		virtual ~Engine();
 
-		void hyperContacts(
-			double 								epsilonA,
-			double 								epsilonB,
-			std::vector<iREAL>& 				ex,
-			std::vector<iREAL>& 				ey,
-			std::vector<iREAL>& 				ez,
-			std::vector<std::array<iREAL,4>>& 	d
-			);
-		
 		/* steps */
 		void 	iterate();
 		void 	contactDetection();

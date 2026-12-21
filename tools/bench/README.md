@@ -155,8 +155,8 @@ For each build label (`sse2`, and `avx2` when enabled/available):
 
 The historical `tools/bench/comparisons.md` table description is preserved as
 the reference format; master runs produce the raw logs/CSV needed to refresh
-it. `tools/bench/run_comparisons.sh` remains the older focused SSE2/AVX2
-solver+parallel comparison script; use `run_all.sh` for the complete suite.
+it. The older focused `run_comparisons.sh`/`bench.py`/`verify.sh` harnesses
+were removed; use `run_all.sh` for the complete suite.
 
 Consolidated conclusions from the December-2026 campaign (solver verdicts,
 hybrid duplication, Newton-cap experiment, roadmap) are written up in

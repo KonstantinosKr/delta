@@ -12,7 +12,6 @@
 #include <string>
 #include <vector>
 #include "../../dim3/geometry/material.h"
-#include "core/data/OctTree.h"
 #include "../../dim3/world/structure/Object.h"
 
 namespace delta {
@@ -46,21 +45,6 @@ class delta::core::data::ParticleRecord
 		iREAL getMaxMeshSize();
 		iREAL getMinMeshSize();
 		iREAL getAvgMeshSize();
-
-		std::vector<iREAL> getClosestXCoordinatesTriangles(iREAL x[3]);
-		std::vector<iREAL> getClosestYCoordinatesTriangles(iREAL x[3]);
-		std::vector<iREAL> getClosestZCoordinatesTriangles(iREAL x[3]);
-
-		delta::core::data::OctTree& getTree();
-		void refineTree(iREAL maxMeshSize);
-
-		void getSubsetOfMesh(
-			iREAL x[3], 
-			iREAL epsilon,
-			std::vector<iREAL> &xCoordinatesPartial,
-			std::vector<iREAL> &yCoordinatesPartial,
-			std::vector<iREAL> &zCoordinatesPartial
-		);
 
 		std::array<iREAL, 9> getInertia();
 		std::array<iREAL, 9> getInverse();
@@ -108,7 +92,6 @@ class delta::core::data::ParticleRecord
 		std::array<iREAL, 9>    _inverse;
 		std::array<iREAL, 6>    _bbox;
 
-		delta::core::data::OctTree _tree;
 		delta::geometry::material::MaterialType _material;
 };
 

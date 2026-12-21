@@ -75,29 +75,6 @@ void delta::geometry::primitive::granulate::generateParticle(
   generateParticle2D(center, h, xCoordinates, yCoordinates, unit, numberOfTriangles);
 }
 
-//reposition particle
-delta::geometry::mesh::Mesh *delta::geometry::primitive::granulate::loadParticle(
-  iREAL  center[3],
-  iREAL  h
-) {
-  std::vector<iREAL> xCoordinates;
-  std::vector<iREAL> yCoordinates;
-  std::vector<iREAL> zCoordinates;
-
-  /* Was "input/rock.vtk" read by the legacy VTK parser. STL is the format the
-   * repo ships and the only one readPartGeometry needs a dependency for. */
-  const std::string fileinput = delta::core::io::inputPath("rock.stl");
-
-  delta::geometry::mesh::Mesh *mesh = delta::core::io::readPartGeometry(fileinput);
-
-  iREAL diagonal = mesh->computeDiagonal();
-  mesh->scaleXYZ(h/1.0/diagonal);
-
-  mesh->replace(xCoordinates, yCoordinates, zCoordinates);
-
-  return mesh;
-}
-
 /* Legacy overload: keeps consuming the process-wide drand48() stream, so an
  * unmodified scenario produces the same granulates it always did. */
 delta::geometry::mesh::Mesh *delta::geometry::primitive::granulate::generateParticle(

@@ -9,13 +9,13 @@ It was originally written against the experiment tree; the live paths are now
 `tests/thesis/include/contact/*.hpp` and `tests/thesis/{grid,physics}/` for the
 reference implementation, `src/dim3/contact/detection/` for the engine
 narrowphase, `src/dim3/{world/scenario,backends,geometry,dynamics}/` for the
-engine, and `tools/bench/bench.py`. It states plainly which claims are replicated,
+engine, and `tools/bench/run_all.sh`. It states plainly which claims are replicated,
 which are approximated, and which are out of scope. Some historical rows below
 still name the old experiment paths; treat `docs/ARCHITECTURE.md`, the live paths
 in this paragraph and `docs/SPEC.md` as authoritative. Since the original map,
 algorithmic GJK/EPA and BVH modules were added (`convexity.*`,
 `convex_narrowphase.*`, `tri_bvh.*`, `obstacle_bvh.*`, `CollisionModel::Convex`),
-while dead GJK scaffolding (`detection/gjk.*`) remains unused.
+while the old GJK scaffolding was removed.
 
 ---
 
@@ -47,9 +47,9 @@ while dead GJK scaffolding (`detection/gjk.*`) remains unused.
 | `DtController::stateOf` (`v_BA`, `gap`, separation/non-critical/critical) | 7.2: `v_BA = (v_A · d_AB) - (v_B · d_AB)`, positive ⇒ separation; critical when predicted halo overlap | Algorithm 11 lines 13–24 | Faithful |
 | `Dynamics`/`Diagnostics` (`kinetic_linear`, `kinetic_angular`, `momentum`, `max_penetration`, `contacts`, `tri_pairs`) | 7.3 metrics; 4.3/8.4 performance discussion | — | Faithful as diagnostics |
 | `src/dim3/geometry/mesh/{cube,hopper}.cpp`, hull/`granulate.cpp` — shape generation | 2.1 (triangulated rigid bodies; chapter 3 varies triangle count 10–40); 5.3 (triangle meshes as the collision primitive) | — | Convex closed meshes and hopper wall meshes exist; triangle counts still differ from chapter 3's 10–40 |
-| `src/dim3/world/scenario/scenarios.cpp` + `configuration.cpp` — lattice/scenario placement | chapter 3 initial drop configuration (Figure 3.1: particles above the hopper); 6.4.1 drop at initiation | Algorithm 1, initialisation phase | Lattice validation + meshes; `scenarios::hopper` path is not wired into `World`, hopper meshes exist in `input/dim3/hopper.mbfcp` |
+| `src/dim3/world/scenario/scenarios.cpp` + `configuration.cpp` — lattice/scenario placement | chapter 3 initial drop configuration (Figure 3.1: particles above the hopper); 6.4.1 drop at initiation | Algorithm 1, initialisation phase | Two-particle scenarios + lattice validation; legacy hopper/helicopter/turbine/kaikoura functions removed, hopper file remains in `input/dim3/hopper.mbfcp` |
 | `src/dim3/world/scenario/scenarios.cpp` — `twoParticlesCrashDiagonal` / `delta --scenario diagonal` | **7.3** *Particles that Reside on Different Grid Levels*, p. 111: unit cube, centres `(0.2,0.2,0.2)` and `(0.8,0.8,0.8)`, velocities `(0.1,0.1,0.1)` and `(-0.1,-0.1,-0.1)`, diameters 0.02 vs 0.2 | — | Faithful sphere branch; the app can run it with `--scenario diagonal` |
-| `tools/bench/bench.py` | 7.3 Figure 7.3: comparisons vs time (top), step size vs time (middle), wall time (bottom); 3.1 Table 3.1 symmetry metrics analogue | — | Reporting tool; `docs/RESULTS.md` currently publishes no measured numbers (stale tables removed) |
+| `tools/bench/run_all.sh` / `all_solvers_bench` | 7.3 Figure 7.3: comparisons vs time (top), step size vs time (middle), wall time (bottom); 3.1 Table 3.1 symmetry metrics analogue | — | Master benchmark runner; `docs/RESULTS.md` currently publishes no measured numbers (stale tables removed) |
 | `tests/narrowphase_test.cpp`, `tests/grid_modes_test.cpp`, `tests/dt_controller_test.cpp` | chapter 5–7 validation | — | Direct suites added; see `docs/THESIS-MATCH-PLAN.md` for still-open validation gaps |
 
 ---
@@ -133,8 +133,8 @@ and Gaussian elimination for the Newton direction. Appendix A.4 / Algorithm 14 i
 separate **GJK** simplex sub-distance. This code implements **Algorithm 5** (the
 penalty solver), because that is the method the thesis puts in the main algorithmic
 chapter and the one the hybrid of 5.6 falls back from. The unused Appendix A.4
-GJK scaffolding in `detection/gjk.cpp` is still not wired (the new convex path
-uses `convex_narrowphase.*` GJK/EPA instead). Note the
+The dead `detection/gjk.cpp` scaffolding was removed; the new convex path uses
+`convex_narrowphase.*` GJK/EPA instead. Note the
 consequence measured in `tests/test_narrowphase.cpp`: the penalty solver certifies
 ~79% of random triangle pairs with a maximum relative error of 2.4e-8, and the
 remaining ~21% (parallel faces, touching, degenerate simplices) fall back to brute
@@ -186,8 +186,8 @@ what chapters 5–7 measure.
 
 ## 7. Benchmark columns → thesis figures
 
-`tools/bench.py` consumes `mode,narrowphase,step,time,dt,contacts,candidate_pairs,
-tri_pairs,contact_checks,kinetic,penetration,wall_time_ms`:
+`tools/bench/run_all.sh` and `all_solvers_bench` produce benchmark logs/CSV for `mode`,
+`narrowphase`, contacts, candidate pairs, wall time, etc.:
 
 | CSV column | Thesis figure/metric |
 |---|---|
@@ -204,7 +204,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 (cd build && ctest)
 
-python3 tools/bench/bench.py --help
+tools/bench/run_all.sh
 ```
 
 ---
@@ -219,8 +219,7 @@ python3 tools/bench/bench.py --help
 * SIMD/vectorised kernels and loop-footprint optimisation (5.8).
 * Appendix A.4 GJK simplex implementation (Algorithm 14) — the thesis' main
   iterative solver remains Algorithm 5; modern convex GJK/EPA is available as an
-  optional `CollisionModel::Convex` path, while the old `detection/gjk.cpp`
-  scaffolding is unused.
+  optional `CollisionModel::Convex` path; the old `detection/gjk.cpp` scaffolding was removed.
 * Multi-contact manifolds, contact-point de-duplication, full inertia tensors.
 * Chapter 3's 1000-particle study, 10–40-triangle particle distribution and
   symmetry metrics (`IEx`, `IEmass`, `Mx`, `Mm`, `Varx`, `Varm`). Triangulated

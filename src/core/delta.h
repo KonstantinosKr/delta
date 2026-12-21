@@ -52,25 +52,4 @@
 #define iREAL double
 #endif
 
-namespace delta {
-	namespace core {
-		class Delta;
-	}
-}
-
-class delta::core::Delta
-{
-	private:
-		//int _test;
-
-	public:
-
-    Delta();
-    virtual ~Delta();
-
-	//public:
-	  //static std::vector< delta::geometry::Object> 	_objects;
-};
-
-
 #endif /* DELTA_CORE_DELTA_H_ */

@@ -39,13 +39,13 @@ the first implementation wave are done; the live open list is `TODO.md`.
    multi-level hierarchy pairs.
 3. **Adaptive dt**: benchmark chapter-7 controller on 7.3/hopper; make
    `--dt-source grid` default where safe once verified.
-4. **Benchmark gate**: repair `tools/bench/verify.sh`, generate reproducible
+4. **Benchmark gate**: use `tools/bench/run_all.sh` to generate reproducible
    ms/step/contact/fallback tables, gate CI.
 5. **Manifolds / persistent contacts**: multi-point contact manifold clipping,
    warm-start contact cache; one contact per pair remains.
 6. **Other thesis gaps**: full inertia tensor from mesh on all paths, offline
    convex decomposition for concave STL seams, chapter 3 hopper study + symmetry
-   metrics, manycore producer–consumer/GPU, removal/repair of dead `gjk.cpp`.
+   metrics, manycore producer–consumer/GPU.
 
 ## Ordering
 

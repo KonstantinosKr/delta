@@ -33,8 +33,6 @@ on). Benchmarks were not run in this dev container; speedup is unmeasured.
       approximation remains on some paths).
 - [ ] Chapter 3 hopper study: 1000 particles, 10–40 triangles, symmetry metrics
       `IEx/IEmass/Mx/Mm/Varx/Varm`.
-- [ ] Remove or repair dead `src/dim3/contact/detection/gjk.cpp` (`delete` vs
-      `new[]` UB; superseded by `convex_narrowphase`).
 - [ ] AMReX multi-rank adaptive/reluctant ghost exchange and cross-rank
       hierarchy pairs.
 
@@ -52,5 +50,5 @@ on). Benchmarks were not run in this dev container; speedup is unmeasured.
       + narrowphase + force reduction).
 - [ ] Threading plumbing: affinity/pinning, NUMA first-touch, persistent thread
       pool, tuned grains.
-- [ ] Repair `tools/bench/verify.sh` / benchmark gate, measure ms/step on a
-      benchmark machine, and regenerate results tables.
+- [ ] Run `tools/bench/run_all.sh` on a benchmark machine, record results, and
+      add a CI benchmark gate.
