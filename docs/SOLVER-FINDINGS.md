@@ -147,7 +147,7 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
   without the fallback.
 - **`penalty-boundary-aware`** — accuracy oracle: bruteforce-level
   agreement (6191 vs 6196 contacts; 0 certified mismatches on all
-  workloads). ~1.8–2.3× bruteforce per pair, ~13× per wrapper call
+  workloads). ~1.8–2.4× bruteforce per pair, ~13× per wrapper call
   (4350 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
 - **`hybrid`** — bruteforce-accuracy at ≈bruteforce wrapper cost
