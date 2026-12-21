@@ -16,6 +16,7 @@
 #   JOBS              build parallelism (default nproc)
 #   BENCH_THREADS     comma list for parallel_bench; default derived from nproc
 #   RUN_AVX2          auto|on|off (default auto: on if /proc/cpuinfo has avx2)
+#   RUN_SSE2          1|0 (default 0: the report uses AVX2 only)
 #   WITH_AMREX        if set: on|off; otherwise let CMake auto-detect AMReX
 #   DELTA_BENCH_CMAKE_FLAGS  extra CMake args
 #   TEST_TIMEOUT      per-test timeout seconds (default 600)
@@ -114,12 +115,18 @@ write_environment
 echo "results -> $OUT"
 echo "BENCH_THREADS=$BENCH_THREADS RUN_AVX2=$RUN_AVX2 JOBS=$JOBS"
 
-run_config sse2 OFF
+# The report renders the AVX2 build only (see tools/bench/make_report.py);
+# set RUN_SSE2=1 to also build and benchmark the SSE2 variant.
+RUN_SSE2="${RUN_SSE2:-0}"
+
+if [ "$RUN_SSE2" = "1" ]; then
+  run_config sse2 OFF
+fi
 
 if [ "$RUN_AVX2" = "on" ]; then
   run_config avx2 ON
 else
-  echo "AVX2 disabled or unavailable; only SSE2/default build benchmarked" | tee "$OUT/avx2-skipped.txt"
+  echo "AVX2 disabled or unavailable" | tee "$OUT/avx2-skipped.txt"
 fi
 
 {
@@ -130,6 +137,7 @@ fi
   echo "- CPUs: $(nproc 2>/dev/null || echo unknown)"
   echo "- BENCH_THREADS: $BENCH_THREADS"
   echo "- AVX2: $RUN_AVX2"
+echo "- SSE2: $RUN_SSE2"
   echo "- Tests: $([ "$RUN_TESTS" = 1 ] && echo run || echo skipped)"
   echo "- Solvers: $([ "$RUN_SOLVERS" = 1 ] && echo run || echo skipped)"
   echo "- Exit status: $overall"

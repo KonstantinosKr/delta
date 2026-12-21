@@ -38,6 +38,7 @@ WITH_AMREX=off tools/bench/run_all.sh
 | `JOBS` | `nproc` | build parallelism |
 | `BENCH_THREADS` | 1,2,4,8 up to cores | comma-separated thread counts for `parallel_bench` |
 | `RUN_AVX2` | `auto` | `auto` = on if CPU has AVX2, else `on`/`off` |
+| `RUN_SSE2` | `0` | also build/benchmark the SSE2 variant (report ignores it) |
 | `WITH_AMREX` | unset (CMake auto-detect) | `on`/`off` override `DELTA_USE_AMREX` |
 | `DELTA_BENCH_CMAKE_FLAGS` | disable VTK/assimp | extra CMake arguments |
 | `TEST_TIMEOUT` | `600` | per-ctest timeout in seconds |
