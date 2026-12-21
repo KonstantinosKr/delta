@@ -1,0 +1,145 @@
+\chapter{Tests, validation and benchmarks}
+\label{ch:bench}
+
+\paragraph{Thesis mapping.}
+The validation protocol covers the thesis' claims in chapters 5--7:
+brute-force oracle agreement (\thesisref{5.4}), Algorithm 5 certification and
+hybrid bit-exactness (\thesisref{5.5--5.6}), broadphase contact-set
+equivalence across the four grid modes (\thesisref{6.3--6.4}), the dynamic
+time step (\thesisref{7.1--7.2}) and the \thesisref{7.3} two-body comparison
+metrics. It additionally contains engineering tests (IO, regressions, CLI
+components) that have no thesis counterpart.
+
+\section{Test suites}
+
+\code{CTest} suites are one executable per source under \code{tests/};
+\code{tests/thesis/} holds the opt-in reference implementation.
+
+\begin{longtable}{p{0.22\textwidth}p{0.24\textwidth}p{0.46\textwidth}}
+\toprule
+ctest name & Source & Coverage / thesis anchor \\
+\midrule
+\code{viz_write} & \code{tests/viz_write_test.cpp} & Frame staging and
+VTU/PVD writer (validation of \thesisref{7.3} diagnostics). \\
+\code{dem_phase0} & \code{tests/dem_phase0_test.cpp} & Force direction,
+friction/Coulomb, walls, inertia edge cases, SO(3), energy, Convex/Sphere
+models, wall rest/impact (\thesisref{2.3}, \thesisref{5.1}). \\
+\code{dem2d}, \code{dem2d_viz} & \code{tests/dem2d*_test.cpp} & 2D extension
+tests, broadphase equivalence, energy, frame output. \\
+\code{narrowphase} & \code{tests/narrowphase_test.cpp} & Brute-force/penalty/
+hybrid analytic cases, unequal triangle counts, coplanar fast path, degeneracy
+and scale sweep, bit-exact fallback, penalty/hybrid statistics
+(\thesisref{5.4--5.6}, Algorithms 2--6). \\
+\code{broadphase} & \code{tests/broadphase_test.cpp} & Verlet cache superset,
+reuse, rebuild/invalidation, obstacle pairing, counts (\thesisref{6.3--6.4}
+equivalence analogue). \\
+\code{bvh} & \code{tests/bvh_test.cpp} & Triangle AABB BVH, pair traversal,
+obstacle index versus brute force (extension). \\
+\code{convex_narrowphase} & \code{tests/convex_narrowphase_test.cpp} &
+Convexity classification, GJK/EPA oracle, touching/degenerate cases,
+large-coordinate tolerance, split-face witnesses (extension). \\
+\code{convex_engine} & \code{tests/convex_engine_test.cpp} & Engine Convex
+dispatch, cache refresh, TriBvh non-convex, ObstacleBvh filtering/order, mixed
+pairs. \\
+\code{penalty_boundary_aware} & \code{tests/penalty_boundary_aware_test.cpp} &
+Pair helper and batch API against brute force: vertex-face, edge-edge,
+parallel/coplanar, touching, degenerate, random batches, contact conventions. \\
+\code{regression} & \code{tests/regression_test.cpp} & Latent mesh/bounds/
+scenario/force regressions. \\
+\code{stl_read} & \code{tests/stl_read_test.cpp} & Native STL ASCII/binary
+parsing and truncation. \\
+\code{hopper}, \code{hopper_fall} & \code{tests/hopper*_test.cpp} & mBFCp/hopper
+short run and spheres into meshed hopper/floor (\thesisref{7.3} scenario
+analogue; hopper mesh assets). \\
+\code{parallel} & \code{tests/parallel_test.cpp} & OpenMP 1 vs $N$ threads
+bit-identical contacts/state/kernels (\thesisref{8.1--8.2} concurrency
+validation). \\
+\code{frame_staging} & \code{tests/frame_staging_test.cpp} & Frame validation
+and ASCII round-trip. \\
+\bottomrule
+\end{longtable}
+
+AMReX-only tests (when \code{DELTA_USE_AMREX=ON}) are \code{grid_modes}
+(four morphologies contact-set equivalence), \code{dt_controller}
+(chapter-7 dynamics) and \code{dem_phase1_amrex} (MPI-gated). The opt-in
+thesis reference suites \code{thesis_grid} and \code{thesis_physics} are built
+only with \code{DELTA_BUILD_AMREX_CONTACT=ON}; they are the reference
+implementation of \code{tests/thesis/} and are not linked into production
+targets.
+
+\section{Validation contract}
+
+The protocol in \code{docs/SPEC.md} requires:
+\begin{enumerate}[nosep]
+  \item \textbf{Narrowphase unit tests}: analytic configurations with known
+  distances (vertex-face, edge-edge, parallel, coplanar, touching,
+  penetrating, degenerate) checked to $10^{-12}$ against brute force; hybrid
+  bit-identical to brute force.
+  \item \textbf{Broadphase equivalence}: for every scenario/mode, the contact
+  set after narrowphase equals the \code{NoGrid}+\code{BruteForce} reference
+  set with exact body IDs; any missing contact is a hard failure, extra
+  candidates are measured as efficiency.
+  \item \textbf{Determinism}: same seed and mode produce identical diagnostics
+  and contact counts on repeated runs.
+  \item \textbf{Performance}: report unique pairs, triangle pairs and contacts
+  per mode; adaptive/reluctant reduce candidate pairs versus NoGrid and
+  reluctant takes fewer, larger steps in the two-body test.
+  \item \textbf{Physics sanity}: head-on two-body collision conserves linear
+  momentum to $10^{-10}$ and does not increase energy; resting contact does
+  not sink beyond depth $\sim mg/k_n$.
+\end{enumerate}
+
+\section{Benchmarks and thesis figures}
+
+\code{tools/bench/run_all.sh} builds SSE2 and AVX2 (when supported), runs all
+configured tests and then runs \code{solver_bench}, \code{all_solvers_bench}
+(per-pair solvers, wrappers, convex GJK/EPA, CSV output) and
+\code{parallel_bench} (engine models and thread scaling). Results live under
+\code{tools/bench/results/<UTC timestamp>/} with raw logs and CSV; the report
+generator \code{tools/bench/make_report.py} produces setup diagrams, plots and
+\code{report.pdf}.
+
+The benchmark columns map to \thesisref{7.3} as listed in \ref{ch:io_apps}:
+candidate pairs (Figure 7.3 top), time step vs time (middle), wall time
+(bottom), plus contacts/tri-pairs/fallback frequency for the chapter-5 cost
+model.
+
+\paragraph{Reading the coplanar result.} The per-pair chart is kernel-only.
+On coplanar walls every pair is degenerate: the penalty solver's coplanar
+pre-check exits immediately (21\,ns/pair AVX2, 32\,ns SSE2) and the caller
+falls back to brute force; the 21\,ns is a cheap refusal, not a contact
+answer. At wrapper level penalty costs brute force plus pre-check
+(344 vs 320\,ms). Penalty-block is genuinely faster on converging workloads
+(random oriented 131 vs 364\,ns; parallel overlap 84 vs 161\,ns), where AVX2
+roughly halves its cost versus SSE2. \code{bf} is branch-heavy, does not
+benefit from SIMD lanes, but is the fastest accurate kernel on degenerate
+geometry.
+
+\paragraph{Model selection (December 2026 verdicts).}
+\begin{longtable}{p{0.30\textwidth}p{0.26\textwidth}p{0.38\textwidth}}
+\toprule
+Workload & Model & Why \\
+\midrule
+General triangle meshes & \code{hybrid} + AVX2 & Bit-identical to brute force
+by fallback; $\approx$brute-force cost on degenerate pairs; 2--5$\times$
+faster per pair on converging pairs. \\
+Degenerate/coplanar-heavy & \code{bruteforce} or \code{hybrid} & Brute force is
+the fastest accurate kernel (327\,ms/call walls, 8.5$\times$ scaling); hybrid
+is within about 5\% (343 vs 339\,ms at cap 4). \\
+Converging meshes & \code{hybrid}, never plain \code{penalty} & Plain penalty
+loses about 62\% contacts on walls without the fallback. \\
+Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
+(0.9\,ms/step); scaling saturates at about 1.7$\times$. \\
+Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
+solver-bound. \\
+Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
+about $12\times$ wrapper cost (4.4\,s vs 0.34\,s) and 1.01$\times$ scaling. \\
+\bottomrule
+\end{longtable}
+
+Thread scaling (1 to 16 threads, AVX2): kernels reach 8--9$\times$ on the
+16.4M-pair wall workload; engine models 5.3--7.1$\times$ on the 36-box pile;
+the hopper (15\,651 bodies) caps near 1.8$\times$ because the serial
+driver/broadphase dominates. Detailed numbers and raw logs are in
+\code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}
+currently publishes no measured tables (stale numbers were removed).

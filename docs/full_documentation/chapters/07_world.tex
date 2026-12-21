@@ -1,0 +1,81 @@
+\chapter{World, bodies and scenarios: \code{src/dim3/world}}
+\label{ch:world}
+
+\paragraph{Thesis mapping.}
+Body definition follows thesis \thesisref{2.1}; scenario construction covers
+the initial drop/lattice configuration in chapter~3 and \thesisref{6.4.1}, and
+the two-body experiment of \thesisref{7.3} is replicated verbatim. The legacy
+chapter-3 hopper study is out of scope (see \ref{ch:gaps}).
+
+\section{Files}
+
+\begin{longtable}{p{0.28\textwidth}p{0.64\textwidth}}
+\toprule
+File & Responsibility \\
+\midrule
+\code{World.h/.cpp} & World/container of bodies and obstacles, boundary
+information. \\
+\code{structure/Object.h/.cpp} & User-side body definition: sphere radius or
+mesh pointer, centre, material, obstacle/friction/convex flags, epsilon,
+velocities, mass/inertia state. \\
+\code{scenario/scenarios.h/.cpp} & Named scenarios, including the thesis 7.3
+two-particle diagonal crash and the hopper mBFCp path. \\
+\code{scenario/configuration.h/.cpp} & Lattice grid construction, sphere/mesh
+radius and mass computation, mesh mass rescaling to a requested total, scene
+validation (positive finite mass/radius, spacing, duplicate indices, initial
+overlap). \\
+\bottomrule
+\end{longtable}
+
+\section{Body definitions}
+
+\code{world::structure::Object} is the user-facing body. \code{BodySpec}
+(\code{src/core/BodySpec.h}) provides the typed builder used by tests and
+loaders: sphere or mesh (STL scaled to bounding diagonal \code{size}),
+chainable setters (density, obstacle, frictionless, concave, epsilon,
+velocity, angular velocity, impulse) and \code{build()}. At runtime the object
+is converted into a \code{ParticleRecord} (\ref{ch:core}).
+
+A mesh passed through \code{Object::setMesh} is stored by raw pointer without
+copying; lifetime is managed by the configuration/loader owner. Obstacles have
+mass zero (infinite mass/inertia in the force path).
+
+\section{The 7.3 two-body scenario (replicated)}
+
+\code{twoParticlesCrashDiagonal} (and CLI
+\code{--scenario diagonal}/\code{two-particles-crash-diagonal}) reproduces the
+initial condition of thesis \thesisref{7.3}, page~111:
+\begin{itemize}[nosep]
+  \item unit cube domain;
+  \item body centres $(0.2,0.2,0.2)$ and $(0.8,0.8,0.8)$;
+  \item velocities $(0.1,0.1,0.1)$ and $(-0.1,-0.1,-0.1)$;
+  \item diameters $0.02$ and $0.2$ (sizes are diameters).
+\end{itemize}
+The predicted first collision time follows from the geometry:
+\[
+  \frac{\|\mathbf{d}\|-r_a-r_b}{\|\mathbf{v}_{\text{rel}}\|}
+  = \frac{1.0392-0.11}{0.3464} \approx 2.68,
+\]
+consistent with the thesis' "collision around $t\approx 2.5$" statement. The
+app runs this as a sphere scenario (the faithful branch) or can combine it with
+the grid/dt controller tests.
+
+\section{Lattice configuration and validation}
+
+\code{configuration.cpp} builds lattice grids, computes body masses/radii
+(interpreting \code{size_min}/\code{size_max} as diameters, radius is half the
+size), rescales mesh mass to a requested total mass, and validates the scene:
+invalid mass/radius, duplicate indices and initial overlap are rejected. The
+old jittered hash insertion, fill-fraction enforcement and ground-plane flags
+were removed; gravity lives in the simulation meta and is applied by the
+engine.
+
+\section{Scenarios and chapter 3 comparison}
+
+Delta keeps the hopper asset \code{input/dim3/hopper.mbfcp} and the
+\code{mesh/hopper.cpp} mesh; the app loads the hopper by default when the file
+is present, otherwise a $10^3$ sphere pile. The two-particle scenario is the
+main thesis experiment; chapter~3's 1000-particle shape study, 10--40-triangle
+particle range and symmetry metrics ($IEx$, $IEmass$, $Mx$, $Mm$, $Varx$,
+$Varm$, Table 3.1) are not implemented. Legacy helicopter/turbine/kaikoura
+scenarios and their STL assets were removed.

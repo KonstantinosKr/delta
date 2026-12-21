@@ -1,0 +1,82 @@
+\chapter{Geometry and meshes: \code{src/dim3/geometry}}
+\label{ch:geometry}
+
+\paragraph{Thesis mapping.}
+Triangulated rigid bodies are the collision primitive of thesis
+\thesisref{5.3} and the geometric representation of \thesisref{2.1}. Mesh
+mass and inertia integration follows \thesisref{5.1} ("construct the inertia
+matrix ... adding up a series of simplices"). Procedural shape generation is
+largely an engineering extension used to build test scenarios.
+
+\section{Mesh representation}
+
+\begin{longtable}{p{0.30\textwidth}p{0.62\textwidth}}
+\toprule
+File(s) & Responsibility \\
+\midrule
+\code{structure/Mesh.h/.cpp}, \code{structure/Triangle.h/.cpp} & Mesh vertex
+and triangle containers, boundary queries, scaling about the centroid
+(\code{scaleXYZ}), mass and inertia helpers. \\
+\code{operators/mesh.*}, \code{operators/triangle.*},
+\code{operators/vertex.*} & Low-level mesh, triangle and vertex geometry
+operations used by the kernels. \\
+\code{operators/physics.*} & Signed volume, mass, inertia tensor and inverse
+inertia by simplex integration. \\
+\code{operators/hull/} & Vendored convex-hull / geometric-operator support
+library (vertex, triangle, mesh helpers). \\
+\code{hull/granulate.*}, \code{hull/hullcube.*} & Procedural convex shape
+generators for benchmarks and tests. \\
+\code{mesh/cube.*}, \code{mesh/hopper.*}, \code{mesh/surface.*} & Named mesh
+constructors, including the hopper wall geometry used by the hopper scenario. \\
+\code{material.*} & Material enum and density lookup table. \\
+\bottomrule
+\end{longtable}
+
+\section{Mass, inertia and centroid}
+
+\paragraph{Simplex integration (thesis 5.1).}
+\code{computeMass(material)} and \code{computeInertia(...)} integrate density
+over the triangulated volume. Negative signed volume is normalised by flipping
+the integrals; zero-volume or flat shells get zero mass and inertia.
+\code{computeInverseInertia(...)} inverts the tensor and turns a singular
+tensor into zero inverse; obstacle bodies get zero inverse inertia.
+
+This is the thesis' full-inertia construction for triangulated geometry. The
+reference implementation under \code{tests/thesis/include/contact/Types.hpp}
+still uses a scalar sphere approximation for its simplified bodies; that is a
+limitation of the reference tree, not of the production mesh path.
+
+\paragraph{Sphere bodies.}
+Spheres use the analytical solid-sphere mass and inertia
+($m=\rho\frac{4}{3}\pi r^3$, $I=\frac{2}{5}mr^2$), which is the natural
+analytical special case of the thesis' rigid-body representation.
+
+\paragraph{Scaling.}
+\code{scaleXYZ(s)} scales a mesh about its centroid,
+$\mathbf{v} \mapsto s(\mathbf{v}-\mathbf{c})+\mathbf{c}$, so the centroid and
+the body's local origin remain stable when \code{BodySpec::mesh} rescales an
+STL to a target size.
+
+\section{Mesh constructors and material}
+
+\code{mesh/cube.cpp} builds the unit/default cube used in validation and in the
+thesis \thesisref{7.3} two-body setup. \code{mesh/hopper.cpp} builds the wall
+mesh used by \code{input/dim3/hopper.mbfcp}. \code{hull/granulate.cpp} and
+\code{hull/hullcube.cpp} generate convex test shapes. \code{material.cpp}
+provides the density values used when mass/inertia are computed from geometry.
+
+The thesis' chapter~3 study varies particle triangularity (10--40 triangles per
+particle) and hopper/funnel geometry. Delta ships convex cubes/grained hulls
+and the hopper mesh, but the 1000-particle chapter-3 campaign and its symmetry
+metrics are not implemented; see \ref{ch:gaps}.
+
+\section{Convex classification support}
+
+The convex narrowphase (\ref{ch:detection}) consumes meshes classified at load
+time by \code{contact/detection/convexity.*}: a mesh is convex when it is a
+closed connected manifold with consistent half-edge winding and every face
+plane supports all vertices. The classifier also extracts the hull corner
+vertices for support mapping. This classification is an extension: the thesis
+works on triangle soups through the iterative/hybrid model rather than a
+separate GJK/EPA convex path (thesis Appendix A.4 mentions GJK as a
+sub-distance, but it is not the main algorithm).

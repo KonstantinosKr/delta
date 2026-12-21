@@ -1,0 +1,99 @@
+\chapter{IO, visualisation and applications}
+\label{ch:io_apps}
+
+\paragraph{Thesis mapping.}
+The thesis does not prescribe a file format or command-line interface. The IO
+and application layers exist to run the thesis experiments, write frames for
+visual validation, and report diagnostics comparable to \thesisref{7.3}
+(comparisons, step size and wall time). The scenario flags (especially
+\code{--scenario diagonal}) expose the replicated 7.3 setup.
+
+\section{Input}
+
+\paragraph{Files.} \code{src/core/io/read.h/.cpp}.
+
+\paragraph{STL.} Native ASCII and binary STL parsing validates the binary
+triangle count/size and rejects truncated or partial files. If assimp is found
+at configure time, non-STL mesh formats are delegated to it; without assimp,
+the native STL path is the only loader and unsupported formats report an
+error.
+
+\paragraph{mBFCp.} \code{readmbfcp()} reads the hopper scenario format:
+particles, obstacles, materials, gravity and surface contact
+spring/dashpot/friction values. The hopper input is
+\code{input/dim3/hopper.mbfcp}; scenario contact values are only applied when
+the opt-in CLI flag \code{--apply-scenario-contact} is used.
+
+\section{Output and frame staging}
+
+\paragraph{Files.} \code{src/core/io/FrameStaging.h/.cpp},
+\code{src/dim3/io/write.h/.cpp}, \code{src/dim2/Dem2DWrite.h/.cpp}.
+
+\paragraph{FrameStaging.} The shared validation and writer layer checks
+point/cell counts, component count ($\ge1$) and finite sizes. It has two VTU
+emitters: a VTK-backed writer when \code{DELTA_HAVE_VTK} is defined (multi-
+component \code{InsertNextTuple} arrays, Int64/UInt8 handling, throws on write
+failure), and an always-available ASCII writer with the same validation and
+failure semantics. Both write the accompanying \code{.pvd} index, scanning and
+sorting existing frames and replacing the index atomically, throwing on
+failure.
+
+\paragraph{3D and 2D bridges.} \code{dim3/io/write.cpp} builds a
+\code{FrameStaging} from particle records/grid data for 3D frames;
+\code{dim2/Dem2DWrite.cpp} wraps the same layer for the 2D solver. This is the
+visualisation layer for verifying simulations in ParaView; it is an engineering
+extension, not a thesis algorithm. The stale ParaView session file was removed.
+
+\section{Applications}
+
+\paragraph{\code{apps/dem3d/main.cpp} (\code{delta}).}
+The 3D command-line app supports:
+\begin{itemize}[nosep]
+  \item \code{--backend serial|amrex};
+  \item \code{--mode nogrid|regular|adaptive|reluctant} (AMReX only);
+  \item \code{--collision-model
+  sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybridbatches}
+  (with CLI aliases such as \code{penaltyboundaryaware});
+  \item \code{--dt-source fixed|grid} (grid only for
+  \code{adaptive}/\code{reluctant});
+  \item \code{--scenario auto|diagonal|two-particles-crash-diagonal};
+  \item \code{--apply-scenario-contact}, \code{-h/--help}.
+\end{itemize}
+Unknown or missing flags exit with status 2. The default scenario loads
+\code{input/dim3/hopper.mbfcp} if present, otherwise a $10^3$ sphere pile; the
+diagonal scenario builds the thesis \thesisref{7.3} two-body setup with zero
+gravity.
+
+\paragraph{\code{apps/dem3d/backend.h}.}
+Adapters connect the serial \code{Engine} and \code{DemAmrexEngine} to the app:
+AMReX initialisation happens in the app, the AMReX container is seeded from
+the serial state, gravity gating is centralised, and \code{--dt-source grid} is
+restricted to the hierarchy modes. The adapter prints diagnostics per step and
+can emit VTU frames.
+
+\paragraph{\code{apps/dem2d/main.cpp} (\code{delta2d}).}
+The 2D CLI and demo writer; see \ref{ch:dim2}.
+
+\section{Benchmark and report tools}
+
+\code{tools/bench/run_all.sh} is the master benchmark runner (see
+\ref{ch:bench}). \code{tools/report/} contains figure/video regeneration tools
+for the hopper bug report and the penalty boundary-aware mathematics PDF
+(\code{make_penalty_boundary_pdf.py}). \code{tools/report/make_report.py} and
+\code{tools/bench/make_report.py} generate plots, setup diagrams and
+\code{report.pdf} from a benchmark result directory.
+
+The reporting metrics map to thesis \thesisref{7.3}:
+\begin{longtable}{p{0.28\textwidth}p{0.64\textwidth}}
+\toprule
+Metric / column & Thesis figure/metric \\
+\midrule
+\code{candidate_pairs} & Figure 7.3 top, number of particle comparisons. \\
+\code{dt}, \code{time} & Figure 7.3 middle, step size vs simulated time. \\
+\code{wall_time_ms} & Figure 7.3 bottom, real time on a single core. \\
+\code{contacts}, \code{tri_pairs}, \code{contact_checks} & 5.4/5.6 cost model:
+15 primitive evaluations per triangle pair and fallback frequency. \\
+\code{kinetic}, \code{penetration} & Physics sanity checks of
+\code{docs/SPEC.md}. \\
+\bottomrule
+\end{longtable}

@@ -1,0 +1,177 @@
+\chapter{AMReX backend, multiscale grids and dynamic time step}
+\label{ch:amrex}
+
+\paragraph{Thesis mapping.}
+This directory contains the most directly thesis-facing infrastructure:
+\begin{itemize}[nosep]
+  \item the four grid morphologies of \thesisref{6.3} (\code{nogrid},
+  \code{regular}, \code{adaptive}, \code{reluctant});
+  \item drop/lift and virtual-particle inter-level transfer of
+  \thesisref{6.4.1--6.4.2};
+  \item the dynamic time-step controller of chapter~7
+  (\thesisref{7.1}, \thesisref{7.2}, Algorithms 11--12);
+  \item the chapter-7 three-level comparison experiment (\thesisref{7.3}).
+\end{itemize}
+The substrate is AMReX \code{BoxArray}/levels rather than a Peano spacetree;
+the morphology semantics are preserved, the traversal order and vertex-based
+association are approximated (see \ref{ch:gaps}).
+
+\section{Files}
+
+\begin{longtable}{p{0.30\textwidth}p{0.62\textwidth}}
+\toprule
+File & Responsibility \\
+\midrule
+\code{DemAmrexEngine.h/.cpp} & AMReX backend engine: particle container
+setup, neighbour-list pass, hierarchy pair loop, force cache, reductions and
+state sync. \\
+\code{DemParticleContainer.h} & SoA AMReX particle type (position, velocity,
+forces, body metadata). \\
+\code{GridHierarchy.h/.cpp} & Four grid morphologies, body-to-level drop rule,
+virtual inheritance, candidate pair generation and statistics. \\
+\code{DtController.h/.cpp} & Chapter-7 dynamic time step: pair states, critical
+approach prediction, local/global dt bounds, grid/no-tunnelling limits. \\
+\bottomrule
+\end{longtable}
+
+\section{AMReX backend flow}
+
+\code{DemAmrexEngine} stores particles in a
+\code{amrex::NeighborParticleContainer} with SoA components. Each step
+\code{detectAndDeriveForces()}:
+\begin{enumerate}[nosep]
+  \item clears/rebuilds the AMReX neighbour list
+  (\code{Redistribute}, \code{fillNeighbors}, \code{updateNeighbors},
+  \code{buildNeighborList(CheckPair, 2*reach)});
+  \item runs \code{forcePass()}:
+  \begin{itemize}[nosep]
+    \item \code{NoGrid}/\code{Regular}: iterate tiles and neighbour lists,
+    call \code{sphere()}, accumulate forces in \code{_forceCache}, then
+    \code{applyForceCache(dt)};
+    \item \code{Adaptive}/\code{Reluctant}: snapshot particles into
+    \code{GridBody}, call \code{_hierarchy.build(...)} on the retained
+    hierarchy, run the serial pair loop over \code{candidatePairs()} (both
+    endpoints evaluated, matching the serial engine's double storage), then
+    apply the cache;
+  \end{itemize}
+  \item gathers state across ranks through AMReX reductions and syncs to the
+  serial representation.
+\end{enumerate}
+The vendored AMReX build has \code{AMReX_MPI=OFF} by default and the
+adaptive/reluctant hierarchy pair list is single-rank only; multi-rank ghost
+exchange is open work (\ref{ch:gaps}). Non-sphere collision models are not
+wired into the AMReX path.
+
+\section{Four grid morphologies (thesis 6.3)}
+
+\paragraph{Level rule.} \code{GridParams} uses
+\code{refine_factor = 3}, so level $0$ has the domain edge and level $L$ has
+$h_L = h_0 / 3^L$ (27 children per cell in 3D, matching the thesis/Peano
+three-way partition). A body resides on the finest level $L$ satisfying
+$h_L \ge \text{size\_slack}\cdot\text{diameter}$, falling back to
+\code{max_level} (default 4). This is the drop rule of \thesisref{6.1/6.3/6.4.1},
+exposed with \code{size_slack = 1.0} compared with the thesis' hard-coded
+$1/3$-edge trigger (see \ref{ch:gaps}, D3).
+
+\begin{longtable}{p{0.18\textwidth}p{0.34\textwidth}p{0.40\textwidth}}
+\toprule
+Mode & Thesis & Code contract \\
+\midrule
+\code{NoGrid} & \thesisref{6.3} deteriorated space grid, mono-cell of 8
+vertices, everything compared & One \code{Box} covering the domain; candidates
+are all $N(N-1)/2$ pairs. Reference/oracle. \\
+\code{Regular} & \thesisref{6.3}: recursively refine all nodes until child
+cells are just larger than the smallest particle diameter & Full levels
+$0\ldots L_{\max}$ populated by the smallest body's level; empty cells still
+traversed; virtual downward inheritance. \\
+\code{Adaptive} & \thesisref{6.3}: refine only around particles; drop/lift;
+\thesisref{6.4.2} virtual particles & Only active (occupied) cells exist;
+coarse bodies inherited downward as virtual bodies; empty levels not created;
+\code{refinements}/\code{coarsenings} count pass-to-pass deltas. \\
+\code{Reluctant} & \thesisref{6.3}/\thesisref{7.1}: refine only around pairs
+that approach & Adaptive with refinement gated: refine a cell only when it
+holds at least two approaching bodies ($v_{BA}<0$) with gaps below
+\code{approach_gap}$\cdot h_L$; refused cells counted in
+\code{cells_refused} and bodies stay on the coarser level. \\
+\bottomrule
+\end{longtable}
+
+\paragraph{Virtual inheritance (thesis 6.4.2).} Coarse bodies are inherited
+downwards as virtual bodies at finer levels; a pair is emitted at the level of
+its finest member so coarse-vs-coarse pairs are never duplicated. The code
+implements real-vs-real, real-vs-virtual and virtual links with the same
+downward-only semantics. \code{GridParams::inherit_coarse} exposes the switch.
+
+\paragraph{Reluctant criterion.} The approach state uses
+$v_{BA} = (\mathbf{v}_B-\mathbf{v}_A)\cdot(\mathbf{c}_B-\mathbf{c}_A)$;
+closing pairs are negative. Rest ($|v_{BA}|\le10^{-12}$) deliberately counts
+as approaching so a static pile can refine; this is a documented deviation from
+the strict sign test. \code{min_bodies_to_refine} enforces the "at least two
+bodies" condition.
+
+\paragraph{Candidate pair contract and statistics.}
+\code{GridHierarchy::candidatePairs()} returns each unordered pair at most
+once, sorted by $(i,j)$, and must be a superset of the true contact set in
+every mode (false positives are filtered by the narrowphase halo test).
+\code{GridStats} reports \code{rawPairs}, \code{uniquePairs},
+\code{cellPairs}, \code{virtualLinks}, \code{cellsTotal},
+\code{cellsOccupied}, \code{levels}, \code{finestLevel},
+\code{minCellEdge}, \code{refinements}, \code{coarsenings} and
+\code{cellsRefused}. These correspond to the comparison counts of thesis
+\thesisref{7.3} and the morphology diagnostics of \thesisref{6.3/6.4}.
+
+\paragraph{Cell-based approximation.} The thesis associates particles with
+spacetree \emph{vertices} (unlimited particles per vertex) and traverses along
+a Peano space-filling curve. Delta uses AMReX \code{BoxArray} levels with
+\emph{cell}-based buckets and lexicographic \code{MFIter} order; the 28
+vertex-to-vertex comparisons of \thesisref{6.4.2} become cell-pair stencils.
+Consequently absolute cell/comparison counts are not numerically comparable to
+the thesis; only the ordering of the four modes is.
+
+\section{Dynamic time step: \code{DtController} (chapter 7)}
+
+\paragraph{State and constants.} \code{DtState} defaults are
+\code{inc = 1.1}, \code{dt_min = 1e-4}; the upper bound follows
+\thesisref{7.2}:
+\[
+  \Delta t_{\max} = \frac{h_{\min}}{2\,\text{inc}\,v_{\max}},
+\]
+where $h_{\min}$ comes from the actual finest created hierarchy level
+(\code{GridHierarchy::minCellEdge()}). The thesis text is inconsistent between
+\thesisref{7.1} (\texttt{hmax}) and \thesisref{7.2} (\texttt{hmin}); the code
+follows the conservative 7.2 reading (see \ref{ch:gaps}, D2).
+
+\paragraph{Pair state (Algorithms 11--12).} \code{stateOf} uses
+\code{GridBody::reach} (halo radius) and the closing velocity $v_{BA}$:
+separation is $v_{BA}\ge0$; a pair is critical when extrapolating both bodies
+by the predicted probe $p\Delta t = \Delta t(1+\text{inc})$ makes their halos
+overlap.
+
+\paragraph{Step update.}
+\begin{itemize}[nosep]
+  \item For a critical pair, the local bound is
+  $\Delta t_{\text{local}} = \tfrac12\,\text{gap}/|v_{BA}|$ (guarded by
+  $|v_{BA}|>\epsilon$).
+  \item At the end of the step: if any critical pair exists, the next step is
+  the minimum local bound (never below \code{dt_min}); otherwise
+  $\Delta t \leftarrow \Delta t\cdot\text{inc}$; finally clamp to
+  $\Delta t_{\max}$.
+  \item The no-tunnelling rule of \thesisref{7.1}(iii) is enforced as
+  $v_{\max}\Delta t \le \tfrac12 h_{\min}$.
+  \item The controller is seeded once from the first step and self-advances;
+  it is not reset every force pass.
+\end{itemize}
+The app gates the controller to \code{adaptive}/\code{reluctant};
+\code{nogrid}/\code{regular} use the uniform AMReX neighbour list and reject
+\code{--dt-source grid}. This is a documented contract mismatch relative to the
+thesis' three-way comparison, where the controller is exercised across the
+modes.
+
+\section{Parallelism notes}
+
+This AMReX backend uses AMReX's particle/neighbour machinery for
+particle-level execution, while the adaptive/reluctant pair loop is currently
+serial over \code{candidatePairs()}. The thesis' manycore concurrency
+(\thesisref{8.1--8.5}, Algorithms 13, 15, 16) and producer--consumer grid
+pipeline are out of scope; only the algorithmic content of chapters 6--7 is
+replicated.

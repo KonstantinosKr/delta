@@ -1,0 +1,126 @@
+\chapter{Overview and thesis coverage}
+\label{ch:overview}
+
+\section{Purpose of this document}
+
+Delta is a discrete-element (DEM) rigid-body code implementing the research of
+K.~Krestenitis~\cite{krestenitis2018parallel}. It contains a production 3D
+solver for spheres and triangulated rigid bodies, a serial and an AMReX-based
+backend, a plane 2D solver, benchmark tooling and an opt-in reference
+implementation of the thesis' algorithms.
+
+This document walks through each part of the repository in its own chapter and
+states, for every implementation unit:
+\begin{itemize}[nosep]
+  \item which files and entry points implement it;
+  \item which thesis chapter, section, algorithm or equation it corresponds to;
+  \item whether the correspondence is \emph{faithful}, \emph{approximated},
+    an \emph{extension} beyond the thesis, or explicitly \emph{out of scope}.
+\end{itemize}
+The short source-of-truth references are \code{docs/THESIS-MAPPING.md},
+\code{docs/SPEC.md} and \code{docs/ARCHITECTURE.md}. A local copy of the thesis
+PDF is \code{docs/thesis_kk.pdf}.
+
+\section{Repository layout}
+
+\begin{longtable}{p{0.24\textwidth}p{0.66\textwidth}}
+\toprule
+Path & Role \\
+\midrule
+\code{src/core/} & Shared platform types, contact parameters, body records,
+state, OpenMP/SIMD wrappers, STL/mBFCp readers, frame staging and VTU output. \\
+\code{src/dim3/contact/} & Contact representation, detection kernels and
+contact force/friction law. \\
+\code{src/dim3/geometry/} & Meshes, triangles, hull/granulate generators,
+material properties and mesh inertia integrals. \\
+\code{src/dim3/dynamics/} & Rotation update and kinetic-energy helpers. \\
+\code{src/dim3/world/} & World container, body definitions, scenarios and
+lattice configuration. \\
+\code{src/dim3/backends/serial/} & Serial reference engine and its broadphase
+cache. \\
+\code{src/dim3/backends/amrex/} & AMReX particle backend, four multiscale grid
+morphologies and the chapter-7 dynamic time-step controller. \\
+\code{src/dim2/} & Independent plane DEM solver (circles and triangles). \\
+\code{apps/} & \code{delta} (3D) and \code{delta2d} command-line apps. \\
+\code{tests/} & CTest suites plus the opt-in thesis reference implementation
+under \code{tests/thesis/}. \\
+\code{tools/bench/} & Master benchmark runner, per-solver benchmarks and report
+generation. \\
+\bottomrule
+\end{longtable}
+
+\section{Build configuration}
+
+The CMake project defines two core libraries, \code{delta3d_core} and
+\code{delta2d_core}, and links the apps and tests against them. Relevant
+options:
+\begin{longtable}{p{0.22\textwidth}p{0.66\textwidth}}
+\toprule
+Option & Meaning \\
+\midrule
+\code{DELTA_USE_AMREX} & Build the AMReX backend (default on when AMReX is
+found; \code{OFF} forces the serial-only build). \\
+\code{DELTA_ENABLE_OPENMP} & OpenMP over candidate pairs, particles and
+triangles; corresponds to thesis \thesisref{8.1/8.2} concurrency. \\
+\code{DELTA_ENABLE_AVX2} & Compiles the penalty block solver with AVX2
+(thesis \thesisref{5.8} SIMD motivation). \\
+\code{DELTA_BUILD_AMREX_CONTACT} & Opt-in \code{tests/thesis} reference
+suites. VTK and assimp are auto-detected optional dependencies (ASCII VTU
+fallback and native STL reader work without them). \\
+\bottomrule
+\end{longtable}
+
+\section{Thesis coverage at a glance}
+
+\begin{longtable}{p{0.30\textwidth}p{0.22\textwidth}p{0.42\textwidth}}
+\toprule
+Thesis topic & Chapter here & Status in Delta \\
+\midrule
+Geometric representation (2.1) & \ref{ch:core}, \ref{ch:geometry} &
+Faithful data model; mesh inertia integrals implemented, sphere inertia
+analytical. \\
+Contact force law (2.3) & \ref{ch:forces} & Linear spring--dashpot with
+Coulomb cap; constants differ from the thesis constitutive law
+(approximated). \\
+Time integration (5.1) & \ref{ch:dynamics} & Semi-implicit Euler and SO(3)
+orientation update; faithful in structure. \\
+Brute-force and iterative narrowphase (5.4--5.5) & \ref{ch:detection} &
+Algorithms 2--5 implemented; Appendix A.4 GJK replaced by separate
+GJK/EPA extension. \\
+Hybrid narrowphase (5.6) & \ref{ch:detection} & Per-pair brute-force fallback,
+bit-identical to brute force. \\
+Grid morphologies (6.1--6.4) & \ref{ch:amrex} & Four morphologies
+(\code{nogrid}, \code{regular}, \code{adaptive}, \code{reluctant}); cell-based
+AMReX levels approximate the Peano spacetree. \\
+Dynamic time step (ch.~7) & \ref{ch:amrex} & Algorithms 11--12 implemented,
+\texttt{dtMax} uses \texttt{hMin} per thesis 7.2. \\
+7.3 two-body experiment & \ref{ch:world} & Initial condition replicated
+verbatim; app flag \code{--scenario diagonal}. \\
+Chapter 3 hopper study & \ref{ch:gaps} & Out of scope (geometry partially
+present). \\
+Manycore / GPU (ch.~8) & \ref{ch:gaps} & OpenMP and AMReX only;
+producer--consumer/GPU out of scope. \\
+2D solver & \ref{ch:dim2} & Extension, not part of the thesis. \\
+\bottomrule
+\end{longtable}
+
+\section{Global conventions and invariants}
+
+\begin{itemize}
+  \item \textbf{Normal convention.} 3D contact-point normals are oriented from
+  body $B$ toward body $A$ (master-$A$ convention). \code{addCollision} inserts
+  a negated copy for $B$. The 2D solver uses the opposite convention $A \to B$.
+  \item \textbf{Canonical pair order.} Broadphase candidate pairs are unordered
+  pairs $i<j$, returned sorted.
+  \item \textbf{Surface gap and tolerance.} A triangle pair is accepted as a
+  contact when its minimum distance satisfies
+  $d \le \varepsilon_A + \varepsilon_B$; touching counts.
+  \item \textbf{Units.} \code{size_min}/\code{size_max} in scenario specs are
+  diameters (radius is half the size), matching thesis \thesisref{7.3}.
+  \item \textbf{Halo radius.} The engine uses a conservative halo radius
+  proportional to radius (thesis \thesisref{7.2} uses $1.001r$; the code uses
+  $1.1r$, see \ref{ch:gaps}).
+  \item \textbf{Depth policy.} Sphere contacts use real overlap depth; convex
+  contacts use EPA penetration; triangle-soup contacts use a contact-only
+  zero-depth policy driven by the dashpot.
+\end{itemize}

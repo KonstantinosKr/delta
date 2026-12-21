@@ -1,0 +1,110 @@
+\chapter{Core platform: \code{src/core}}
+\label{ch:core}
+
+\paragraph{Thesis mapping.}
+The core defines the data model of thesis \thesisref{2.1}
+(\emph{Geometric Representation of Rigid Bodies}), the halo/tolerance
+quantities of \thesisref{7.2}, and the shared-memory/SIMD scaffolding motivated
+in \thesisref{5.8} and \thesisref{8.1--8.2}. It is platform code, not a
+verbatim algorithm from the thesis.
+
+\section{Files and responsibilities}
+
+\begin{longtable}{p{0.30\textwidth}p{0.62\textwidth}}
+\toprule
+File & Responsibility \\
+\midrule
+\code{algo.h} & \code{iREAL} (default \code{double}), small math macros such as
+\code{DOT} and \code{INVERT}. \\
+\code{ContactParams.h} & Process-wide contact-law parameters:
+\code{spring}, \code{dashpot}, \code{friction}, \code{gravity}. Used by both
+2D and 3D contact laws. \\
+\code{Parallel.h} & OpenMP/SIMD abstraction macros
+(\code{DELTA_OMP}, \code{DELTA_OMP_SIMD}, parallel-for helpers, grain
+thresholds). Compiles to scalar loops without OpenMP. \\
+\code{BodySpec.h} & Typed builder for named bodies: sphere or mesh, density,
+obstacle/frictionless flags, epsilon, velocities, impulse, then
+\code{build()} returning a world \code{Object}. \\
+\code{State.h/.cpp} & Iteration counter, time step, comparison and collision
+statistics. \\
+\code{data/ParticleRecord.h/.cpp} & Runtime body record: position,
+centre of mass, orientation matrix, linear/angular velocities, mesh coordinate
+SoA arrays (current and reference), mass/radius/diameter/halo, inertia and
+inverse inertia, bounding box, material and flags. \\
+\code{data/Structure.h/.cpp} & Owns the vector of \code{ParticleRecord}s. \\
+\code{data/Meta.h} & \code{CollisionModel} enum (Sphere, BruteForce, Penalty,
+PenaltyBoundaryAware, Hybrid variants, Convex, \code{none}), \code{Plot} modes
+and \code{Simulation} meta-data (model, dt, gravity, plotting, contact
+resolution switch). \\
+\code{io/read.h/.cpp} & Native ASCII/binary STL parser and \code{mbfcp}
+scenario reader. \\
+\code{io/FrameStaging.h/.cpp} & Frame validation and VTU/PVD output (VTK or
+built-in ASCII emitter). \\
+\bottomrule
+\end{longtable}
+
+\section{Data model and thesis correspondence}
+
+\paragraph{Geometric representation (thesis 2.1).}
+A rigid body is either a sphere (radius, diameter) or a triangulated mesh
+stored in structure-of-arrays form (\code{xCoordinates}, \code{yCoordinates},
+\code{zCoordinates}, three vertices per triangle). The record also keeps the
+reference body-frame coordinates and a column-major $3\times3$ orientation
+matrix. Mass and inertia are either set from the mesh integrals (see
+\ref{ch:geometry}) or analytical for spheres. The thesis' geometric
+representation of rigid bodies maps to these fields; the only simplification
+is that the production narrowphase returns one contact point per body pair
+rather than a contact manifold.
+
+\paragraph{Halo and tolerance (thesis 7.2).}
+The record stores \code{radius}, \code{diameter}, \code{epsilon} and
+\code{haloDiameter}. The code's halo form follows the thesis' conservative
+pre-check idea ($r_{\text{halo}} = (1+\varepsilon_{\text{halo}})r$), with
+\code{halo_epsilon = 0.1} instead of the thesis' $0.001$ (see \ref{ch:gaps},
+D4). Broadphase reach and the dt controller use this halo radius; the exact
+triangle narrowphase uses the body epsilon tolerances.
+
+\paragraph{Contact parameters.}
+\code{ContactParams} is a process-wide configuration store accessed through
+\code{forces::setParams()} and \code{forces::params()}. Defaults are
+\code{spring = 2.0e5}, \code{dashpot = 0.5}, \code{friction = 0.5}. The param
+block is also readable from an \code{mbfcp} scenario when the opt-in CLI flag
+is used. The scheme corresponds to the thesis' contact-law parameters in
+\thesisref{2.3}; the specific constitutive calibration is discussed in
+\ref{ch:forces}.
+
+\paragraph{Simulation meta.}
+\code{Meta::Simulation} holds the selected narrowphase model, the time step,
+gravity switch and gravity vector, and the plotting policy. The
+\code{CollisionModel} enum is the switch used by the engine to dispatch among
+the thesis models and the newer extensions (PenaltyBoundaryAware, Convex).
+
+\section{Parallel and SIMD abstraction}
+
+\code{Parallel.h} chooses between OpenMP and a scalar build at compile time. It
+provides:
+\begin{itemize}[nosep]
+  \item \code{DELTA_OMP} (0/1) for multicore regions;
+  \item \code{DELTA_OMP_SIMD} and reduction variants for innermost SIMD loops;
+  \item dynamic-schedule helpers for unbalanced pair loops;
+  \item suppression of nested parallel regions.
+\end{itemize}
+This is the infrastructure for the thesis' loop parallelisation ideas
+(\thesisref{5.8}, \thesisref{8.1}, \thesisref{8.2}). Explicit SIMD batching
+(Algorithm 7) is only partially realised through compiler SIMD pragmas and the
+optional AVX2 penalty block; see \ref{ch:gaps}.
+
+\section{Input/output interfaces}
+
+\code{read.cpp} parses native STL files (ASCII and binary, validating binary
+count/size and rejecting truncated data) and the \code{mbfcp} scenario format
+(particles, obstacles, materials, gravity, surface contact parameters). If
+assimp is available, non-STL formats are delegated to it; without assimp the
+native STL path remains.
+
+\code{FrameStaging} is the shared validation and output layer. It checks
+point/cell counts, components and finite sizes, then emits either through VTK
+when available or through the always-available ASCII \code{.vtu} writer, and
+writes/replaces the accompanying \code{.pvd} index. This supports validation
+and visualisation of the chapter-7 experiments, though the thesis does not
+prescribe a file format.

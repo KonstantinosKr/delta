@@ -1,0 +1,86 @@
+\chapter{Contact forces and friction: \code{src/dim3/contact/forces}}
+\label{ch:forces}
+
+\paragraph{Thesis mapping.}
+The contact response corresponds to thesis \thesisref{2.3.1}
+(\emph{Repulsive Force}) and \thesisref{2.3.2} (\emph{Frictional Force}),
+including eq.~(2.1). The code keeps the spring--dashpot structure but does not
+reproduce the thesis' Hertzian/calibrated constitutive constants; absolute
+penetration depths are therefore not comparable to the thesis (see
+\textbf{approximated} below).
+
+\section{Files}
+
+\begin{longtable}{p{0.28\textwidth}p{0.64\textwidth}}
+\toprule
+File & Responsibility \\
+\midrule
+\code{forces.h/.cpp} & Parameter store (\code{setParams}/\code{params}),
+\code{normalForce}, \code{friction}, \code{reducedMass} and per-particle force
+accumulation (\code{getContactsForces}, \code{getContactForce}). \\
+\code{src/core/ContactParams.h} & Defaults and storage for \code{spring},
+\code{dashpot}, \code{friction}, \code{gravity}. \\
+\bottomrule
+\end{longtable}
+
+\section{Normal force (thesis 2.3.1)}
+
+\paragraph{Law.} The normal force magnitude is the clamped linear
+spring--dashpot law
+\[
+  f_n = \max\!\left(0,\; k_n\, d + 2\,\zeta\,\sqrt{k_n\, m_{\text{red}}}\, v_n\right),
+\]
+where $d$ is contact depth (for spheres the real overlap, for triangle-soup
+contacts zero with the dashpot providing the approach response), $v_n$ is the
+closing normal velocity, $k_n$ is \code{spring}, $\zeta$ is \code{dashpot} and
+\[
+  m_{\text{red}} = \frac{1}{1/m_A + 1/m_B}.
+\]
+With \code{dashpot = 0} the law degenerates to a pure linear penalty spring
+$f_n = k_n d$. The clamp at zero guarantees that separating contacts never pull.
+
+\paragraph{Obstacles.} Bodies with \code{mass <= 0} are infinite mass: their
+inverse mass is taken as zero and the reduced mass/dashpot is computed from the
+finite partner only. This gives the free body a unilateral obstacle response.
+
+\paragraph{Relation to the thesis.} The thesis uses a Hertzian/spring--dashpot
+normal force with calibrated constants ($k_s$, $k_d$, $\varepsilon=0.001$) in
+eq.~(2.1). Delta uses a linear spring--dashpot with the same structural form
+and \code{spring = 2.0e5}, \code{dashpot = 0.5}, \code{friction = 0.5}. The
+replication target of this project is contact detection and broadphase
+(chapters 5--7); the constitutive calibration is explicitly approximated.
+
+\section{Friction (thesis 2.3.2)}
+
+\paragraph{Relative velocity and Coulomb cap.} For a contact point, the
+tangential motion uses the relative contact-point velocity
+$\mathbf{v}_t = (\mathbf{v}_i-\mathbf{v}_j) - ((\mathbf{v}_i-\mathbf{v}_j)\cdot
+\mathbf{n})\mathbf{n}$. The friction force is directed opposite to
+$\mathbf{v}_t$ with magnitude $\mu f_n$ (\code{friction} is the Coulomb
+coefficient $\mu$), clamped to the Coulomb cone $\mu f_n$.
+
+\paragraph{Torque.} The force applied at the contact point is
+$\mathbf{f} = f_n\mathbf{n} + \mathbf{f}_t$; the arm from each body's centre to
+the contact point contributes torque
+$\boldsymbol{\tau} = \mathbf{r}\times(f_n\mathbf{n}+\mathbf{f}_t)$ to both
+trajectories. This is the standard rigid-body contact torque from thesis
+\thesisref{2.3.2}.
+
+\paragraph{Under-relaxation.} Force accumulation preserves the sign of $f_n$;
+under-relaxation never turns the normal force into an attractive one.
+
+\section{Per-body storage and application}
+
+\code{addCollision} stores one contact copy for body $A$ with the $B\to A$
+normal and one for body $B$ with the negated normal. During \code{deriveForces}
+each particle iterates its own stored contacts through
+\code{getContactsForces()}, so both sides receive equal-and-opposite impulses
+without double counting. \code{_maxForceMagnitude} is updated for diagnostics
+and wall-impact reporting.
+
+The contact-point geometry itself (points $P,Q$, midpoint, depth, normal
+orientation) is documented in \ref{ch:detection}. The thesis' contact-point
+de-duplication and multi-point accumulation over a contact set ($C_A$,
+\thesisref{2.3.1}) is not implemented; Delta keeps one contact per body pair,
+which is the main limitation for stable flat-face stacking (see
+\ref{ch:gaps}).

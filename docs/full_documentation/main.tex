@@ -1,0 +1,74 @@
+\documentclass[11pt,a4paper]{report}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,longtable,tabularx,array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  citecolor=blue!50!black,
+  urlcolor=blue!50!black,
+  pdftitle={Delta: Full Code Documentation and Thesis Mapping},
+  pdfauthor={Delta project}
+}
+
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\thesisref}[1]{\textsc{thesis}~#1}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  breaklines=true,
+  frame=single,
+  keepspaces=true
+}
+
+\title{Delta\\[0.5em]\large Full Code Documentation and Thesis Mapping}
+\author{Delta project documentation}
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\noindent
+This document describes every part of the Delta code base and maps each
+implementation unit to the PhD thesis it replicates:
+\begin{quote}
+K.~Krestenitis, \emph{Parallel Multiscale Contact Dynamics for Rigid
+Non-spherical Bodies}, PhD thesis, Durham University, 2018.
+\url{https://etheses.durham.ac.uk/id/eprint/13035/}
+\end{quote}
+A local copy of the thesis PDF is kept at \code{docs/thesis_kk.pdf}.
+The mapping is stated explicitly as \emph{faithful}, \emph{approximated},
+\emph{extension} or \emph{out of scope}; the authoritative short references
+live in \code{docs/THESIS-MAPPING.md} and \code{docs/SPEC.md}.
+
+\tableofcontents
+
+\input{chapters/01_overview}
+\input{chapters/02_core}
+\input{chapters/03_geometry}
+\input{chapters/04_contact_detection}
+\input{chapters/05_contact_forces}
+\input{chapters/06_dynamics}
+\input{chapters/07_world}
+\input{chapters/08_backends_serial}
+\input{chapters/09_backends_amrex}
+\input{chapters/10_io_apps}
+\input{chapters/11_dim2}
+\input{chapters/12_tests_bench}
+\input{chapters/13_gaps}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}

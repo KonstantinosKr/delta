@@ -1,0 +1,79 @@
+\chapter{Dynamics and time integration: \code{src/dim3/dynamics}}
+\label{ch:dynamics}
+
+\paragraph{Thesis mapping.}
+Time integration corresponds to thesis \thesisref{5.1}
+(\emph{Time Integration}), Algorithm 1 (the DEM blueprint): "velocities are
+updated by the interaction forces before the positions are updated". Delta
+uses semi-implicit (symplectic) Euler in the same order.
+
+\section{Files}
+
+\begin{longtable}{p{0.28\textwidth}p{0.64\textwidth}}
+\toprule
+File & Responsibility \\
+\midrule
+\code{dynamics.h/.cpp} & Linear and angular state update, exponential-map
+orientation update and SO(3) re-orthonormalisation. \\
+\code{properties.h/.cpp} & Kinetic energy helpers: translational
+$\frac12 m\|\mathbf{v}\|^2$ and full-tensor rotational
+$\frac12\boldsymbol{\omega}^{\mathsf T}I\boldsymbol{\omega}$. \\
+\bottomrule
+\end{longtable}
+
+\section{Integration scheme (thesis 5.1, Algorithm 1)}
+
+The update order is:
+\begin{enumerate}[nosep]
+  \item forces and contact impulses update linear and angular velocities:
+  \[
+    \mathbf{v} \mathrel{+}= \Delta t\,\mathbf{f}/m, \qquad
+    \boldsymbol{\omega} \mathrel{+}= \Delta t\,I^{-1}\boldsymbol{\tau};
+  \]
+  \item gravity is added (when enabled in simulation meta) and positions are
+  advanced using the updated velocities:
+  \[
+    \mathbf{x} \mathrel{+}= \Delta t\,\mathbf{v};
+  \]
+  \item orientation is advanced from angular velocity and re-projected onto
+  SO(3); mesh vertices are transformed into the world frame for the next
+  contact detection step.
+\end{enumerate}
+This is the faithful semi-implicit Euler blueprint of Algorithm 1. The thesis'
+quaternion state form is replaced in the production engine by a rotation
+matrix updated through an exponential map and re-orthonormalised after every
+step (degenerate columns reset to identity). The reference physics tree under
+\code{tests/thesis/physics/ContactDynamics.cpp} keeps the quaternion form.
+
+\section{Rotation and inertia}
+
+The orientation matrix is column-major. Angular velocity is updated in the
+body frame using the inertia tensor/inverse; torques from contact forces
+(\ref{ch:forces}) are integrated through \code{dynamics.cpp}. Obstacles have
+zero inverse inertia. Full mesh inertia tensors come from the geometry simplex
+integrals (\ref{ch:geometry}); sphere bodies use the analytical solid-sphere
+inertia.
+
+Kinetic energies in \code{properties.cpp} are used by the physics sanity tests
+(momentum/energy checks of \code{docs/SPEC.md}). The thesis' diagnostics in
+\thesisref{7.3} are the basis for those sanity checks, not a verbatim
+implementation of every thesis metric.
+
+\section{AABB walls (serial engine)}
+
+Wall contact lives in the serial engine's \code{updatePosition()} but belongs
+to the physics discussion:
+\begin{itemize}[nosep]
+  \item positions are clamped to $[\text{lo}+r_r,\text{hi}-r_r]$ with
+  $r_r=\min(\text{radius},\frac12(\text{hi}-\text{lo}))$; obstacles are skipped;
+  \item per axis, an approach speed at or below
+  $\max(10^{-3},2|g_{\text{axis}}|\Delta t)$ is treated as resting: normal
+  velocity is zeroed with no tangential damping or impulse;
+  \item faster impacts reflect the normal velocity with restitution $-0.5$,
+  damp the two tangential velocity components by $0.9$ once, and record the
+  impulse $m\,1.5|v_n|/\Delta t$ in \code{_maxForceMagnitude}.
+\end{itemize}
+The thesis' chapter~2 floor contact and chapter~3 hopper walls are
+geometry-driven. Delta's engine walls are axis-aligned boxes (approximated);
+the hopper scenario uses the mesh geometry loaded from
+\code{input/dim3/hopper.mbfcp} through the mesh narrowphase.

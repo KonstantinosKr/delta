@@ -1,0 +1,124 @@
+\chapter{Discrepancies, out-of-scope items and open work}
+\label{ch:gaps}
+
+\paragraph{Thesis mapping.}
+This chapter records where Delta deliberately differs from the thesis, which
+thesis parts are explicitly out of scope, and the open work tracked in
+\code{docs/THESIS-MAPPING.md}, \code{docs/THESIS-MATCH-PLAN.md},
+\code{docs/ROADMAP.md} and \code{TODO.md}.
+
+\section{Known discrepancies (D1--D5)}
+
+\paragraph{D1 --- two iterative narrowphases in the thesis.}
+Thesis \thesisref{5.5} (Algorithm 5) is a \emph{penalty solver}: quasi-Newton
+on $f=|x(a,b,g,d)-y(g,d)|^2$ with the six barycentric inequality constraints
+folded in via eq.~(5.1), a $4\times4$ Hessian and Gaussian elimination.
+Appendix A.4 (Algorithm 14) is a separate GJK simplex sub-distance. Delta
+implements Algorithm 5 in the plain penalty/hybrid kernels; the modern convex
+path is a separate GJK/EPA extension (\code{convex_narrowphase.*}), and the old
+dead GJK scaffolding was removed. The penalty solver certifies about 79\% of
+random pairs with maximum relative error $2.4\times10^{-8}$; the remaining
+pairs (parallel faces, touching, degenerate simplices) fall back inside the
+hybrid.
+
+\paragraph{D2 --- \texttt{dtMax} uses $h_{\min}$.}
+Thesis \thesisref{7.1} writes $h_{\max}$ while \thesisref{7.2} writes
+$h_{\min}$. Delta follows the conservative 7.2 reading:
+$\Delta t_{\max}=h_{\min}/(2\cdot\text{inc}\cdot v_{\max})$.
+
+\paragraph{D3 --- size rule.}
+Thesis \thesisref{6.3/6.4.1} phrases the drop trigger as particle diameter
+smaller than $1/3$ of the mesh edge; \code{GridParams::size_slack = 1.0}
+encodes "cell edge $\ge 1\times$ diameter". With \code{refine_factor = 3}
+these differ by one level at the boundary; the level is visible in
+\code{GridStats::levels}.
+
+\paragraph{D4 --- halo epsilon.}
+Thesis \thesisref{7.2/2.3.1} uses $e=0.001$ ($r_{\text{halo}} = 1.001r$);
+the code uses $0.1$ ($r_{\text{halo}} = 1.1r$) in \code{Types.hpp} /
+\code{GridParams}. Only the conservative pre-check radius and local dt are
+affected, not exact triangle distances.
+
+\paragraph{D5 --- scenario size units.}
+\code{size_min}/\code{size_max} are interpreted as \emph{diameters}
+(radius $= 0.5\cdot$size), matching \thesisref{7.3}'s "diameter 0.02 vs 0.2"
+and the \code{size_slack}$\cdot$diameter grid rule. Consumers treating them as
+radii double every body.
+
+\section{Explicitly out of scope}
+
+\begin{itemize}
+  \item \textbf{Peano/spacetree data structure, space-filling-curve order and
+  vertex-based association} (\thesisref{6.1}, \thesisref{6.2},
+  \thesisref{6.4}). AMReX \code{BoxArray} levels emulate the morphologies; the
+  bucket is a cell and traversal order is lexicographic, so floating-point
+  accumulation order differs.
+  \item \textbf{Triangle-mesh and particle-pair parallelisation}
+  (\thesisref{8.1--8.2}), \textbf{producer--consumer grid parallelisation}
+  (\thesisref{8.3}), grain-size study (\thesisref{8.4}) and asynchronous
+  exchange (Algorithms 15/16). Delta provides OpenMP and AMReX execution of
+  the same kernels instead.
+  \item \textbf{SIMD batching and loop-footprint optimisation}
+  (\thesisref{5.8}, Algorithm 7): only compiler SIMD pragmas and the optional
+  AVX2 penalty block solver are implemented; the batch hybrid variant is a
+  duplicate of the per-triangle hybrid.
+  \item \textbf{Multi-contact manifolds, contact-point de-duplication and full
+  point-set accumulation} (\thesisref{2.3.1}): one contact per body pair.
+  \item \textbf{Chapter 3 hopper study}: 1000 particles, 10--40-triangle
+  particle distribution and symmetry metrics ($IEx, IEmass, Mx, Mm, Varx,
+  Varm$, Table 3.1). Hopper meshes exist (\code{mesh/hopper.cpp},
+  \code{input/dim3/hopper.mbfcp}) but the study and metrics do not.
+  \item \textbf{Manycore producer--consumer/GPU workflow} (chapter 8).
+\end{itemize}
+
+\section{Approximations}
+
+\begin{longtable}{p{0.28\textwidth}p{0.30\textwidth}p{0.36\textwidth}}
+\toprule
+Thesis & Code & Consequence \\
+\midrule
+Peano spacetree, vertex association, SFC traversal & AMReX cell-based
+\code{BoxArray} levels with \code{refine_factor = 3} & Cell-pair stencils replace
+vertex-to-vertex comparisons; comparison counts not numerically comparable
+across the two implementations, only the ordering of modes. \\
+Full inertia from geometry & Mesh simplex integrals; sphere analytical; the
+opt-in reference \code{Types.hpp} still scalar for simplified bodies &
+Production mesh path faithful; reference tree simplified. \\
+Hertzian / spring--dashpot calibrated normal force & Linear penalty
+spring--dashpot, exposed \code{ContactParams} & Absolute penetration depths
+not comparable to the thesis. \\
+Contact-point de-duplication and set accumulation & One deepest contact per
+pair & Flat-face stacking is less stable; manifolds are open work. \\
+Halo $r = 1.001r$ & Halo $1.1r$ & Larger conservative pre-check radius only. \\
+\bottomrule
+\end{longtable}
+
+\section{Open work (ordered by expected payoff)}
+
+From \code{docs/ROADMAP.md} and \code{TODO.md}:
+\begin{enumerate}[nosep]
+  \item \textbf{Broadphase for triangle models}: kernels currently receive all
+  $A\times B$ pairs; \code{TriBvh}/\code{ObstacleBvh}/Verlet already exist but
+  only \code{Convex} uses them. Fewer pairs beats faster pairs; this is also
+  the only fix for the hopper's 1.8$\times$ ceiling.
+  \item \textbf{Warm-started Newton}: seed iteration $t$ from the previous
+  step's barycentric coordinates; typically 2--3 iterations collapse to 1.
+  \item \textbf{Vectorised brute-force fallback} (\code{bfSolverBlock}) so
+  hybrid's failed pairs do not rerun scalar brute force pair by pair.
+  \item \textbf{Single precision}: \code{iREAL} is \code{double}; float
+  doubles the AVX2 lane count and halves memory traffic, after verifying
+  accuracy against brute force.
+  \item \textbf{Parallelise the serial parts}: boundary-aware's exact coplanar
+  solver (1.01$\times$) and the Sphere driver pair loop (can lose speed at 16
+  threads).
+  \item \textbf{Multi-rank AMReX}: ghost exchange and cross-rank hierarchy
+  pairs for adaptive/reluctant; currently single-rank only.
+  \item \textbf{Multi-point contact manifolds} and persistent contact caches
+  for stable flat-face stacking.
+  \item \textbf{Chapter-3 hopper study} and symmetry metrics if required for a
+  full thesis replication.
+  \item \textbf{CI benchmark gate} using \code{tools/bench/run_all.sh}.
+\end{enumerate}
+
+Not worth further effort by current measurements: more Newton-cap tuning,
+brute-force SIMD lanes, and hoisting the coplanar check (bounded to noise).

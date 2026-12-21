@@ -1,0 +1,55 @@
+\chapter{2D solver: \code{src/dim2}}
+\label{ch:dim2}
+
+\paragraph{Thesis mapping.}
+The thesis is a 3D rigid-body study: its algorithms (chapter 5), grid
+morphologies (chapter 6) and time-step control (chapter 7) are formulated in
+3D. The 2D solver is a separate extension that reuses the same DEM blueprint
+(Algorithm 1 / \thesisref{5.1}) and the brute-force/SAT ideas on a planar
+problem. It is not claimed as a thesis replication.
+
+\section{Files}
+
+\begin{longtable}{p{0.28\textwidth}p{0.64\textwidth}}
+\toprule
+File & Responsibility \\
+\midrule
+\code{Vec2.h} & 2D vector type. \\
+\code{Dem2D.h/.cpp} & \code{Particle2D} (circle or triangle), contact routines,
+\code{Engine2D} and its integration/broadphase. \\
+\code{Dem2DWrite.h/.cpp} & VTU writer wrapper built on \code{FrameStaging}
+(compiled into \code{delta2d_io} so the core 2D solver stays VTK-free). \\
+\bottomrule
+\end{longtable}
+
+\section{Model and narrowphase}
+
+\code{Particle2D} is either a circle (radius) or a triangle (three local
+vertices with cached world vertices), storing scalar angle, angular velocity,
+scalar mass/inertia and an obstacle flag. A \code{Contact2D} stores a normal
+pointing $A\to B$ (opposite to the 3D master-$A$ convention) and positive
+overlap depth.
+
+Narrowphase routines:
+\begin{itemize}[nosep]
+  \item \code{circleCircle}: analytic circle--circle contact;
+  \item \code{circleTriangle}: circle against triangle edges/vertices;
+  \item \code{triangleTriangle}: separating-axis (SAT) test over edge axes;
+  \item \code{collide}: dispatch by pair type.
+\end{itemize}
+this is the planar analogue of the brute-force/oracle approach of
+\thesisref{5.4}; the 3D iterative penalty/hybrid and multiscale grids have no
+2D counterpart.
+
+\section{Engine and broadphase}
+
+\code{Engine2D} implements a uniform-cell \code{binnedCandidates()} broadphase
+plus a brute-force oracle, contact force application, semi-implicit
+integration and an exposed \code{contacts()} list. \code{Dem2DWrite} emits
+\code{.vtu}/\code{.pvd} frames through \code{FrameStaging}.
+
+\section{Validation}
+
+The 2D path is covered by \code{dem2d} (circles/triangles, SAT, broadphase
+equivalence, energy) and \code{dem2d_viz} (VTU/PVD content). The standalone
+\code{delta2d_core} target proves the physics core builds without VTK.

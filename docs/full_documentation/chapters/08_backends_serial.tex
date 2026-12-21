@@ -1,0 +1,121 @@
+\chapter{Serial backend: \code{src/dim3/backends/serial}}
+\label{ch:serial}
+
+\paragraph{Thesis mapping.}
+The serial engine is the reference execution path. Its narrowphase dispatch
+covers thesis \thesisref{5.4--5.6}; its \code{NoGrid}/all-pairs mode is the
+oracle broadphase of \thesisref{6.3}; its benchmark diagnostics correspond to
+the \thesisref{7.3} comparison experiments. The persistent Verlet-style
+candidate cache is an extension in the spirit of broadphase
+reuse, while the thesis' own broadphase is the multiscale grid implemented in
+the AMReX backend (\ref{ch:amrex}).
+
+\section{Files}
+
+\begin{longtable}{p{0.28\textwidth}p{0.64\textwidth}}
+\toprule
+File & Responsibility \\
+\midrule
+\code{Engine.h/.cpp} & Serial simulation loop, broadphase candidate cache,
+narrowphase dispatch, contact insertion, force derivation, integration, walls
+and convex cache. \\
+\bottomrule
+\end{longtable}
+
+\section{Simulation step}
+
+The main step (\code{Engine::iterate}) follows the DEM blueprint
+(Algorithm 1, \thesisref{5.1}):
+\begin{enumerate}[nosep]
+  \item optionally write a VTU frame through \code{FrameStaging};
+  \item if contacts are enabled (\code{meta.resolveContacts}):
+  \begin{itemize}[nosep]
+    \item \code{contactDetection()} obtains candidate pairs from the
+    broadphase;
+    \item \code{evaluateCandidates()} runs the selected narrowphase in parallel
+    over pairs into per-candidate result slots and then replays results
+    serially through \code{addCollision()} so insertion order is deterministic;
+    \item \code{deriveForces()} updates linear/angular velocities from stored
+    contacts in parallel over particles;
+  \end{itemize}
+  \item \code{updatePosition()} applies gravity, integrates positions, handles
+  AABB walls, updates orientation and mesh vertices, and updates \code{State};
+  \item counters and diagnostics are advanced.
+\end{enumerate}
+Setting \code{Simulation::resolveContacts = false} gives a kinematics-only run
+(gravity/walls/integration only).
+
+\section{Broadphase: Verlet-style cache and flat cells}
+
+\paragraph{Candidate cache.} \code{rebuildCandidateCache()} stores candidate
+pairs, a centre snapshot per particle, counts, skin and a rebuild generation
+(\code{getBroadphaseRebuildCount()}). A rebuild triggers when the cache is
+invalid, counts change, or any body moves more than \code{skin/2} from its
+snapshot; otherwise cached pairs are filtered against current halo reach,
+preserving a contact superset and deterministic order. The skin is
+$0.25\cdot$mean halo diameter.
+
+\paragraph{Cell hash and stencil.} The cache cell size is
+$(2\cdot\text{maxHalo}+\text{skin})(1+10^{-9})$. Binning uses a flat
+open-addressed cell hash plus counting-sorted contiguous particle arrays
+(deterministic, parallel scatter is thread-safe). A forward 13-offset
+half-stencil of the 26-neighbourhood emits each unordered free-free pair once;
+sorting gives canonical $(i,j)$ order. Obstacles are paired against free bins
+over their bounding cell range with the exact halo+skin predicate, with a full
+scan fallback for large ranges.
+
+\paragraph{Oracle path.} \code{contactDetectionBruteForce()} and
+\code{bruteForceCandidates()} provide the all-pairs oracle used for
+broadphase-equivalence validation; the cached path intentionally pairs
+obstacles only with free particles.
+
+\paragraph{Relation to the thesis.} The thesis \thesisref{6.3} uses the
+deteriorated/mono-cell grid as the all-pairs oracle and a multiscale tree for
+acceleration. Delta's serial cache is a different broadphase acceleration
+(Verlet/cell-hash) and is an implementation extension; the four thesis grid
+morphologies are implemented in \code{GridHierarchy} (\ref{ch:amrex}).
+
+\section{Narrowphase dispatch}
+
+\code{Engine::evaluateCandidates} switches on \code{CollisionModel}:
+\begin{longtable}{p{0.28\textwidth}p{0.64\textwidth}}
+\toprule
+Model & Kernel / path \\
+\midrule
+\code{Sphere} & \code{sphere()}, \code{sphereWithBarrierAB/BA}. \\
+\code{BruteForce} & \code{bf()} (Algorithms 2--4). \\
+\code{Penalty} & \code{penalty()}, Algorithm 5 with coplanar pre-check and
+brute-force fallback. \\
+\code{PenaltyBoundaryAware} & separate exact boundary-feature model. \\
+\code{HybridOnTrianglePairs} & \code{hybridWithPerTriangleFallBack()},
+Algorithm 6. \\
+\code{HybridOnBatches} & duplicate of the per-triangle hybrid (see
+\ref{ch:detection}). \\
+\code{Convex} & \code{convex_narrowphase.*}, \code{TriBvh},
+\code{ObstacleBvh}. \\
+\code{none} & no contacts. \\
+Legacy/stat entries & \code{PenaltyStat}, \code{Hybrid*Stat},
+\code{GJK} are unwired or unsupported in the serial switch. \\
+\bottomrule
+\end{longtable}
+Convex cache preparation (\code{prepareConvexCache()}) deduplicates the
+triangle soup into welded indexed vertices, classifies convexity, stores hull
+support points, builds a lazy per-body \code{TriBvh} for non-convex meshes, and
+refreshes on geometry/pose changes. Static obstacle meshes use a lazy
+\code{ObstacleBvh} invalidated explicitly.
+
+\section{Force derivation and walls}
+
+Contacts are added through \code{addCollision} with the master-$A$ normal
+convention; see \ref{ch:forces} for the normal/friction law and
+\ref{ch:dynamics} for integration and the AABB wall handling in
+\code{updatePosition()}.
+
+\section{Parallelism and determinism}
+
+OpenMP parallelises candidate evaluation and particle force loops
+(corresponding to thesis \thesisref{8.1/8.2} ideas). Determinism is preserved
+by per-candidate result slots, serial replay, counting-sort binning and
+canonical pair ordering; \code{parallel_test} requires bit-identical state
+between 1 and $N$ threads. This is an engineering guarantee stronger than the
+thesis' task-based parallel workflow and is tested explicitly.

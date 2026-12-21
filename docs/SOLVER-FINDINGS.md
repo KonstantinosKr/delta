@@ -58,7 +58,9 @@ Key reading of the coplanar row: penalty-block "wins" there because the
 coplanar pre-check (a few SIMD dot products) *exits* instead of solving —
 every pair is flagged `failed` and the callers rerun the bruteforce kernel (`bfSolver`). The 21 ns is
 a cheap refusal, not a fast contact answer; wrapper-level penalty ends at
-bruteforce-cost + pre-check (344 vs 320 ms).
+bruteforce-cost + pre-check (344 vs 320 ms). The ns/pair chart therefore ranks
+a rejection path alongside real contact solves; compare wrapper calls
+(`wrapper_calls.png`) for end-to-end cost.
 
 ## 3. Solver verdicts
 
@@ -86,6 +88,17 @@ bruteforce-cost + pre-check (344 vs 320 ms).
   `docs/ARCHITECTURE.md`; remove or actually differentiate.
 - **`Convex` (GJK/EPA)** — 1.26 µs/pair; by far the fastest engine model on
   the pile (0.9 ms/step) but scaling saturates at ~1.7× (per-pair serial work).
+
+**Best model by workload (recommendation).**
+
+| workload | best choice | why |
+|---|---|---|
+| General triangle meshes (safe default) | `hybrid` + AVX2 | bf-identical via per-pair fallback; ≈bf cost on degenerate pairs, 2–5× faster per pair when Newton converges |
+| Degenerate/coplanar-heavy (walls, dense pile) | `bruteforce`, or `hybrid` | bf is the fastest accurate kernel and scales 8.5×; hybrid ≈bf within ~5 % at cap 4 (343 vs 339 ms) |
+| Converging triangle meshes | `hybrid` + AVX2, never plain `penalty` | penalty-block wins per pair (131 vs 364 ns random), but plain penalty loses ~62 % contacts without fallback |
+| Convex bodies | `convex` (GJK/EPA) | 1.26 µs/pair, 0.9 ms/step on the pile; scaling capped at ~1.7× |
+| Sphere scenes (hopper) | `sphere` | engine default; serial driver/broadphase dominates |
+| Accuracy oracle / debugging | `penalty-boundary-aware` | exact bf agreement, but ~12× wrapper cost and 1.01× scaling — not production |
 
 ## 4. Parallelism picture
 
@@ -115,8 +128,8 @@ bruteforce-cost + pre-check (344 vs 320 ms).
    only fix for the hopper's 1.8× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
-3. **Vectorized bruteforce fallback** (``bfSolver` (bruteforce kernel)Block`) — hybrid's failed pairs
-   currently rerun scalar ``bfSolver` (bruteforce kernel)` pair by pair.
+3. **Vectorized bruteforce fallback** (`bfSolverBlock`) — hybrid's failed pairs
+   currently rerun scalar `bfSolver` pair by pair.
 4. **Single precision** — `iREAL` is double; float doubles the AVX2 lane
    count and halves memory traffic. Verify accuracy against bruteforce first.
 5. **Parallelize the serial parts** — boundary-aware's exact coplanar solver

@@ -1,0 +1,234 @@
+\chapter{Contact detection: \code{src/dim3/contact/detection}}
+\label{ch:detection}
+
+\paragraph{Thesis mapping.}
+This is the algorithmic heart of the replication. The thesis' chapter~5 defines:
+\begin{itemize}[nosep]
+  \item \thesisref{5.4} brute-force geometric comparison, Algorithms 2--4
+  (triangle distance, segment--segment, point--triangle);
+  \item \thesisref{5.5} iterative penalty method, Algorithm 5, eq.~(5.1);
+  \item \thesisref{5.6} hybrid (penalty first, brute-force fallback),
+  Algorithm 6;
+  \item \thesisref{5.8} SIMD/loop-footprint optimisation, Algorithm 7.
+\end{itemize}
+The \code{penalty}, \code{hybrid} and \code{bf} kernels are the direct
+replication. \code{coplanar}, \code{penalty_boundary_aware}, the convex
+GJK/EPA path and the BVH classes are extensions or hardening added in this
+code base; their status is stated per section.
+
+\section{Contact representation and conventions}
+
+\paragraph{Files.} \code{contactpoint.h/.cpp}, \code{forces/forces.*} (see
+\ref{ch:forces}), plus the narrowphase kernels below.
+
+\paragraph{Fields.} A \code{contactpoint} stores midpoint \code{x}, unit
+\code{normal}, \code{depth}, closest points $P$ on body $A$ and $Q$ on body
+$B$, friction flag, total epsilon, master/slave body indices and penetration.
+
+\paragraph{Normal orientation (master-A convention).} The normal points from
+$B$ toward $A$, $\mathbf{n} = (P-Q)/\|P-Q\|$. \code{addCollision()} stores the
+point for $A$ and inserts a copy with negated normal for $B$; each body then
+applies equal-and-opposite forces without double counting.
+
+\paragraph{Degenerate normals.} \code{hardennormal.h} handles coincident
+closest points ($d=0$): the normal is derived from the real triangle winding
+and centroids (A first, then B, oriented $B\to A$), or a centroid fallback for
+degenerate triangles, instead of relying on an unstable coordinate
+subtraction.
+
+\paragraph{Contact acceptance and depth.} A pair is accepted when
+$d \le \varepsilon_A+\varepsilon_B$. Triangle-soup contacts use \code{depth = 0}
+(contact-only policy; overlap forces arise from the dashpot while approaching).
+Sphere contacts report real overlap depth; convex contacts report EPA
+penetration depth. The thesis' contact decision is persistent contacts with
+deepest-point tracking; the code currently returns a single contact per pair
+(see \ref{ch:gaps}).
+
+\section{Bounding-sphere filter (thesis 7.2)}
+
+Before any triangle work the engine rejects pairs whose halo spheres do not
+overlap: $|c_B-c_A| > r^{\text{halo}}_A + r^{\text{halo}}_B + \text{margin}$.
+This matches the thesis' \thesisref{7.2} requirement for an explicit
+bounding-sphere pre-check before expensive triangle-to-triangle tests.
+
+\section{Brute force: \code{bf.*} (Algorithms 2--4)}
+
+\paragraph{Algorithm.} For triangles $T_A=(A,B,C)$ and $T_B=(D,E,F)$,
+\code{triangleTriangleBrute} evaluates:
+\begin{itemize}[nosep]
+  \item 6 point-to-triangle distances (each vertex of one triangle against the
+  other triangle), Algorithm 4;
+  \item 9 segment-to-segment distances (each edge pair), Algorithm 3;
+  \item total 15 primitive evaluations, taking the minimum and returning the
+  closest point pair $(P,Q)$, Algorithm 2.
+\end{itemize}
+This is faithful to thesis \thesisref{5.4}. The kernel is robust by
+construction (branch-heavy, so it does not benefit from SIMD lanes) and is
+the oracle used by all other triangle models and by the broadphase-equivalence
+tests.
+
+\code{bfSolver} is the scalar triangle-pair kernel with an OpenMP
+\code{declare simd} declaration for the inner loop; \code{bf()} is the wrapper
+that iterates over triangle arrays of both bodies, applies the epsilon
+acceptance rule and builds contact points.
+
+\section{Penalty solver: \code{penalty.*} (Algorithm 5)}
+
+\paragraph{Optimisation problem (thesis 5.5, eq.~5.1).}
+The closest-point problem between two triangles is posed with barycentric
+unknowns $x=(a,b,g,d)$:
+\[
+  x_{\text{pt}} = A + BA\,a + CA\,b, \qquad
+  y_{\text{pt}} = D + ED\,g + FD\,d,
+\]
+minimising $f = \|x_{\text{pt}}-y_{\text{pt}}\|^2$ subject to the six
+constraints
+\[
+  -a,\;-b,\;a+b-1,\;-g,\;-d,\;g+d-1 \le 0.
+\]
+The penalty objective is
+\[
+  P(x) = f(x) + \rho \sum_k \max(0,h_k(x))^2
+\]
+and Newton iterations minimise $P$ using the perturbed Hessian
+$H = h_f + \rho D_{\max}^{T}D_{\max} + \delta I$, with a $4\times4$ Gaussian
+elimination for the Newton direction, starting from
+$(1/3,1/3,1/3,1/3)$.
+
+\paragraph{Constants and certification.} The scale-relative constants follow
+\thesisref{5.5.2}:
+\begin{itemize}[nosep]
+  \item $\rho = 10^{10}s^2$, $\delta = 10^{-6}s^2$,
+  $\text{tol}=10^{-14}s^2$, where $s$ is a mean edge length;
+  \item Newton cap \code{MaxNumberOfNewtonIterations = 8} for the standalone
+  penalty solver;
+  \item a pair is certified only if the residual satisfies $g\cdot g \le
+  \text{tol}^2$ and feasibility is within the slack; iteration-cap hits,
+  near-zero/touching output and degenerate/zero-area edges
+  ($\sin^2\theta \le 10^{-24}$) are marked \code{failed};
+  \item the hybrid passes a lower Newton cap of 4 after the December 2026
+  benchmark campaign (a tuning deviation from the standalone 8).
+\end{itemize}
+When a pair is not certified the solver returns \code{fallback = true} so the
+hybrid can rerun brute force. The penalty objective permits a small excursion
+outside the feasible region, so an uncertified distance may be slightly shorter
+than the true one; that is why brute force remains the oracle.
+
+\paragraph{Block solver and SIMD.} \code{penaltySolverBlock} processes triangle
+batches with vectorised lanes and optional AVX2 support
+(\code{DELTA_ENABLE_AVX2}), realising the thesis' SIMD motivation
+(\thesisref{5.6/5.8}, Algorithm 7 in spirit). The penalty statistics
+(\code{getPenaltyIterationStatistics}, \code{getPenaltyFails},
+\code{MaxNumberOfNewtonIterations}) expose iteration counts and failure rates
+to the benchmarks.
+
+\section{Hybrid solver: \code{hybrid.*} (Algorithm 6)}
+
+\paragraph{Algorithm (thesis 5.6).} \code{hybridWithPerTriangleFallBack()}
+runs the penalty solver first. If a triangle pair does not certify, it falls
+back to \code{bfSolver()} for that pair only and increments the fallback
+statistic. This is Algorithm 6 of the thesis and enforces the robustness
+claim: the hybrid returns bit-identical distances/contacts to brute force
+while using Newton for the majority of converging pairs.
+
+\paragraph{Evaluation of the hybrid claim.} The unit tests assert bit-exact
+hybrid/brute-force equality. Measurements show the penalty solver certifies
+roughly 79\% of random triangle pairs, with remaining pairs (parallel faces,
+touching, degenerate simplices) falling back to brute force.
+
+\paragraph{Duplicate batch variant.} \code{hybridWithPerBatchFallBack()} is
+identical to the per-triangle variant apart from cosmetic variable names and
+agrees within noise in benchmarks (205\,194 contacts on the wall workload).
+The thesis' Algorithm 7 (hybrid on batches with SIMD lanes) is not actually
+implemented by this function; it should be removed or differentiated. See
+\ref{ch:gaps}.
+
+\section{Coplanar fast path: \code{coplanar.h}}
+
+\paragraph{Motivation.} Coplanar triangle pairs make the penalty objective flat
+along the shared plane: Newton has no unique closest point and spends its
+iteration budget before failing. This is the degenerate regime already
+identified in the thesis' discussion of parallel faces in \thesisref{5.5--5.6}.
+
+\paragraph{Implementation.} Both plain \code{penalty} and \code{hybrid}
+wrappers pre-detect coplanar pairs before Newton using a scale-relative test:
+\[
+  \sin\angle(n_A,n_B) = \|n_A\times n_B\| \le 10^{-6},
+\]
+and the plane offset divided by $\sqrt{s^2}$ (mean edge length) is at most
+$10^{-6}$. Coplanar pairs are flagged \code{failed} immediately and the caller
+uses \code{bfSolver}. This is an extension/hardening rather than a thesis
+algorithm, and it explains the benchmark artefact that the penalty kernel
+appears fastest on coplanar walls: its 21\,ns/pair is the cheap refusal, with
+every pair falling back to brute force (wrapper cost is brute force plus
+pre-check).
+
+\section{Penalty boundary-aware: \code{penalty_boundary_aware.*}}
+
+This is a separate contact model (\code{CollisionModel::PenaltyBoundaryAware}),
+not a variant hidden inside the plain penalty kernel. It uses the interior
+penalty solution only when that solution is certified strictly interior;
+otherwise it solves exact boundary features (6 vertex--face and 9 edge--edge
+terms in deterministic tie order mirroring brute force), plus a 2D
+orthonormal-projection solver for coplanar/parallel faces. Triangle contacts
+keep zero depth.
+
+The full mathematics and comparison against the plain penalty solver are in
+\code{docs/penalty-boundary-aware.pdf} (generated by
+\code{tools/report/make_penalty_boundary_pdf.py}). In benchmark verdicts it is
+the accuracy oracle: brute-force agreement with no certified mismatches, but
+roughly $12\times$ the wrapper cost and no parallel scaling. It is an extension
+and reference tool, not the thesis' Algorithm 5.
+
+\section{Convex / non-convex path (extension)}
+
+\paragraph{Files.} \code{convexity.*}, \code{convex_narrowphase.*},
+\code{tri_bvh.*}, \code{obstacle_bvh.*}.
+
+\paragraph{Convexity classification.} At load/first use, a mesh is welded into
+indexed vertices/triangles and classified as convex when it is a closed
+connected manifold with consistent half-edge winding and every face plane
+supports all vertices. The resulting \code{ConvexBody} stores only the strict
+hull corner points for support mapping.
+
+\paragraph{GJK distance and EPA penetration.} Convex mesh pairs use
+support-mapped GJK for distance and EPA for overlap penetration; the result is
+converted to one contact point with a $B\to A$ normal and EPA depth (if
+intersecting) or zero depth inside the epsilon margin. \code{convexity.*} and
+\code{convex_narrowphase.*} implement the modern GJK/EPA alternative to the
+thesis' Appendix A.4 simplex references; the old dead \code{gjk.cpp}
+scaffolding was removed. This path is an extension beyond the main thesis
+algorithms.
+
+\paragraph{Triangle BVH and obstacle BVH.} Non-convex or mixed mesh pairs are
+pruned with \code{TriBvh}: a triangle AABB hierarchy supporting raw AABB pairs
+plus epsilon-expanded AABB queries, followed by \code{bfSolver}. Static
+obstacle meshes are indexed once in \code{ObstacleBvh} (lazy build, rebuilt on
+obstacle metadata or triangle-count changes, invalidated explicitly) and queried
+for candidate wall triangles, preserving ascending full-scan order. The thesis'
+broadphase acceleration is the multiscale grid (chapter 6), not a per-body
+triangle BVH; the BVH is an engineering extension used by the custom
+\code{Convex} model.
+
+\section{Model selection summary}
+
+The benchmarks (\code{docs/SOLVER-FINDINGS.md}) lead to the following practical
+selection; a detailed discussion of why the coplanar row can mislead is in
+that document and in \ref{ch:bench}.
+\begin{longtable}{p{0.30\textwidth}p{0.26\textwidth}p{0.38\textwidth}}
+\toprule
+Workload & Recommended model & Reason \\
+\midrule
+General triangle meshes & \code{hybrid} + AVX2 & Brute-force identical by
+fallback; near-brute-force cost on degenerate pairs; 2--5$\times$ faster per
+pair on converging pairs. \\
+Degenerate/coplanar-heavy & \code{bruteforce}, or \code{hybrid} & Brute force is
+the fastest accurate kernel and scales well; hybrid is within about 5\%. \\
+Converging meshes & \code{hybrid}; never plain \code{penalty} & Plain penalty
+loses about 62\% of contacts on walls without the fallback. \\
+Convex bodies & \code{convex} & Fastest engine model on the cube pile; scaling
+saturates at about 1.7$\times$. \\
+Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
+but about 12$\times$ wrapper cost and no thread scaling. \\
+\bottomrule
+\end{longtable}

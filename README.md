@@ -195,3 +195,44 @@ fastest before any threading. The right panel shows how the SIMD models
 (penalty, hybrid) then scale with threads.
 
 ![Hopper scaling](docs/benchmarks/hopper.png)
+
+**Which model to use and when.**
+
+| workload | use | why |
+|---|---|---|
+| General triangle meshes (safe default) | `hybrid` with AVX2 | penalty-block first, per-pair bf fallback: bit-identical to bf, ≈bf cost on degenerate pairs, 2–5× faster per pair when Newton converges |
+| Degenerate/coplanar-heavy (coplanar walls, dense pile) | `bruteforce`, or `hybrid` to keep the converging-mesh upside | bf is the fastest accurate kernel there (327 ms/call walls, 8.5× scaling); hybrid is within ~5 % (343 vs 339 ms AVX2) |
+| Converging triangle meshes (few degenerate pairs) | `hybrid` with AVX2 — never plain `penalty` | plain penalty without fallback loses ~62 % contacts on coplanar walls |
+| Convex bodies | `convex` (GJK/EPA) | fastest engine model on the 36-box pile (0.9 ms/step); saturates at ~1.7× |
+| Sphere scenes | `sphere` | engine default; driver-bound, not solver-bound |
+| Accuracy oracle / debugging | `penalty-boundary-aware` | matches bf exactly, 0 certified mismatches, but ~12× wrapper cost and 1.01× thread scaling — not a production path |
+
+Bottom line: use `hybrid` with AVX2 as the production triangle model
+(bf-accurate, ≈bf cost on degenerate input, faster when Newton converges),
+or plain `bruteforce` on known degenerate-heavy meshes. `penalty-block` alone
+is not a drop-in (no fallback); `penalty-boundary-aware` is an oracle only.
+
+Raw plots and diagrams for every run are in `tools/bench/results/<run>/plots/`
+(regenerate with `tools/bench/make_report.py`).
+
+One CMake project builds the core, `apps/dem3d` (`delta`), and the default test
+suites. The AMReX backend is built whenever an AMReX install is found; a machine
+without one builds serial-only instead of failing. The thesis reference suites
+in `tests/thesis/` are opt-in (`-DDELTA_BUILD_AMREX_CONTACT=ON`, default OFF) and
+nothing in the core links them. Options: `-DDELTA_USE_AMREX=OFF` forces the
+serial build, `-DDELTA_BUILD_AMREX_CONTACT=OFF` keeps the experiment tree out.
+The AMReX install is built by `tools/build_amrex.sh`.
+
+The MPI test (`dem_phase1_amrex`, run at 1 and 2 ranks) is only configured when
+AMReX itself was built with MPI; the vendored 25.11 install is built with
+`AMReX_MPI=OFF`, so it is skipped there with a status message.
+
+We present a novel DEM (discrete element method) code with explicit time stepping. DEM codes simulate billions of small particles that interact with each other primarily through collisions. Different to state-of-the-art codes, we rely on triangulated non-spherical particles. This is computationally demanding, and we thus devise an asynchronous data exchange communication technique using MPI (Message Passing Interface) on manycore supercomputers, we discuss possible solutions to handle ghost particles that overlap multiple subdomains. At the compute node level, shared memory parallelism as well as vectorised SIMD executions are studied. On the algorithmic side, we explore a hybrid parallelisation approach and memory layouts that are suited to combine robust exact geometry checks with a fast penalty-based method.
+
+The following research would not have been possible without the funding from both the Engineering and Physical Sciences Research Council (EPSRC) and EDF Energy Generation.
+
+I would like to thank Durham University for the supercomputing resources and technical assistance. This work was made possible with the use of Durham University's local HPC facilities Hamilton and Intel Xeon Phi coprocessor cluster. I appreciate the support from Intel through Durham's Intel Parallel Computing Centre (IPCC) which gave me access to latest Intel software. I also made use of the facilities of N8 HPC provided and funded by the N8 consortium and EPSRC (Grant No. N8HPC_DUR_TW_PEANO). The Centre is coordinated at the time by the Universities of Leeds and Manchester. I'm also grateful for the access to ATHOS HPC resources provided by EDF R\&D in France and Advanced Research Computing High End Resource (ARCHER) HPC services at the Edinburgh Parallel Computing Centre.
+
+Experiment videos can be found here: https://www.youtube.com/channel/UCZNTVjbweeKB0eKhsqBmXZQ
+
+Konstantinos Krestenitis (contact @ ikonstantinos [dot] com)
