@@ -58,6 +58,32 @@ def load_parallel(path: Path):
     return hopper, pile, kernel
 
 
+# One color per solver across every plot, so the reader can trace a model
+# through the whole report.
+_MODEL_COLORS = {
+    "sphere": "#17becf",
+    "bruteforce": "#1f77b4",
+    "penalty": "#2ca02c",
+    "penalty-scalar": "#98df8a",
+    "penalty-block": "#2ca02c",
+    "penalty-boundary-aware": "#d62728",
+    "hybrid": "#ff7f0e",
+    "hybrid-batch": "#ffbb78",
+    "hybrid-batch (duplicate)": "#ffbb78",
+    "convex": "#9467bd",
+}
+
+
+def mcolor(model: str, fallback_idx: int = 0) -> str:
+    key = model.replace(" (duplicate)", "").strip()
+    if model in _MODEL_COLORS:
+        return _MODEL_COLORS[model]
+    if key in _MODEL_COLORS:
+        return _MODEL_COLORS[key]
+    return _MODEL_COLORS.get("bruteforce", "#1f77b4") if fallback_idx == 0 else \
+        plt.get_cmap("tab10").colors[fallback_idx % 10]
+
+
 def bar_labels(ax, bars, fmt="{:.0f}", **kw):
     for b in bars:
         h = b.get_height()
@@ -277,26 +303,35 @@ def main():
     colors = plt.get_cmap("tab10").colors
     figures = []
 
-    # 1. pair-solver ns/pair
-    fig, axes = plt.subplots(1, len(labels), figsize=(11, 4.5), squeeze=False)
+    # 1. pair-solver ns/pair (one thread): scalar vs SIMD per workload
+    fig, axes = plt.subplots(1, len(labels), figsize=(11.5, 4.8), squeeze=False)
     for ax, lab in zip(axes[0], labels):
         rows = [r for r in csvs[lab] if r["section"] == "pair-solver"]
         workloads = list(OrderedDict.fromkeys(r["workload"] for r in rows))
         solvers = list(OrderedDict.fromkeys(r["solver"] for r in rows))
         w = 0.8 / len(solvers)
-        for j, s in enumerate(solvers):
+        for j, sname in enumerate(solvers):
             vals = [next((float(r["ns_per_pair"]) for r in rows
-                          if r["workload"] == wl and r["solver"] == s), 0)
+                          if r["workload"] == wl and r["solver"] == sname), 0)
                     for wl in workloads]
             x = [i - 0.4 + (j + 0.5) * w for i in range(len(workloads))]
-            bars = ax.bar(x, vals, w, label=s, color=colors[j % len(colors)])
+            bars = ax.bar(x, vals, w, label=sname, color=mcolor(sname, j))
             bar_labels(ax, bars, rotation=90)
         ax.set_xticks(range(len(workloads)))
-        ax.set_xticklabels(["coplanar walls", "random oriented", "parallel overlap"])
-        ax.set_ylabel("ns / pair (lower is better)")
-        ax.set_title(f"{lab}: pair solvers")
+        ax.set_xticklabels(["coplanar walls\n(degenerate)",
+                            "random oriented\n(general)",
+                            "parallel overlap\n(easy)"], fontsize=8)
+        ax.set_ylabel("ns / pair (1 thread, lower is better)")
+        ax.set_title(f"{lab} build")
         ax.grid(axis="y", alpha=0.3)
-        ax.legend(fontsize=7, ncol=2)
+        ax.set_ylim(0, max(next(float(r["ns_per_pair"]) for r in rows
+                                if r["solver"] == sv and r["workload"] == wl)
+                           for sv in solvers for wl in workloads) * 1.18)
+    handles, names = axes[0][0].get_legend_handles_labels()
+    fig.legend(handles, names, loc="lower center", ncol=len(names), fontsize=8)
+    fig.suptitle("Pair solver latency: scalar vs SIMD (penalty-block), "
+                 "per workload", fontsize=11)
+    fig.tight_layout(rect=(0, 0.08, 1, 0.94))
     figures.append(("pair_solvers.png", fig))
 
     # 2. wrapper ms/call
@@ -326,7 +361,8 @@ def main():
     ax.xaxis.set_major_locator(matplotlib.ticker.FixedLocator([300, 500, 1000, 2000, 4000, 5000]))
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}"))
     ax.xaxis.set_minor_locator(NullLocator())
-    ax.set_xlabel("ms / wrapper call (log scale, lower is better)")
+    ax.set_xlabel("ms / wrapper call (log scale, lower is better)\n"
+                  "one full narrowphase call, two 4050-triangle walls")
     ax.set_title(f"Wrapper calls: {title}")
     ax.grid(axis="x", alpha=0.3)
     ax.legend()
@@ -339,45 +375,77 @@ def main():
         def is_simd(model):
             return model == "penalty" or model.startswith("hybrid")
 
-        fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
+        fig, axes = plt.subplots(1, 2, figsize=(12.5, 4.8))
+
+        # left panel: the SIMD question at ONE thread — ms/step per model.
+        # SIMD-path models (penalty/hybrid) show both builds (light=sse2,
+        # solid=avx2); the rest are averaged (SSE2/AVX2 diff = compile noise).
         ax = axes[0]
-        non_simd = list(OrderedDict.fromkeys(
-            m for lab in par for m in par[lab][1] if not is_simd(m)))
-        for j, model in enumerate(non_simd):
-            by_t = {}
-            for lab in par:
-                for t, _, sp in par[lab][1].get(model, []):
-                    by_t.setdefault(t, []).append(sp)
-            pts = sorted(by_t.items())
-            ax.plot([t for t, _ in pts],
-                    [sum(v) / len(v) for _, v in pts],
-                    marker="o", label=model, color=colors[j % len(colors)])
-        ax.set_title("no SIMD path (builds averaged)")
-        ax.set_ylabel("speedup vs 1 thread")
-        ax.grid(alpha=0.3)
+        models_1t = []
+        for lab in par:
+            for m in par[lab][1]:
+                if m not in models_1t:
+                    models_1t.append(m)
+        preferred = ("sphere", "convex", "bruteforce", "penalty", "hybrid",
+                     "hybrid-batch (duplicate)", "penalty-boundary-aware")
+        order = [m for m in preferred if m in models_1t]
+        order += [m for m in models_1t if m not in order]
+        for j, model in enumerate(order):
+            vals_1t = [par[lab][1][model][0][1] for lab in par
+                       if model in par[lab][1]]
+            simd = is_simd(model)
+            width = 0.36 if (simd and len(vals_1t) == 2) else 0.6
+            for k, v in enumerate(vals_1t):
+                off = 0 if not simd else (k - 0.5) * 0.38
+                b = ax.bar(j + off, v, width,
+                           color=mcolor(model, j),
+                           alpha=0.5 if (simd and k == 0) else 1.0)
+                ax.annotate(f"{v:.1f}",
+                            (b[0].get_x() + b[0].get_width() / 2, v),
+                            ha="center", va="bottom", fontsize=6.5)
+        short = {"penalty-boundary-aware": "penalty-b-aware",
+                 "hybrid-batch (duplicate)": "hybrid-batch (dup)"}
+        ax.set_xticks(range(len(order)))
+        ax.set_xticklabels([short.get(m, m) for m in order],
+                           rotation=20, ha="right", fontsize=7.5)
+        ax.set_yscale("log")
+        ax.set_ylabel("ms / step at 1 thread (log scale)")
+        ax.set_title("1 thread: which model is fastest?\n"
+                     "(SIMD models: light bar = SSE2, solid = AVX2)",
+                     fontsize=10)
+        ax.grid(axis="y", alpha=0.3)
+        ymin = min(par[lab][1][m][0][1] for lab in par for m in par[lab][1])
+        ymax = max(par[lab][1][m][0][1] for lab in par for m in par[lab][1])
+        ax.set_ylim(ymin * 0.6, ymax * 1.6)
+
+        # right panel: how the SIMD-path models scale with threads
         ax2 = axes[1]
         simd_models = list(OrderedDict.fromkeys(
             m for lab in par for m in par[lab][1] if is_simd(m)))
-        for j, model in enumerate(simd_models):
+        for model in simd_models:
             for k, (lab, (_, pile, _)) in enumerate(par.items()):
                 pts = sorted(pile.get(model, []))
-                ax2.plot([p[0] for p in pts], [p[2] for p in pts], marker="o",
-                         ls="--" if k == 0 else "-",
-                         color=colors[j % len(colors)],
-                         label=f"{model} ({lab})")
-        ax2.set_title("AVX2 SIMD path (SSE2 dashed vs AVX2 solid)")
+                ax2.plot([p[0] for p in pts], [p[2] for p in pts],
+                         marker="o", ls="--" if k == 0 else "-",
+                         color=mcolor(model),
+                         label=f"{model} ({'SSE2' if k == 0 else 'AVX2'})",
+                         alpha=0.85)
+        ax2.axhline(1.0, color="#9ca3af", lw=0.8)
+        ax2.set_title("thread scaling of the SIMD models\n"
+                      "(dashed = SSE2, solid = AVX2)", fontsize=10)
+        ax2.set_ylabel("speedup vs 1 thread")
         ax2.grid(alpha=0.3)
-        for a in (ax, ax2):
+        ax2.legend(fontsize=6.5, loc="lower right")
+        for a in (ax2,):
             a.set_xscale("log", base=2)
             a.set_xticks([1, 2, 4, 8, 16])
             a.set_xticklabels(["1", "2", "4", "8", "16"])
             a.xaxis.set_minor_locator(matplotlib.ticker.NullLocator())
             a.set_xlabel("threads")
-        handles, names = ax.get_legend_handles_labels()
-        h2, n2 = ax2.get_legend_handles_labels()
-        fig.legend(handles + h2, names + n2, loc="lower center", ncol=5,
-                   fontsize=7)
-        fig.tight_layout(rect=(0, 0.17, 1, 1))
+        ax2.set_ylim(0, max(ax2.get_ylim()[1], 7))
+        fig.suptitle("36-box pile: SIMD at one thread (left) and thread "
+                     "scaling (right)", fontsize=11)
+        fig.tight_layout(rect=(0, 0, 1, 0.93))
         figures.append(("thread_scaling.png", fig))
 
     # 4. hopper ms/step (Sphere model has no SIMD path: fold SSE2/AVX2)
@@ -405,7 +473,8 @@ def main():
         ax.set_xlabel("threads")
         ax.set_ylabel("ms / step (lower is better)")
         ax.set_title("hopper.mbfcp, 15 651 bodies, Sphere (20 steps)\n"
-                     "Sphere has no SIMD path: builds averaged")
+                     "Sphere has no SIMD path: builds averaged\n"
+                     "plateau = serial driver/broadphase dominates")
         ax.grid(alpha=0.3)
         ax.legend(fontsize=7)
         figures.append(("hopper.png", fig))
@@ -417,7 +486,7 @@ def main():
             k for lab in par for k in par[lab][2]))
         w = 0.8 / len(par)
         for j, (lab, (_, _, kernel)) in enumerate(par.items()):
-            vals = [kernel.get(s, {}).get("speedup", 0) for s in kernels]
+            vals = [kernel.get(sname, {}).get("speedup", 0) for sname in kernels]
             x = [i - 0.4 + (j + 0.5) * w for i in range(len(kernels))]
             bars = ax.bar(x, vals, w, label=lab, color=colors[j])
             bar_labels(ax, bars, "{:.1f}")

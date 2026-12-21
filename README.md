@@ -188,17 +188,13 @@ Three regimes, one per plot:
 
 ![Kernel parallel speedup](docs/benchmarks/kernel_speedup.png)
 ![36-box pile scaling](docs/benchmarks/thread_scaling.png)
+
+The left panel asks the SIMD question at **one thread**: which model is
+fastest before any threading, with the SIMD-path models (penalty, hybrid)
+shown for both builds (light = SSE2, solid = AVX2). The right panel shows how
+those SIMD models then scale with threads.
+
+(The hopper uses the Sphere model, which has no SIMD path — SSE2 and AVX2
+differences there are compile noise, so its plot averages the two builds.)
+
 ![Hopper scaling](docs/benchmarks/hopper.png)
-
-**Which solver should I use?**
-
-| situation | model |
-|---|---|
-| spheres / convex bodies | `sphere` / `convex` (fast paths) |
-| general meshes, want exactness with SIMD speed where possible | `hybrid` |
-| degenerate-heavy geometry (coplanar walls) | `bruteforce` |
-| verifying another model's accuracy | `penalty-boundary-aware` |
-
-Workload setup diagrams (what each benchmark actually builds) are in
-`report.pdf` of every results directory and in `plots/setup_*.png`;
-regenerate with `python3 tools/bench/make_report.py [results-dir]`.
