@@ -17,6 +17,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -28,6 +30,7 @@
 #include "dim3/contact/detection/bf.h"
 #include "dim3/contact/detection/hybrid.h"
 #include "dim3/contact/detection/penalty.h"
+#include "dim3/contact/detection/penalty_boundary_aware.h"
 #include "dim3/contact/detection/sphere.h"
 #include "dim3/geometry/structure/Mesh.h"
 #include "dim3/world/structure/Object.h"
@@ -193,8 +196,16 @@ double kernelCall(const char* which, int threads)
     else if (std::string(which) == "penalty")
       cps = delta::contact::detection::penalty(a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
                                                b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
+    else if (std::string(which) == "penalty-boundary-aware")
+      cps = delta::contact::detection::penaltyBoundaryAware(
+              a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
+              b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
     else if (std::string(which) == "hybrid")
       cps = delta::contact::detection::hybridWithPerTriangleFallBack(
+              a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
+              b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
+    else if (std::string(which) == "hybrid-batch")
+      cps = delta::contact::detection::hybridWithPerBatchFallBack(
               a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
               b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
     contacts = cps.size();
@@ -212,10 +223,30 @@ const char* nameOf(delta::core::data::Meta::CollisionModel m)
     case delta::core::data::Meta::CollisionModel::Sphere:               return "Sphere";
     case delta::core::data::Meta::CollisionModel::BruteForce:           return "BruteForce";
     case delta::core::data::Meta::CollisionModel::Penalty:              return "Penalty";
+    case delta::core::data::Meta::CollisionModel::PenaltyBoundaryAware: return "PenaltyBoundaryAware";
     case delta::core::data::Meta::CollisionModel::HybridOnBatches:      return "HybridOnBatches";
     case delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs:return "HybridOnTrianglePairs";
+    case delta::core::data::Meta::CollisionModel::Convex:               return "Convex";
     default:                                                            return "?";
   }
+}
+
+std::vector<int> threadCounts()
+{
+  std::vector<int> out;
+  const char* env = std::getenv("BENCH_THREADS");
+  if (env && *env)
+  {
+    std::stringstream ss(env);
+    std::string item;
+    while (std::getline(ss, item, ','))
+    {
+      const int n = std::atoi(item.c_str());
+      if (n > 0) out.push_back(n);
+    }
+  }
+  if (out.empty()) out = {1, 2, 4, 8};
+  return out;
 }
 
 }  // namespace
@@ -224,7 +255,7 @@ int main()
 {
   std::printf("OpenMP: %s\n", DELTA_OMP ? "on" : "off");
 
-  const int counts[] = {1, 2, 4, 8};
+  const std::vector<int> counts = threadCounts();
 
   std::printf("\n1. hopper.mbfcp, 15 651 bodies, CollisionModel::Sphere (20 steps)\n");
   double base = 0.0;
@@ -240,8 +271,10 @@ int main()
       delta::core::data::Meta::CollisionModel::Sphere,
       delta::core::data::Meta::CollisionModel::BruteForce,
       delta::core::data::Meta::CollisionModel::Penalty,
+      delta::core::data::Meta::CollisionModel::PenaltyBoundaryAware,
       delta::core::data::Meta::CollisionModel::HybridOnBatches,
       delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs,
+      delta::core::data::Meta::CollisionModel::Convex,
   };
   for (auto m : models)
   {
@@ -255,12 +288,13 @@ int main()
     }
   }
 
-  std::printf("\n3. single kernel call, two 4050-triangle walls, 1 vs 8 threads\n");
-  for (const char* which : {"bf", "penalty", "hybrid"})
+  const int maxT = counts.empty() ? 1 : counts.back();
+  std::printf("\n3. single kernel call, two 4050-triangle walls, 1 vs %d threads\n", maxT);
+  for (const char* which : {"bf", "penalty", "penalty-boundary-aware", "hybrid", "hybrid-batch"})
   {
     const double one = kernelCall(which, 1);
-    const double many = kernelCall(which, 8);
-    std::printf("    %-10s speedup %.2fx\n", which, one / many);
+    const double many = kernelCall(which, maxT);
+    std::printf("    %-24s speedup %.2fx\n", which, one / many);
   }
   return 0;
 }

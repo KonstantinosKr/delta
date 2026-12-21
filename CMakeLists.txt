@@ -264,6 +264,10 @@ target_link_libraries(parallel_bench PRIVATE delta3d_core)
 add_executable(solver_bench "${PROJECT_SOURCE_DIR}/tools/bench/solver_bench.cpp")
 target_link_libraries(solver_bench PRIVATE delta3d_core)
 
+# All-solvers benchmark: pair solvers, wrapper calls, convex GJK/EPA, CSV output.
+add_executable(all_solvers_bench "${PROJECT_SOURCE_DIR}/tools/bench/all_solvers_bench.cpp")
+target_link_libraries(all_solvers_bench PRIVATE delta3d_core)
+
 # Dumps the funnel scenario for the report figures and the video
 # (tools/report/README.md). Not a test: run it by hand when regenerating
 # docs/hopper-bug-report.pdf or docs/hopper-fall.mp4.
