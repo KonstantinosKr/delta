@@ -28,6 +28,7 @@
 #include "core/Parallel.h"
 #include "dim3/contact/detection/bf.h"
 #include "dim3/contact/detection/hybrid.h"
+#include "dim3/contact/detection/hybrid.h"
 #include "dim3/contact/detection/penalty.h"
 #include "dim3/contact/detection/penalty_boundary_aware.h"
 #include "dim3/contact/detection/convex_narrowphase.h"
@@ -178,6 +179,7 @@ enum class PairSolver
   BF,
   PenaltyScalar,
   PenaltyBlock,
+  HybridPair,
   PenaltyBoundaryAware
 };
 
@@ -188,6 +190,7 @@ const char* solverName(PairSolver s)
     case PairSolver::BF: return "bruteforce";
     case PairSolver::PenaltyScalar: return "penalty-scalar";
     case PairSolver::PenaltyBlock: return "penalty-block";
+    case PairSolver::HybridPair: return "hybrid-pair";
     case PairSolver::PenaltyBoundaryAware: return "penalty-boundary-aware";
   }
   return "?";
@@ -250,6 +253,24 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
                 w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
                 w.B.x.data() + bi, w.B.y.data() + bi, w.B.z.data() + bi,
                 pA[0], pA[1], pA[2], pB[0], pB[1], pB[2]);
+          }
+          else if (which == PairSolver::HybridPair)
+          {
+            /* Per-pair hybrid contract: penalty Newton first, exact
+             * bruteforce rerun when it fails. This is the hybrid decision
+             * cost WITHOUT the SIMD block amortisation (the real hybrid
+             * kernel solves 2-4 pairs per block); the wrapper-level cost is
+             * the wrapper section. */
+            delta::contact::detection::penaltySolver(
+                w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
+                w.B.x.data() + bi, w.B.y.data() + bi, w.B.z.data() + bi,
+                pA[0], pA[1], pA[2], pB[0], pB[1], pB[2],
+                margin / 16.0, failed);
+            if (failed)
+              delta::contact::detection::bfSolver(
+                  w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
+                  w.B.x.data() + bi, w.B.y.data() + bi, w.B.z.data() + bi,
+                  pA[0], pA[1], pA[2], pB[0], pB[1], pB[2]);
           }
           else if (which == PairSolver::PenaltyScalar)
           {
@@ -454,6 +475,7 @@ int main(int argc, char** argv)
   const std::vector<Workload> workloads = {walls(), randomPairs(), parallelPairs()};
   const PairSolver solvers[] = {PairSolver::BF, PairSolver::PenaltyScalar,
                                  PairSolver::PenaltyBlock,
+                                 PairSolver::HybridPair,
                                  PairSolver::PenaltyBoundaryAware};
   for (const Workload& w : workloads)
   {
@@ -479,6 +501,10 @@ int main(int argc, char** argv)
               static_cast<long>(wallA.triangles) * wallB.triangles, wrapperReps);
   const char* wrappers[] = {"bruteforce", "penalty", "penalty-boundary-aware",
                             "hybrid", "hybrid-batch"};
+  /* The detection wrappers parallelize internally when the mesh clears the
+   * fork/join grain, so these are max-thread numbers — record them as such. */
+  const int wrapperThreads = delta::core::parallel::threads();
+  std::printf("  threads=%d\n", wrapperThreads);
   std::printf("  %-24s %10s %10s\n", "solver", "ms/call", "contacts");
   for (const char* w : wrappers)
   {
@@ -486,7 +512,7 @@ int main(int argc, char** argv)
     std::printf("  %-24s %10.2f %10ld\n", w, r.ms_per_call, r.contacts);
     if (csv.is_open())
       csvWrite(csv, "wrapper", w,
-               "4050-triangle walls (1.5 mm apart)", 1, 0.0,
+               "4050-triangle walls (1.5 mm apart)", wrapperThreads, 0.0,
                r.ms_per_call, r.contacts, 0, 0.0);
   }
 
@@ -497,6 +523,5 @@ int main(int argc, char** argv)
   if (csv.is_open())
     csvWrite(csv, "convex", "convexContact", "convex cube pairs (varied gaps)",
              1, cv.ns_per_pair, 0.0, cv.contacts, 0, cv.checksum);
-
   return 0;
 }

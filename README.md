@@ -5,7 +5,7 @@
 - 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
   verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
   identified. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261221-162707/`.
+  `tools/bench/results/20261221-213205/`.
 - 2026-12-21: Layout change — all build trees now live under `builds/`
   (`builds/build_main` for daily work); `tools/bench/make_report.py`
   generates plots/setup diagrams and `report.pdf` from a benchmark run.
@@ -123,7 +123,7 @@ output file columns.
 
 ### December 2026 campaign — how to read the numbers
 
-Latest full run: `tools/bench/results/20261221-162707` (all 18 ctest tests
+Latest full run: `tools/bench/results/20261221-213205` (all 18 ctest tests
 pass on the AVX2 build). This section builds the picture in three steps, from
 one solver call to the whole simulation. Full analysis with tables:
 `docs/SOLVER-FINDINGS.md`.
@@ -137,36 +137,54 @@ deep:
   everything else is measured against.
 - **`penalty`** — instead of case analysis, solves a small optimization
   problem (Newton iterations on a 4x4 system) for the closest points. The
-  inner loop is pure arithmetic, so it can process 4 (AVX2) pairs at once — that vectorized kernel is called *penalty-block*. When
-  Newton fails (degenerate, coplanar geometry) the wrapper falls back to
-  bruteforce, so results stay exact.
+  inner loop is pure arithmetic, so it can process 4 (AVX2) pairs at once —
+  that vectorized kernel is called *penalty-block*. When Newton fails
+  (coplanar, near-parallel, or randomly oriented geometry — see step 1) the
+  wrapper falls back to bruteforce, so results stay exact; what varies is
+  how much of the workload the iterative path can carry.
 - **`hybrid`** — the same penalty-first-then-fallback contract, guaranteed
   bit-identical to bruteforce by a test.
 - **`penalty-boundary-aware`** — a mathematically certified penalty variant
   (see `docs/penalty-boundary-aware.pdf`). As accurate as bruteforce, much
   slower — our accuracy oracle.
 - **`sphere` / `convex`** — the fast paths for spheres and convex bodies
-  (analytic overlap / GJK+EPA).
+  (analytic overlap / GJK+EPA). The convex path measured 1.25 µs per cube
+  pair, 199/200 within 4 mm (`convex.png`):
 
-**Step 1 — one solver call, one thread: scalar vs SIMD.** The workloads are
-two same-plane triangle grids shifted 1.5 mm (worst case: everything is
-coplanar), random oriented pairs (the general case), and near-parallel pairs
-with a 0.5–3.5 mm gap (the easy case). Reading `pair_solvers.png`:
+![Convex GJK/EPA](docs/benchmarks/convex.png)
+
+**Step 1 — one solver call, one thread: scalar vs SIMD, per geometry.**
+Three workloads pin down three regimes (`pair_solvers.png`,
+`scalar_vs_simd.png`; bars marked "fb" show the fraction of pairs whose
+Newton solve failed and fell back to bruteforce):
+
+- **Converging** (parallel overlap, gap 0.5–3.5 mm): Newton converges in
+  2–3 iterations on *every* pair, 0 % fallback. Penalty-block wins outright:
+  84 vs 160 ns/pair. This is the regime where SIMD is a pure win.
+- **Failing fast** (coplanar walls: two grids in the *same* plane, shifted
+  1.5 mm): Newton cannot converge; penalty-block detects coplanarity with a
+  cheap pre-check and exits (20 ns). Every pair then reruns bruteforce — the
+  20 ns is a rejection, not an answer. 100 % fb.
+- **Failing slow** (random oriented pairs): Newton also fails on ~100 % of
+  pairs, but only *after* burning its iterations. Penalty-block still costs
+  less than bruteforce (131 vs 379 ns) — but it produces **zero solved
+  pairs**; every answer comes from the fallback. SIMD "wins" here by failing
+  cheaper, not by solving.
+
+`hybrid` (the production contract: penalty first, exact bruteforce per
+failed pair, bit-identical to bruteforce) measured per pair costs
+penalty + bruteforce on the failing regimes (262/880 ns vs bruteforce's
+145/379) — the production wrapper recovers this toll through SIMD lanes and
+threads, landing within ~6 % of bruteforce (step 2).
 
 ![Pair solver latency](docs/benchmarks/pair_solvers.png)
 
 The per-geometry comparison makes the trade-off explicit — same solvers,
-three geometries side by side, plus the 1-vs-16-thread kernel picture on the
-right (light = 1 thread, solid = 16):
+three geometries side by side, plus the 1-vs-max-thread kernel picture on
+the right (light = 1 thread, solid = max threads). `hybrid-pair` shows
+the production contract without SIMD amortization:
 
 ![Scalar vs SIMD per geometry](docs/benchmarks/scalar_vs_simd.png)
-
-- On *easy* pairs penalty converges in 2–3 Newton iterations and its SIMD
-  block kernel wins outright (93 vs 162 ns/pair).
-- On *coplanar* pairs Newton can't converge; penalty-block detects that with
-  a cheap pre-check and exits (20 ns), and the wrapper then pays bruteforce.
-- `bruteforce` gains nothing from SIMD — its case analysis doesn't
-  vectorize — so scalar vs SIMD is only meaningful for penalty/hybrid.
 
 **Step 2 — a full narrowphase call on two whole meshes.** Now we include
 contact-point construction, normal hardening and filtering
@@ -179,11 +197,12 @@ not in production.
 **Step 3 — many threads.** The final question: what happens at 16 threads?
 Three regimes, one per plot:
 
-- The **kernel call** on 16.4 M pairs scales 8.0–8.5× — there is enough work per
+- The **kernel call** on 16.4 M pairs scales 8.0–8.6× — there is enough work per
   fork/join. (`kernel_speedup.png`)
-- The **36-box pile** — the same models inside the engine — scales 5.3–7.1×; the
+- The **36-box pile** — the same models inside the engine — scales 5.1–7.0×; the
   driver eats part of the win. (`thread_scaling.png`)
-- The **hopper** (15 651 spheres) caps at ~1.8×: the serial
+- The **hopper** (15 651 bodies: 15 625 spheres + 26 obstacles) caps at
+  ~1.9×: the serial
   driver/broadphase dominates, so parallelizing solvers further won't help —
   the broadphase is the next target. (`hopper.png`)
 
