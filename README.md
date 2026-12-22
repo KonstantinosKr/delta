@@ -2,6 +2,12 @@
 
 ## Major updates
 
+- 2026-12-22: Serial broadphase reach fix (half-halo sum + skin instead of
+  full halo diameters; 2.2× over-reach removed) and lightweight collision
+  partner snapshot (no full `ParticleRecord` copy per contact pair). Hopper
+  probe: ~2.4× faster at 1 thread (~197 → ~83 ms/step), ~1.6× at 16 threads
+  (~106 → ~66 ms); candidates 739k → 87k, identical contacts, 18/18 ctest.
+  See `docs/SOLVER-FINDINGS.md` §5 and `docs/ARCHITECTURE.md` §6.
 - 2026-12-22: Added full hopper videos `hopper_sph10000.mp4` (10 000 spheres)
   and `hopper_gran1000.mp4` (1 000 granulates) on the adaptive grid; mesh
   obstacle broadphase now culls by obstacle AABB, and the renderer draws
@@ -78,11 +84,11 @@
 - 2026-11-15: OpenMP threading and `omp simd` vectorization added to serial
   narrowphase/particle loops; `parallel_test` enforces 1-vs-N bit-identical
   results and `parallel_bench` measures model/kernel scaling. See
-  `docs/PARALLEL-PLAN.md`.
+  `docs/HISTORY.md`.
 - 2026-11-14: AMReX backend integrated and default when AMReX is found —
   `delta --backend serial|amrex`, grid modes `nogrid`/`regular`/`adaptive`/
   `reluctant`, `--dt-source grid` chapter-7 controller, and vendored AMReX
-  bootstrap. See `docs/REPORT-amrex-backend.md` and
+  bootstrap. See `docs/HISTORY.md` and
   `docs/ARCHITECTURE.md`.
 - 2026-11-14: Project restructured into `src/{core,dim2,dim3}`, `apps/`,
   `tests/`, `tools/`, `docs/`; added `delta2d` and CMake build, removed

@@ -56,7 +56,7 @@ inline bool haloOverlap(
   delta::core::data::ParticleRecord& b,
   iREAL extra)
 {
-  const iREAL reach = a.getHaloDiameter() + b.getHaloDiameter() + extra;
+  const iREAL reach = 0.5 * (a.getHaloDiameter() + b.getHaloDiameter()) + extra;
   if(!(reach >= 0.0)) {return false;}
   const iREAL dx = a._centre[0] - b._centre[0];
   const iREAL dy = a._centre[1] - b._centre[1];
@@ -532,6 +532,25 @@ void delta::core::Engine::iterate()
   _state.update();
 }
 
+namespace {
+delta::core::data::Meta::CollisionPartner makePartnerSnapshot(
+    delta::core::data::ParticleRecord& p)
+{
+  delta::core::data::Meta::CollisionPartner c;
+  c.globalParticleID = p.getGlobalParticleID();
+  c.mass = p.getMass();
+  c.centreOfMass = p._centreOfMass;
+  c.refCentreOfMass = p._refCentreOfMass;
+  c.linearVelocity = p._linearVelocity;
+  c.angularVelocity = p._angularVelocity;
+  c.refAngularVelocity = p._refAngularVelocity;
+  c.orientation = p._orientation;
+  c.inverse = p.getInverse();
+  c.material = int(p.getMaterial());
+  return c;
+}
+}  // namespace
+
 void delta::core::Engine::addCollision(
 	std::vector<delta::contact::contactpoint>& 		newContactPoints,
 	delta::core::data::ParticleRecord&				particleA,
@@ -560,7 +579,7 @@ void delta::core::Engine::addCollision(
   for (std::vector<delta::core::data::Meta::Collisions>::iterator p=_collisionsOfNextTraversal[particleA.getGlobalParticleID()].begin();
 		p!=_collisionsOfNextTraversal[particleA.getGlobalParticleID()].end(); p++)
   {
-	if(p->_copyOfPartnerParticle.getGlobalParticleID()==particleB.getGlobalParticleID())
+	if(p->_partner.globalParticleID==particleB.getGlobalParticleID())
 	{
 	  dataSetA = &(*p);
 	}
@@ -569,7 +588,7 @@ void delta::core::Engine::addCollision(
   for(std::vector<delta::core::data::Meta::Collisions>::iterator p=_collisionsOfNextTraversal[particleB.getGlobalParticleID()].begin();
 	 p!=_collisionsOfNextTraversal[particleB.getGlobalParticleID()].end(); p++)
   {
-	if(p->_copyOfPartnerParticle.getGlobalParticleID()==particleA.getGlobalParticleID())
+	if(p->_partner.globalParticleID==particleA.getGlobalParticleID())
 	{
 	  dataSetB = &(*p);
 	}
@@ -588,10 +607,12 @@ void delta::core::Engine::addCollision(
 	//START push_back collisions object into corresponding both A and B particle index collision list
 	//The point list is filled once, by the two inserts below; seeding it with a
 	//copy here would double the force on A and cancel it on B.
-	_collisionsOfNextTraversal[particleA.getGlobalParticleID()].push_back(
-		delta::core::data::Meta::Collisions{particleB, {}} );
-	_collisionsOfNextTraversal[particleB.getGlobalParticleID()].push_back(
-		delta::core::data::Meta::Collisions{particleA, {}} );
+	delta::core::data::Meta::Collisions collisionA;
+	collisionA._partner = makePartnerSnapshot(particleB);
+	_collisionsOfNextTraversal[particleA.getGlobalParticleID()].push_back(collisionA);
+	delta::core::data::Meta::Collisions collisionB;
+	collisionB._partner = makePartnerSnapshot(particleA);
+	_collisionsOfNextTraversal[particleB.getGlobalParticleID()].push_back(collisionB);
 	//END push_back
 
 	//START reference of vector to data A and B ready to used
@@ -923,12 +944,12 @@ void delta::core::Engine::evaluateCandidates(
 				particleA._centre[0],
 				particleA._centre[1],
 				particleA._centre[2],
-				particleA.getHaloDiameter(),
+				0.5 * particleA.getHaloDiameter(),
 
 				particleB._centre[0],
 				particleB._centre[1],
 				particleB._centre[2],
-				particleB.getHaloDiameter());
+				0.5 * particleB.getHaloDiameter());
 
 				if (!overlap) continue;
 			}
@@ -1405,7 +1426,7 @@ void delta::core::Engine::rebuildCandidateCache()
   /* Neighbour cells must differ by at most one index for any pair within the
    * cache reach; the small relative margin keeps an exact-boundary pair from
    * falling one cell outside due to floor rounding. */
-  iREAL cellSize = (2.0 * maxHalo + skin) * (1.0 + 1e-9);
+  iREAL cellSize = (maxHalo + skin) * (1.0 + 1e-9);
   if(!(cellSize > 0.0) || !std::isfinite(cellSize)) {cellSize = 1.0;}
 
   std::vector<std::array<int,3> > particleCell(freeCount);
@@ -1556,7 +1577,7 @@ void delta::core::Engine::rebuildCandidateCache()
 	{
 	  const int obstacleIndex = obstacleParticles[oi];
 	  delta::core::data::ParticleRecord& obstacle = _data.getParticle(obstacleIndex);
-	  const iREAL reach = obstacle.getHaloDiameter() + maxHalo + skin;
+	  const iREAL reach = 0.5 * (obstacle.getHaloDiameter() + maxHalo) + skin;
 	  const iREAL queryReach = (reach > 0.0 ? reach : 0.0) * (1.0 + 1e-9);
 
 	  const double fx0 = std::floor((obstacle._centre[0] - queryReach) / cellSize);
@@ -1850,7 +1871,7 @@ std::vector<std::pair<int,int> > delta::core::Engine::getContactPairs()
 	for(std::vector<Collisions>::iterator p=e->second.begin(); p!=e->second.end(); p++)
 	{
 	  int a = e->first;
-	  int b = p->_copyOfPartnerParticle.getGlobalParticleID();
+	  int b = p->_partner.globalParticleID;
 	  pairs.insert(std::pair<int,int>(std::min(a,b), std::max(a,b)));
 	}
   }
@@ -1915,15 +1936,15 @@ void delta::core::Engine::deriveForces()
 						 particle.getInverse().data(),
 						 particle._orientation.data(),
 						 int(particle.getMaterial()),
-						 p->_copyOfPartnerParticle._centreOfMass.data(),
-						 p->_copyOfPartnerParticle._refCentreOfMass.data(),
-						 p->_copyOfPartnerParticle._angularVelocity.data(),
-						 p->_copyOfPartnerParticle._refAngularVelocity.data(),
-						 p->_copyOfPartnerParticle._linearVelocity.data(),
-						 p->_copyOfPartnerParticle.getMass(),
-						 p->_copyOfPartnerParticle.getInverse().data(),
-						 p->_copyOfPartnerParticle._orientation.data(),
-						 int(p->_copyOfPartnerParticle.getMaterial()),
+						 p->_partner.centreOfMass.data(),
+						 p->_partner.refCentreOfMass.data(),
+						 p->_partner.angularVelocity.data(),
+						 p->_partner.refAngularVelocity.data(),
+						 p->_partner.linearVelocity.data(),
+						 p->_partner.mass,
+						 p->_partner.inverse.data(),
+						 p->_partner.orientation.data(),
+						 p->_partner.material,
 						 rforce, rtorque,
 						 (_collisionModel == CollisionModel::Sphere));
 

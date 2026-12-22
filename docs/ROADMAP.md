@@ -11,7 +11,7 @@ Completed rows are removed; see `docs/ARCHITECTURE.md` for the detailed open lis
 |---|---|---|
 | 1 | **`delta` runs a scenario from the CLI** | `--help`, `--scenario auto|diagonal`, `--collision-model`, `--mode`, `--dt-source` exist. Still missing `--steps`, `--dt`, `--out`, `--save-every`; `steps` is a literal 10. |
 | 3 | **One-command demo** | Build → run → view is split across README and `tools/report/`; the stale `state.pvsm` session was removed and a regenerated CLI-driven ParaView session + `make demo` equivalent is still missing. |
-| 4 | **Regenerate benchmark/CI table** | `docs/RESULTS.md` is now empty of stale numbers; `tools/bench/run_all.sh` runs tests + benchmarks, but no CI gates speed/physics yet. |
+| 4 | **Regenerate benchmark/CI table** | Current campaign tables live in `docs/SOLVER-FINDINGS.md`; `tools/bench/run_all.sh` runs tests + benchmarks, but no CI gates speed/physics yet. |
 
 ## P1 — short term (usable by others)
 

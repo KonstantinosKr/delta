@@ -34,7 +34,7 @@ triangles of A.
 
 ## 1. The solvers, their geometry regimes, and the single-core story
 
-![Dense parallel stack geometry](../benchmarks/setup_dense_stack.png)
+![Dense parallel stack geometry](benchmarks/setup_dense_stack.png)
 
 
 ### 1.1 What each solver actually computes
@@ -317,6 +317,16 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   37.4 ms) — the fallback was also its degenerate-geometry path.
   Exactness moves entirely to `hybrid`. Tests updated to the new contract
   (narrowphase/parallel).
+- **Serial broadphase reach fix + lightweight collision snapshot** (2026-12-22):
+  `haloOverlap()` compared centre distance against the sum of halo *diameters*
+  (2.2× the true sphere contact reach) and used the same diameter scale for the
+  cell size and obstacle query; now uses half-halo sum + skin (still 1.1×
+  conservative), and `Collisions` stores a partner kinematics snapshot instead
+  of copying the full `ParticleRecord` per contact pair. Hopper probe (15 651
+  bodies, 20 steps): candidates 739 185 → 87 088, contactDetection 1T
+  ~179 → ~67 ms, 16T ~95 → ~56 ms, total step 1T ~197 → ~83 ms (~2.4×), 16T
+  ~106 → ~66 ms (~1.6×), contacts identical (312 660 contact events over 20
+  steps). Not yet in a full campaign rerun; ctest 18/18 passes.
 - **Pair-level hybrid measurement added** (`hybrid-pair` and
   `hybrid2d-pair` rows in `all_solvers_bench`): quantifies the fallback toll
   without SIMD amortization, which the wrapper numbers had hidden. Both
@@ -368,3 +378,24 @@ One canonical name per solver across CLI, enum, benchmarks and docs:
 hybrid), `hybrid-batch` (duplicate,
 labelled as such in outputs), `convex`. Deprecated CLI aliases:
 `hybridbatches`, `penaltyboundaryaware`.
+
+---
+
+## 8. Results publication note (former RESULTS.md)
+
+No benchmark numbers are currently published. The earlier tables in this file
+were produced by experiment binaries and a `tools/verify.sh` that no longer
+exist; they were marked stale and removed rather than kept next to the current
+tree.
+
+Current reproducible baseline:
+
+- Serial build (`CMAKE_BUILD_TYPE=Release`, `DELTA_USE_AMREX=OFF`, OpenMP on):
+  **15/15 ctest pass** (historical; the current tree passes 18/18).
+- Benchmarks were intentionally not run in the development container. To
+  run `tools/bench/run_all.sh` on a dedicated benchmark machine and record
+  ms/step, candidate pairs, narrowphase fallback rates and wall time per
+  collision model/mode. The old `verify.sh`/`bench.py` harnesses were removed.
+- [HISTORY.md](HISTORY.md) keeps the historical OpenMP measurements and
+  other archived notes (they predate the Verlet broadphase cache and convex/BVH
+  additions).
