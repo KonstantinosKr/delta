@@ -256,6 +256,7 @@ const char* nameOf(delta::core::data::Meta::CollisionModel m)
     case delta::core::data::Meta::CollisionModel::PenaltyBoundaryAware: return "penalty-boundary-aware";
     case delta::core::data::Meta::CollisionModel::HybridOnBatches:      return "hybrid-batch (duplicate)";
     case delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs:return "hybrid";
+    case delta::core::data::Meta::CollisionModel::Hybrid2d:             return "hybrid2d";
     case delta::core::data::Meta::CollisionModel::Convex:               return "convex";
     default:                                                            return "?";
   }
@@ -304,6 +305,7 @@ int main()
       delta::core::data::Meta::CollisionModel::PenaltyBoundaryAware,
       delta::core::data::Meta::CollisionModel::HybridOnBatches,
       delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs,
+      delta::core::data::Meta::CollisionModel::Hybrid2d,
       delta::core::data::Meta::CollisionModel::Convex,
   };
   for (auto m : models)

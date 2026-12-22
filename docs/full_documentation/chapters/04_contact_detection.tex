@@ -134,20 +134,21 @@ distances/contacts to brute force while using Newton for the majority of
 converging pairs.
 
 \paragraph{Evaluation of the hybrid claim.} The unit tests assert bit-exact
-hybrid/brute-force equality. The December-2026 benchmark (run 20261222-114458) shows the penalty
+hybrid/brute-force equality. The December-2026 benchmark (run 20261222-120623) shows the penalty
 solver certified **none** of the random oriented pairs (Newton hit the
 iteration cap on 100\%); it converges on near-parallel/stacked geometry
 (2--3 iterations). Hybrid keeps the bit-exact contract by rerunning brute
 force for every failing pair that passes the gate --- and with the hoisted
-gate it is now the fastest exact model on the walls and dense-stack kernels
-(27.0 vs 28.5\,ms; 35.4 vs 44.5\,ms at 16 threads).
+gate it is fastest on the dense-stack kernel (37.4 vs 44.4\,ms at 16 threads)
+and within noise of bf on walls (hybrid 24.5 / hybrid2d 23.9 vs bf 25.4\,ms).
 
 \paragraph{hybrid2d (extension).} \code{hybrid2dWithPerTriangleFallBack()}
 adds a 4-lane SIMD 2D projection fallback
 (\code{coplanarParallelSolverBlock()}) for coplanar/parallel failed pairs;
 non-coplanar pairs still rerun \code{bfSolver} bit-identically. It is the
-fastest exact model on the sparse kernels (soup 3.0 vs bf 3.2\,ms; stacks
-23.0 vs 23.6\,ms) but is not bit-identical on 2D-solved pairs (margin ties
+fastest/tied exact model on walls and stacks (walls 23.9 vs bf 25.4\,ms;
+stacks 20.5 vs bf 19.9\,ms, within noise) but is not bit-identical on
+2D-solved pairs (margin ties
 flip by FP rounding).
 
 \paragraph{Duplicate batch variant.} \code{hybridWithPerBatchFallBack()} is
@@ -197,7 +198,7 @@ coplanar walls the parallel-face solver's 2D projection/lift perturbs $d^2$
 enough to change 283 comparisons: 205\,045 vs 205\,194 contacts at wrapper
 level, 6191 vs 6196 pair-level). The ``0 certified mismatches'' figure in
 \code{solver\_bench} measures plain penalty vs brute force, not this model.
-It costs roughly $135\times$ the gated bf wrapper (4.5\,s vs 33\,ms) and has
+It costs roughly $155\times$ the gated bf wrapper (4.5\,s vs 29\,ms) and has
 no parallel scaling. It is an extension
 and reference tool, not the thesis' Algorithm 5.
 
@@ -241,11 +242,12 @@ that document and in \ref{ch:bench}.
 Workload & Recommended model & Reason \\
 \midrule
 General triangle meshes & \code{hybrid} + AVX2 & Brute-force identical by
-fallback and fastest exact on walls (27.0 vs 28.5\,ms kernel, 26.8 vs
-32.1\,ms wrapper) and the dense stack (35.4 vs 44.5\,ms). \\
-Sparse/beyond-margin, near-parallel stacks & \code{hybrid2d} & Fastest exact
-model on the sparse kernels (3.0 vs 3.2\,ms soup; 23.0 vs 23.6\,ms stacks);
-not bit-identical on 2D-solved pairs. \\
+fallback, fastest on the soup/dense-stack kernels (1.79 vs 2.12\,ms; 37.4
+vs 44.4\,ms) and tied on walls (24.5 vs 25.4\,ms kernel, 30.8 vs
+29.4\,ms wrapper). \\
+Coplanar/parallel-heavy or beyond-margin & \code{hybrid2d} & Fastest/tied
+on walls (23.9 vs 25.4\,ms kernel; 28.6 vs 29.4\,ms wrapper) and stacks
+(20.5 vs 19.9\,ms, within noise); not bit-identical on 2D-solved pairs. \\
 Converging meshes & \code{hybrid}; never plain \code{penalty} & Under the
 no-fallback contract plain penalty emits no contact for pairs where Newton
 fails (100\% of coplanar walls). \\

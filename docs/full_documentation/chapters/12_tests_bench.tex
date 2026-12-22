@@ -104,34 +104,35 @@ candidate pairs (Figure 7.3 top), time step vs time (middle), wall time
 (bottom), plus contacts/tri-pairs/fallback frequency for the chapter-5 cost
 model.
 
-\paragraph{Reading the geometry regimes (AVX2, run 20261222-114458).}
+\paragraph{Reading the geometry regimes (AVX2, run 20261222-120623).}
 The per-pair chart is kernel-only. Newton convergence, not arithmetic
 volume, decides who wins. On coplanar walls every pair is degenerate: the
 penalty block's coplanar pre-check exits immediately (20\,ns/pair); the 20\,ns is a cheap refusal, not a contact answer (100\% fallback), and
 under the no-fallback contract plain penalty emits no contact there. On
 random oriented pairs Newton also fails on essentially every pair (100\%
 fallback), but only after burning its iterations: penalty-block still
-costs less than brute force (130 vs 368\,ns) while producing zero solved
+costs less than brute force (132 vs 364\,ns) while producing zero solved
 pairs. Only the parallel-overlap workload converges (2--3 iterations,
-0\% fallback), where penalty-block wins outright (84 vs 183\,ns). The
+0\% fallback), where penalty-block wins outright (84 vs 174\,ns). The
 per-pair \code{hybrid-pair} row (penalty first, brute force on fallback,
 no SIMD amortisation) needs one caveat: on walls only \code{hybrid-pair}
 pays the AABB gate (the bruteforce row calls \code{bfSolver} directly), so
-its 28 vs 163\,ns reflects the gate, not cheaper arithmetic; on random
-pairs both are ungated and the toll is real (493 vs 371\,ns); on
+its 28 vs 159\,ns reflects the gate, not cheaper arithmetic; on random
+pairs both are ungated and the toll is real (521 vs 364\,ns); on
 converging pairs it is just penalty (85\,ns). At wrapper
-level (run 20261222-114458, hybrid's gate hoisted before the penalty block),
-the penalty family now wins: hybrid 27\,ms on the walls vs gated bf 32\,ms
-(both identical 205\,194 contacts), plain penalty 41\,ms but returns 0
-contacts, boundary-aware 4666\,ms (its 205\,045 contacts vs bf's 205\,194
+level (run 20261222-120623, hybrid's gate hoisted before the penalty block),
+the penalty family is fastest/tied: hybrid2d 28.6\,ms, gated bf 29.4\,ms,
+hybrid 30.8\,ms (hybrid/hybrid2d identical 205\,194-class contacts), plain
+penalty 39.7\,ms but returns 0 contacts, boundary-aware 4538\,ms (its
+205\,045 contacts vs bf's 205\,194
 are exact-margin FP-rounding flips on the 2\,mm grid, not a geometric
 disagreement). \code{bf} is branch-heavy and does not benefit from SIMD
 lanes. The near-pair break-even (analysis): with both gates before the
-solver, converging pairs cost bf 189\,ns vs penalty-block 86\,ns (hybrid
-wins); coplanar-type failures cost bf 163\,ns vs hybrid 21+163 = 184\,ns
+solver, converging pairs cost bf 174\,ns vs penalty-block 84\,ns (hybrid
+wins); coplanar-type failures cost bf 159\,ns vs hybrid 21+159 = 180\,ns
 (bf wins); slow-failing pairs ($\approx$310\,ns) can never beat bf. On a
 mixed near set hybrid wins iff the converging fraction exceeds roughly
-21\%; the measured walls call (27.0 vs 28.5\,ms) sits inside that noise
+22\%; the measured walls call (hybrid2d 23.9 / hybrid 24.5 vs bf 25.4\,ms) sits inside that noise
 band, and the SIMD 2D fallback tips the sparse geometries to
 \code{hybrid2d}.
 
@@ -140,38 +141,40 @@ band, and the SIMD 2D fallback tips the sparse geometries to
 \toprule
 Workload & Model & Why \\
 \midrule
-General triangle meshes & \code{hybrid} & Bit-exact to bf and fastest at
-kernel and wrapper level on walls (27 vs 32\,ms wrapper; 27.0 vs 28.5\,ms
-kernel) and the dense stack (35.4 vs 44.5\,ms). \\
-Sparse/beyond-margin or near-parallel stacks & \code{hybrid2d} & Fastest
-exact model there (3.0 vs bf 3.2\,ms soup kernel; 23.0 vs 23.6\,ms
-stacks). \\
-Degenerate/coplanar-heavy & \code{hybrid} & 27\,ms wrapper walls
-(bit-identical contacts); plain penalty 41\,ms but returns 0 contacts. \\
+General triangle meshes & \code{hybrid} & Bit-exact to bf, fastest on the
+soup/dense-stack kernels (1.79 vs 2.12\,ms; 37.4 vs 44.4\,ms) and within
+noise on walls (24.5 vs 25.4\,ms kernel; 30.8 vs 29.4\,ms wrapper). \\
+Coplanar/parallel-heavy or beyond-margin & \code{hybrid2d} & Fastest/tied
+on walls kernel (23.9 vs bf 25.4\,ms), walls wrapper (28.6 vs 29.4\,ms) and
+stacks (20.5 vs bf 19.9\,ms, within noise). \\
+Degenerate/coplanar-heavy & \code{hybrid2d} or \code{hybrid} & 28.6 /
+30.8\,ms wrapper walls (hybrid contacts bit-identical to bf; hybrid2d
+205\,267 from margin-tie flips); plain penalty 40\,ms but returns 0 contacts. \\
 Converging meshes & \code{hybrid}, never plain \code{penalty} & Under the no-fallback contract plain penalty emits no contact for pairs where
 Newton fails: 100\% at wrapper level (0 of 205\,194 on walls). The
 pair-level 2374 vs 6196 figure is a bench artefact (margin hits counted
 without the failed flag) and overstates what a real caller would see.
 \\
-Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
-(0.9\,ms/step); scaling saturates at about 1.1$\times$. \\
+Convex bodies & \code{convex} (GJK/EPA) & Engine model on the cube pile
+(1.2\,ms/step); scaling drops to about 0.8$\times$ at 16 threads. \\
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
 solver-bound. \\
 Accuracy oracle & \code{penalty-boundary-aware} & Agreement to $\sim10^{-15}$;
 205\,045 vs 205\,194 wall contacts from exact-margin FP rounding. About
-$145\times$ the gated bf wrapper cost (4.7\,s vs 32\,ms) and 1.00$\times$
+$155\times$ the gated bf wrapper cost (4.5\,s vs 29\,ms) and 1.00$\times$
 scaling. \\
 \bottomrule
 \end{longtable}
 
 Thread scaling (1 to 16 threads, AVX2), per geometry: the penalty family
-is fastest exact on every kernel geometry --- hybrid 27.0 vs bf 28.5\,ms on
-coplanar walls (205\,194 contacts), hybrid2d 3.0 vs bf 3.2\,ms on the
-beyond-margin soup (0 contacts), hybrid2d 23.0 vs bf 23.6\,ms on
-near-parallel stacks (164\,025 contacts), hybrid 35.4 vs bf 44.5\,ms on
-the dense stack; plain penalty drops Newton failures (45\,ms walls, 0
-contacts; 247\,ms stacks, 16\,154 contacts). Engine models 2.4--7.1$\times$
-on the 36-box pile; the hopper (15\,651 bodies) caps near 1.90$\times$
-because the serial driver/broadphase dominates. Detailed numbers and raw logs are in
+is fastest on walls/soup/dense stack and within noise on stacks ---
+hybrid2d 23.9 / hybrid 24.5 vs bf 25.4\,ms on coplanar walls (205\,194
+contacts), hybrid 1.79 vs bf 2.12\,ms on the beyond-margin soup
+(0 contacts), bf 19.9 vs hybrid2d 20.5\,ms on near-parallel stacks
+(164\,025 contacts), hybrid 37.4 vs bf 44.4\,ms on the dense stack; plain
+penalty drops Newton failures (40\,ms walls, 0 contacts; 224\,ms stacks,
+16\,154 contacts). Engine models 2.5--7.0$\times$ on the 36-box pile; the
+hopper (15\,651 bodies) caps near 1.83$\times$ because the serial
+driver/broadphase dominates. Detailed numbers and raw logs are in
 \code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}
 currently publishes no measured tables (stale numbers were removed).

@@ -51,11 +51,11 @@ def load_parallel(path: Path):
             hopper[int(m.group(1))] = (float(m.group(2)), float(m.group(3)))
         elif m and section == 2 and model:
             pile[model].append((int(m.group(1)), float(m.group(2)), float(m.group(3))))
-        m = re.match(r"^\s{4}([a-z-]+)\s+speedup ([\d.]+)x", line)
+        m = re.match(r"^\s{4}([A-Za-z0-9_-]+)\s+speedup ([\d.]+)x", line)
         if m and section == 3 and geometry:
             kernel[geometry][m.group(1)]["speedup"] = float(m.group(2))
         m = re.match(
-            r"^\s{4}([a-z-]+)\s+\d+ triangles\s+([\d.]+) ms\s+\((\d+) contacts\)",
+            r"^\s{4}([A-Za-z0-9_-]+)\s+\d+ triangles\s+([\d.]+) ms\s+\((\d+) contacts\)",
             line,
         )
         if m and section == 3 and geometry:
@@ -77,6 +77,7 @@ _MODEL_COLORS = {
     "penalty-boundary-aware": "#d62728",
     "hybrid": "#ff7f0e",
     "hybrid2d": "#ffbb78",
+    "hybrid2d-pair": "#fdae6b",
     "hybrid-batch": "#bcbd22",
     "hybrid-batch (duplicate)": "#bcbd22",
     "convex": "#9467bd",
@@ -363,7 +364,8 @@ def main():
             bars = ax.bar(x, vals, w, label=sname, color=mcolor(sname, j))
             pairs = {"coplanar 4050-triangle walls (1.5 mm apart)": 498150,
                      "random oriented triangle pairs": 200000,
-                     "parallel overlapping triangle pairs (varied gap)": 200000}
+                     "parallel overlapping triangle pairs (varied gap)": 200000,
+                     "dense parallel stack (all near converging)": 200000}
             for b, v, f, wl in zip(bars, vals, fb, workloads):
                 label = f"{v:.0f}"
                 total = pairs.get(wl)
@@ -388,8 +390,8 @@ def main():
                            for sv in solvers for wl in workloads) * 1.18)
     handles, names = axes[0][0].get_legend_handles_labels()
     fig.legend(handles, names, loc="lower center", ncol=len(names), fontsize=8)
-    fig.suptitle("Pair solver latency: scalar vs SIMD (penalty-block), "
-                 "per workload", fontsize=11)
+    fig.suptitle("Pair solver latency (1 thread): penalty scalar/block, "
+                 "hybrid-pair / hybrid2d-pair, bf, boundary-aware", fontsize=11)
     fig.tight_layout(rect=(0, 0.08, 1, 0.94))
     figures.append(("pair_solvers.png", fig))
 
@@ -412,7 +414,7 @@ def main():
                 "dense parallel stack (all near converging)":
                 "dense parallel\nstack (all near)"}
     sol_order = ["bruteforce", "penalty-scalar", "penalty-block",
-                 "hybrid-pair", "penalty-boundary-aware"]
+                 "hybrid-pair", "hybrid2d-pair", "penalty-boundary-aware"]
     data = {}
     data_fb = {}
     for lab in labels:
@@ -456,8 +458,8 @@ def main():
     names = list(sols)
     ax.legend(handles, names, fontsize=7, ncol=3)
     ax.set_ylabel("ns / pair at 1 thread (lower is better)")
-    ax.set_title("Pair solvers per geometry (1 thread): SIMD wins on converging,\n"
-                 "not on coplanar; fb = % pairs where Newton failed",
+    ax.set_title("Pair solvers per geometry (1 thread); "
+                 "fb = % pairs where Newton failed",
                  fontsize=9.5)
     ax.grid(axis="y", alpha=0.3)
 
@@ -483,13 +485,14 @@ def main():
         kx += 1
     ax2.set_xticks(range(len(labels2)))
     ax2.set_xticklabels([{"penalty-boundary-aware": "penalty-b-aware",
+                          "hybrid-batch": "hybrid-batch (dup)",
                           "hybrid-batch (duplicate)": "hybrid-batch (dup)"}
                          .get(x, x) for x in labels2],
                         rotation=15, ha="right", fontsize=8)
     ax2.set_yscale("log")
     ax2.set_ylabel("ms per kernel call (log)")
-    ax2.set_title("More threads cannot rescue a slow kernel:\n"
-                  "random-soup kernel, light=1T solid=maxT", fontsize=10)
+    ax2.set_title("Random-soup kernel at 1 vs max threads\n"
+                  "(light = 1T, solid = maxT; log scale)", fontsize=10)
     ax2.grid(axis="y", alpha=0.3)
     fig.suptitle("Scalar vs SIMD across geometries (left) and 1 vs 16 "
                  "threads (right)", fontsize=11)
@@ -517,18 +520,26 @@ def main():
                         va="center", fontsize=8)
         title = next((r["workload"] for r in csvs[lab] if r["section"] == "wrapper"), title)
     ax.set_yticks(range(len(all_solvers)))
-    ax.set_yticklabels(all_solvers)
+    def _disp_solver(name):
+        return {"hybrid-batch": "hybrid-batch (duplicate)",
+                "penalty-boundary-aware": "penalty-b-aware"}.get(name, name)
+    ax.set_yticklabels([_disp_solver(s) for s in all_solvers])
     ax.invert_yaxis()
     ax.set_xscale("log")
     ax.set_xlim(min(all_vals) * 0.6, max(all_vals) * 2.2)
     from matplotlib.ticker import FuncFormatter
     from matplotlib.ticker import NullLocator
-    ax.xaxis.set_major_locator(matplotlib.ticker.FixedLocator([300, 500, 1000, 2000, 4000, 5000]))
+    lo = min(all_vals) * 0.6
+    hi = max(all_vals) * 2.2
+    ticks = [t for t in (20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
+             if lo <= t <= hi]
+    ax.xaxis.set_major_locator(matplotlib.ticker.FixedLocator(ticks))
     ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}"))
     ax.xaxis.set_minor_locator(NullLocator())
     ax.set_xlabel(f"ms / wrapper call at {wthreads} threads (log scale)\n"
                   "one full narrowphase call, two 4050-triangle walls\n"
-                  "(hybrid-batch is the duplicate of hybrid)")
+                  "(solver labels: hybrid-batch is the duplicate of hybrid; "
+                  "penalty-b-aware = penalty-boundary-aware)")
     ax.set_title(f"Wrapper calls: {title}")
     ax.grid(axis="x", alpha=0.3)
     figures.append(("wrapper_calls.png", fig))
@@ -550,7 +561,8 @@ def main():
                 if m not in models_1t:
                     models_1t.append(m)
         preferred = ("sphere", "convex", "bruteforce", "penalty", "hybrid",
-                     "hybrid-batch (duplicate)", "penalty-boundary-aware")
+                     "hybrid2d", "hybrid-batch (duplicate)",
+                     "penalty-boundary-aware")
         order = [m for m in preferred if m in models_1t]
         order += [m for m in models_1t if m not in order]
         for j, model in enumerate(order):
@@ -569,7 +581,8 @@ def main():
                             ha="center", va="bottom", fontsize=6.5)
         short = {"penalty-boundary-aware": "penalty-b-aware",
                  "hybrid-batch (duplicate)": "hybrid-batch (dup)",
-                 "hybrid-pair": "hybrid (pair)"}
+                 "hybrid-pair": "hybrid (pair)",
+                 "hybrid2d-pair": "hybrid2d (pair)"}
         ax.set_xticks(range(len(order)))
         ax.set_xticklabels([short.get(m, m) for m in order],
                            rotation=20, ha="right", fontsize=7.5)
@@ -669,27 +682,33 @@ def main():
                             (b[0].get_x() + b[0].get_width() / 2, ms[1]),
                             ha="center", va="bottom", fontsize=6.5)
         ax.set_xticks(range(len(kernels)))
-        ax.set_xticklabels([{"penalty-boundary-aware": "penalty-b-aware"}
+        ax.set_xticklabels([{"penalty-boundary-aware": "penalty-b-aware",
+                             "hybrid-batch": "hybrid-batch (dup)"}
                             .get(k, k) for k in kernels],
                            rotation=20, ha="right", fontsize=7.5)
-        # the headline: hybrid vs bruteforce at max threads
+        # the headline: best hybrid-family model vs bruteforce at max threads
         if "bruteforce" in kernels and "hybrid" in kernels:
             for lab in par:
                 msb = par[lab][2][geo].get("bruteforce", {}).get("ms")
-                msh = par[lab][2][geo].get("hybrid", {}).get("ms")
-                if msb and msh and len(msb) >= 2 and len(msh) >= 2:
-                    ratio = (msh[1] - msb[1]) / msb[1] * 100.0
-                    verdict = (f"hybrid {abs(ratio):.0f}% faster @maxT"
+                candidates = []
+                for kn in ("hybrid", "hybrid2d"):
+                    msv = par[lab][2][geo].get(kn, {}).get("ms")
+                    if msv and len(msv) >= 2:
+                        candidates.append((msv[1], kn))
+                if msb and candidates and len(msb) >= 2:
+                    best_ms, best_name = min(candidates)
+                    ratio = (best_ms - msb[1]) / msb[1] * 100.0
+                    verdict = (f"{best_name} {abs(ratio):.0f}% faster @maxT"
                                if ratio < 0 else
-                               f"hybrid +{ratio:.0f}% slower @maxT")
+                               f"{best_name} +{ratio:.0f}% slower @maxT")
                     ax.set_title(f"{geo.split(' (')[0]}\n{verdict}",
                                  fontsize=9.5)
         ax.set_ylabel("ms per kernel call at max threads (log)")
         ax.grid(axis="y", alpha=0.3)
         ax.set_yscale("log")
     fig.suptitle("Kernel call time per geometry at max threads (lower is "
-                 "better): hybrid/hybrid2d beat gated bruteforce on every "
-                 "geometry\n(hoisted gate + 2D fallback; speedup ratios per "
+                 "better): hybrid family vs gated bruteforce\n"
+                 "(hybrid and hybrid2d marked separately; speedup ratios per "
                  "model: thread_scaling.png)", fontsize=10)
     handles, names = axes[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="lower center", ncol=5, fontsize=7)

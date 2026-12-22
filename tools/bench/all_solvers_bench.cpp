@@ -220,6 +220,7 @@ enum class PairSolver
   PenaltyScalar,
   PenaltyBlock,
   HybridPair,
+  Hybrid2dPair,
   PenaltyBoundaryAware
 };
 
@@ -231,6 +232,7 @@ const char* solverName(PairSolver s)
     case PairSolver::PenaltyScalar: return "penalty-scalar";
     case PairSolver::PenaltyBlock: return "penalty-block";
     case PairSolver::HybridPair: return "hybrid-pair";
+    case PairSolver::Hybrid2dPair: return "hybrid2d-pair";
     case PairSolver::PenaltyBoundaryAware: return "penalty-boundary-aware";
   }
   return "?";
@@ -244,7 +246,8 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
   PairTiming out;
   double t0 = 0.0;
 
-  if (which == PairSolver::PenaltyBlock || which == PairSolver::HybridPair)
+  if (which == PairSolver::PenaltyBlock || which == PairSolver::HybridPair ||
+      which == PairSolver::Hybrid2dPair)
   {
     std::vector<iREAL> xPA(3 * nb + 3), yPA(3 * nb + 3), zPA(3 * nb + 3);
     std::vector<iREAL> xPB(3 * nb + 3), yPB(3 * nb + 3), zPB(3 * nb + 3);
@@ -275,7 +278,8 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
           iREAL dx = xPB[i] - xPA[i];
           iREAL dy = yPB[i] - yPA[i];
           iREAL dz = zPB[i] - zPA[i];
-          if (which == PairSolver::HybridPair && failed[i])
+          if ((which == PairSolver::HybridPair || which == PairSolver::Hybrid2dPair)
+              && failed[i])
           {
             /* Same sound AABB gate as hybridWithPerTriangleFallBack: skip the
              * exact bf rerun when boxes are beyond the contact margin. */
@@ -293,10 +297,21 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
             const iREAL gz = std::max((iREAL)0, std::max(aminz - bmaxz, bminz - amaxz));
             if (gx * gx + gy * gy + gz * gz <= margin2)
             {
-              delta::contact::detection::bfSolver(
-                  w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
-                  w.B.x.data() + i, w.B.y.data() + i, w.B.z.data() + i,
-                  xPA[i], yPA[i], zPA[i], xPB[i], yPB[i], zPB[i]);
+              bool solved2d = false;
+              if (which == PairSolver::Hybrid2dPair)
+              {
+                solved2d = delta::contact::detection::coplanarParallelSolver(
+                    w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
+                    w.B.x.data() + i, w.B.y.data() + i, w.B.z.data() + i,
+                    xPA[i], yPA[i], zPA[i], xPB[i], yPB[i], zPB[i]);
+              }
+              if (!solved2d)
+              {
+                delta::contact::detection::bfSolver(
+                    w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
+                    w.B.x.data() + i, w.B.y.data() + i, w.B.z.data() + i,
+                    xPA[i], yPA[i], zPA[i], xPB[i], yPB[i], zPB[i]);
+              }
               dx = xPB[i] - xPA[i];
               dy = yPB[i] - yPA[i];
               dz = zPB[i] - zPA[i];
@@ -542,6 +557,7 @@ int main(int argc, char** argv)
   const PairSolver solvers[] = {PairSolver::BF, PairSolver::PenaltyScalar,
                                  PairSolver::PenaltyBlock,
                                  PairSolver::HybridPair,
+                                 PairSolver::Hybrid2dPair,
                                  PairSolver::PenaltyBoundaryAware};
   for (const Workload& w : workloads)
   {
