@@ -453,11 +453,9 @@ def main():
     names = list(sols)
     ax.legend(handles, names, fontsize=7, ncol=3)
     ax.set_ylabel("ns / pair at 1 thread (lower is better)")
-    ax.set_title("Pair solvers per geometry: where SIMD pays off and where\n"
-                 "it cannot (coplanar = every pair fails Newton; fb = the fraction\n"
-                 "of pairs where Newton failed — no-fallback penalty emits no\n"
-                 "contact for them, hybrid reruns bruteforce)",
-                 fontsize=10)
+    ax.set_title("Pair solvers per geometry (1 thread): SIMD wins on converging,\n"
+                 "not on coplanar; fb = % pairs where Newton failed",
+                 fontsize=9.5)
     ax.grid(axis="y", alpha=0.3)
 
     # right panel: multithread side of the same story on the random soup
@@ -646,7 +644,7 @@ def main():
                  ("coplanar walls (degenerate)",
                   "random soup (general, beyond margin)",
                   "parallel overlap (converging stacks)",
-                  "dense parallel stack (all near)")
+                  "dense parallel stack (all near converging)")
                  if any(g in par[lab][2] for lab in par)]
     if len(geo_names) > 3:
         fig, axes = plt.subplots(1, len(geo_names), figsize=(18, 4.6))
@@ -678,9 +676,10 @@ def main():
                 msh = par[lab][2][geo].get("hybrid", {}).get("ms")
                 if msb and msh and len(msb) >= 2 and len(msh) >= 2:
                     ratio = (msh[1] - msb[1]) / msb[1] * 100.0
-                    ax.set_title(f"{geo.split(' (')[0]}\n"
-                                 f"hybrid vs bruteforce @maxT: "
-                                 f"{'+' if ratio >= 0 else ''}{ratio:.0f}%",
+                    verdict = (f"hybrid {abs(ratio):.0f}% faster @maxT"
+                               if ratio < 0 else
+                               f"hybrid +{ratio:.0f}% slower @maxT")
+                    ax.set_title(f"{geo.split(' (')[0]}\n{verdict}",
                                  fontsize=9.5)
         ax.set_ylabel("ms per kernel call at max threads (log)")
         ax.grid(axis="y", alpha=0.3)

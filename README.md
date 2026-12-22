@@ -10,11 +10,11 @@
   `tools/bench/results/20261222-095004/`.
 - 2026-12-22: AABB precheck added to the bruteforce wrapper (`bf()`): far
   pairs skip `bfSolver`, so bruteforce is now the fastest exact model in the
-  benchmark plots (walls wrapper 32 vs hybrid 64 ms; soup 2.4 vs 33 ms).
+  benchmark plots (walls wrapper 32 vs hybrid 64 ms; soup 1.9 vs 20 ms).
   See the near-pair break-even analysis in `docs/SOLVER-FINDINGS.md` and
   `tools/bench/results/20261222-095004/`.
 - 2026-12-22: Hybrid AABB fallback precheck — hybrid became fastest exact
-  model (walls 63 vs bruteforce 322 ms, soup 19 vs 60 ms, stacks 148 vs
+  model (walls 63 vs bruteforce 322 ms, soup 1.9 vs 20.4 ms, stacks 148 vs
   325 ms); superseded hours later by the bruteforce-wrapper gate below. See `docs/SOLVER-FINDINGS.md` and
   `tools/bench/results/20261222-095004/`.
 - 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
@@ -253,8 +253,8 @@ bruteforce wrapper and the hybrid fallback, the measured wall results flip:
 Bruteforce wins because its gate skips far pairs *before* any work, while
 hybrid's gate sits **after** the penalty-block attempt — so hybrid still
 pays the block over all 16.4 M pairs. Kernel level tells the same story:
-bruteforce 24.5 vs hybrid 62.6 ms walls; 2.4 vs 33.1 ms soup; 20.9 vs
-171.3 ms stacks (all identical contacts to bf).
+bruteforce 23 vs hybrid 65 ms walls; 1.9 vs 20.1 ms soup; 24.3 vs
+162.4 ms stacks (all identical contacts to bf).
 
 **Near-pair break-even (analysis, once both gates sit before the solver):**
 after gating, only pairs within margin remain; there the per-pair costs are
@@ -270,8 +270,8 @@ Newton, is the path to hybrid taking the converging-mesh crown back.
 **Step 3 — many threads.** What threading adds on top, per geometry:
 
 - The **kernel call** ladder (AABB-gated wrappers): bruteforce beats hybrid
-  on every geometry at 16 threads — **25 vs 63 ms** on coplanar walls
-  (identical contacts), **2.4 vs 33 ms** on the soup, **21 vs 171 ms** on
+  on every geometry at 16 threads — **23 vs 65 ms** on coplanar walls
+  (identical contacts), **1.9 vs 20 ms** on the soup, **24 vs 162 ms** on
   near-parallel stacks — while keeping the bit-identical fallback contract.
   Bruteforce's speedup drops to 4.8× on walls because its remaining work is
   the cheap gate + 1.2 % near bf (Amdahl on the serial gate); hybrid scales

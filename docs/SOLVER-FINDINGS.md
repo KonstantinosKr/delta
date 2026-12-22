@@ -144,9 +144,9 @@ it pays penalty + bruteforce (266 vs 145 ns, a little over the sum —
 single-shot reps=1), on random pairs likewise (868 vs 364 ns, within
 timing noise of the sum), and on converging pairs it is just penalty
 (224 ns). The production `hybrid` wrapper with the AABB-gated fallback was the
-fastest exact model (walls 63 vs 322 ms, soup 19 vs 60 ms, stacks 148 vs 325
+fastest exact model (walls 63 vs 322 ms, soup 1.9 vs 20.4 ms, stacks 148 vs 325
 ms) until the same gate was added to `bf()`'s wrapper: now bruteforce wins
-every measured call (32 vs 64 ms walls wrapper; 2.4 vs 33 ms soup; 21 vs 171
+every measured call (33 vs 65 ms walls wrapper; 1.9 vs 20 ms soup; 24 vs 162
 ms stacks) while hybrid keeps exactness and the converging near-pair upside
 (break-even below).
 
@@ -171,8 +171,8 @@ but spread over 15 branchy feature cases. So:
 | workload | bruteforce | penalty-scalar | penalty-block | hybrid-pair | penalty-boundary-aware |
 |---|---|---|---|---|---|
 | coplanar walls (100 % fb for penalty/hybrid) | 159 | 82 | **21** | 28 | 271 |
-| random oriented (100 % fb) | 368 | 499 | **132** | 524 | 934 |
-| parallel overlap (0 % fb) | 190 | 224 | **83** | 84 | 301 |
+| random oriented (100 % fb) | 368 | 490 | **130** | 487 | 898 |
+| parallel overlap (0 % fb) | 183 | 222 | **84** | 84 | 298 |
 | dense parallel stack (0 % fb, all 200k contacts) | 203 | 244 | **76** | 78 | 321 |
 
 Contacts (coplanar walls): bruteforce 6196, penalty* 2374, hybrid-pair 6196,
@@ -207,7 +207,7 @@ wrapper-level penalty skips the whole workload (41 vs 320 ms, 0 contacts).
   production path.
 - **`hybrid`** — bruteforce-accuracy (bit-identical by test contract) with
   AABB-gated fallback; second-fastest exact model now that bf's wrapper is
-  also gated: walls 64 vs bf 32 ms, soup 33 vs 2.4 ms, stacks 171 vs 21 ms.
+  also gated: walls 65 vs bf 33 ms, soup 20 vs 1.9 ms, stacks 162 vs 24 ms.
   Its gate sits after the penalty-block attempt (so it still pays block over
   all pairs); hoisting the gate before the block is the break-even change
   (below). Pair-level `hybrid-pair` uses block+AABB gate: walls 28 vs 166 ns
@@ -226,9 +226,9 @@ wrapper-level penalty skips the whole workload (41 vs 320 ms, 0 contacts).
 
 | level | result |
 |---|---|
-| full kernel call, 1 → 16 threads, coplanar walls | bruteforce **24.5 ms** (205 194), hybrid 62.6 ms (identical); penalty 42 ms (0 contacts); hybrid 7.6×, bf 4.8×; boundary-aware 1.01× |
+| full kernel call, 1 → 16 threads, coplanar walls | bruteforce **23.3 ms** (205 194), hybrid 64.5 ms (identical); penalty 40.6 ms (0 contacts); hybrid 7.45×, bf 4.87×; boundary-aware 1.00× |
 | full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | bruteforce **2.4 ms** vs hybrid 33.1 ms (both 0 contacts); penalty 41 ms; bf 7.8×, hybrid 6.0× |
-| full kernel call, near-parallel stacks | bruteforce **20.9 ms** vs hybrid 171.3 ms (164 025 contacts identical); penalty 232 ms but only 16 154 contacts; bf 5.9×, hybrid 8.3× |
+| full kernel call, near-parallel stacks | bruteforce **20.9 ms** vs hybrid 162.4 ms (164 025 contacts identical); penalty 232 ms but only 16 154 contacts; bf 5.9×, hybrid 8.3× |
 | wrapper calls (walls, 16 threads) | bruteforce **32** (205 194), hybrid 64 (205 194), hybrid-batch 73, penalty 46 (0), boundary-aware 4357 ms |
 | engine models, 36-box pile, 1 → 16 threads | 2.6–7.1× for triangle models (bf 2.6, penalty 4.1, pba 7.1, hybrid 3.5); sphere 0.8×, convex 1.2× |
 | hopper, 15 651 bodies, 1 → 16 threads | 1.85× ceiling — serial driver/broadphase dominates (Amdahl) |
