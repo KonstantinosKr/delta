@@ -513,6 +513,12 @@ delta::core::Engine::~Engine()
 
 }
 
+const delta::core::parallel::GridHierarchy*
+delta::core::Engine::gridHierarchy() const
+{
+  return _gridHierarchy.get();
+}
+
 void delta::core::Engine::iterate()
 {
   delta::core::Engine::plot("../output/");

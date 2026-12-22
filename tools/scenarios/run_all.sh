@@ -8,8 +8,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${BIN:-$ROOT/builds/build_main/granulate_scenarios}"
 OUT="${OUT:-$ROOT/output/scenarios}"
 JOBS="${JOBS:-8}"
-SCENARIOS=${SCENARIOS:-"floor1000 hopper1000 floor1 hopper1 diagonal2"}
-GRIDS=${GRIDS:-"nogrid regular adaptive reluctant"}
+SCENARIOS=${SCENARIOS:-"floor100 hopper100 floor1 hopper1 diagonal2"}
+GRIDS=${GRIDS:-"adaptive reluctant"}
 export BIN OUT ROOT
 
 run_pair() {
@@ -38,6 +38,10 @@ printf '%s' "$pairs" | xargs -P "$JOBS" -n 2 bash -c 'set -euo pipefail; run_pai
 
 mkdir -p "$ROOT/output/videos"
 for sc in $SCENARIOS; do
-  cp "$OUT/$sc/${sc}_nogrid.mp4" "$ROOT/output/videos/${sc}.mp4"
+  if [[ -f "$OUT/$sc/${sc}_adaptive.mp4" ]]; then
+    cp "$OUT/$sc/${sc}_adaptive.mp4" "$ROOT/output/videos/${sc}.mp4"
+  else
+    cp "$OUT/$sc/${sc}_nogrid.mp4" "$ROOT/output/videos/${sc}.mp4"
+  fi
 done
 echo "done: $(find "$OUT" -name '*.mp4' | wc -l) videos under $OUT, canonical copies in $ROOT/output/videos"

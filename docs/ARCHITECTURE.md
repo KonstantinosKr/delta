@@ -520,9 +520,11 @@ Tools:
 - `tools/bench/run_all.sh`: master benchmark runner; old `bench.py`/`verify.sh`
   were removed.
 - `tools/scenarios/run_all.sh` + `granulate_scenarios`: five triangulated
-  granulate scenarios (floor/hopper, 1/1000 particles, two-body diagonal) run
-  over all four grids with the hybrid solver, dumping CSV frames that
-  `tools/scenarios/render_scenarios.py` encodes to mp4.
+  granulate scenarios (floor/hopper, 1/100 particles, two-body diagonal) run
+  over adaptive/reluctant grids with the hybrid solver, dumping CSV frames and
+  `grid.csv` cell snapshots (`GridHierarchy::occupiedCells()`) that
+  `tools/scenarios/render_scenarios.py` encodes to mp4 with the refinement
+  cells drawn per frame.
 - `tools/report/*`: regenerate bug-report figures/videos; `hf_big`,
   `hf_video` drivers; `make_penalty_boundary_pdf.py` builds the math PDF.
 

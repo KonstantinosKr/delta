@@ -2,7 +2,7 @@
  * triangle solver, and dump per-frame CSVs for tools/scenarios/render_scenarios.py.
  *
  * Usage:
- *   granulate_scenarios --scenario <floor1000|hopper1000|floor1|hopper1|diagonal2>
+ *   granulate_scenarios --scenario <floor100|hopper100|floor1|hopper1|diagonal2>
  *                       --grid <nogrid|regular|adaptive|reluctant>
  *                       --out <dir> [--steps N] [--frame-every N]
  */
@@ -19,6 +19,7 @@
 #include "core/ContactParams.h"
 #include "core/data/Meta.h"
 #include "dim3/backends/serial/Engine.h"
+#include "dim3/backends/amrex/GridHierarchy.h"
 #include "dim3/contact/forces/forces.h"
 #include "dim3/geometry/hull/granulate.h"
 #include "dim3/geometry/structure/Mesh.h"
@@ -207,9 +208,22 @@ bool allFinite(std::vector<delta::core::data::ParticleRecord>& recs, int& bad) {
   return true;
 }
 
+void writeGridFrame(std::FILE* gf, int frame, delta::core::Engine& engine) {
+  if (!gf) return;
+  const delta::core::parallel::GridHierarchy* h = engine.gridHierarchy();
+  if (!h) return;
+  const std::vector<delta::core::parallel::GridHierarchy::OccupiedCell> cells =
+      h->occupiedCells();
+  for (std::size_t i = 0; i < cells.size(); ++i) {
+    std::fprintf(gf, "%d,%d,%.8g,%.8g,%.8g,%.8g\n", frame, cells[i].level,
+                 cells[i].center[0], cells[i].center[1], cells[i].center[2],
+                 cells[i].edge);
+  }
+}
+
 void usage(const char* prog) {
   std::fprintf(stderr,
-      "usage: %s --scenario <floor1000|hopper1000|floor1|hopper1|diagonal2>\n"
+      "usage: %s --scenario <floor100|hopper100|floor1|hopper1|diagonal2>\n"
       "       --grid <nogrid|regular|adaptive|reluctant> --out <dir>\n"
       "       [--steps N] [--frame-every N]\n", prog);
 }
@@ -236,7 +250,7 @@ int main(int argc, char** argv) {
     else if (flag == "--friction") friction = std::atof(val.c_str());
     else { usage(argv[0]); return 2; }
   }
-  if (scenario != "floor1000" && scenario != "hopper1000" &&
+  if (scenario != "floor100" && scenario != "hopper100" &&
       scenario != "floor1" && scenario != "hopper1" && scenario != "diagonal2") {
     usage(argv[0]); return 2;
   }
@@ -256,49 +270,50 @@ int main(int argc, char** argv) {
   std::string title;
 
   const iREAL radius = 0.02;
-  auto addCubeLattice = [&](int side, iREAL spacing, iREAL baseY,
-                            unsigned seedBase, iREAL rad) {
+  auto addLattice = [&](int nx, int ny, int nz, iREAL spacing, iREAL baseY,
+                        unsigned seedBase, iREAL rad) {
     int id = 1;
-    const iREAL base = -0.5 * (side - 1) * spacing;
-    for (int ix = 0; ix < side; ++ix)
-      for (int iz = 0; iz < side; ++iz)
-        for (int iy = 0; iy < side; ++iy) {
+    const iREAL baseX = -0.5 * (nx - 1) * spacing;
+    const iREAL baseZ = -0.5 * (nz - 1) * spacing;
+    for (int ix = 0; ix < nx; ++ix)
+      for (int iz = 0; iz < nz; ++iz)
+        for (int iy = 0; iy < ny; ++iy) {
           const std::array<iREAL, 3> c = {{
-              base + ix * spacing, baseY + iy * spacing, base + iz * spacing}};
+              baseX + ix * spacing, baseY + iy * spacing, baseZ + iz * spacing}};
           bodies.push_back(makeGranulate(shapes, id, rad, c, seedBase + (unsigned)id));
           ++id;
         }
   };
 
-  if (scenario == "floor1000") {
+  if (scenario == "floor100") {
     bodies.push_back(makeFloor(shapes, 0.5, 0.0));
-    addCubeLattice(10, 0.048, 0.03, 1000u, radius);
+    addLattice(5, 4, 5, 0.048, 0.03, 1000u, radius);
     boundary = {{-0.6, -0.5, -0.6, 0.6, 1.5, 0.6}};
-    if (steps < 0) steps = 8000;
-    title = "1000 same-size granulates falling on a flat floor";
-  } else if (scenario == "hopper1000") {
-    const iREAL topY = 0.30, bottomY = 0.08;
+    if (steps < 0) steps = 20000;
+    title = "100 same-size granulates falling on a flat floor";
+  } else if (scenario == "hopper100") {
+    const iREAL topY = 0.50, bottomY = 0.28;   /* hopper lifted above floor */
     bodies.push_back(makeFloor(shapes, 0.6, 0.0));
     /* Throat half-width 0.25 clears the 0.432-wide lattice so grains can drop
      * straight through without corner-on-slanted-wall double contacts. */
     bodies.push_back(makeHopper(shapes, topY, bottomY, 0.30, 0.25, 0.25));
-    addCubeLattice(10, 0.044, topY + 0.04, 2000u, 0.018);
-    boundary = {{-0.65, -0.5, -0.65, 0.65, 1.5, 0.65}};
-    if (steps < 0) steps = 15000;
-    title = "1000 same-size granulates passing through a hopper onto a flat floor";
+    addLattice(5, 4, 5, 0.044, topY + 0.04, 2000u, 0.018);
+    boundary = {{-0.65, -0.5, -0.65, 0.65, 2.0, 0.65}};
+    if (steps < 0) steps = 22000;
+    title = "100 same-size granulates passing through a lifted hopper onto a flat floor";
   } else if (scenario == "floor1") {
     bodies.push_back(makeFloor(shapes, 0.12, 0.0));
     bodies.push_back(makeGranulate(shapes, 1, radius, {{0.0, 0.18, 0.0}}, 3001u));
     boundary = {{-0.15, -0.2, -0.15, 0.15, 1.0, 0.15}};
-    if (steps < 0) steps = 12000;
+    if (steps < 0) steps = 20000;
     title = "single granulate falling on a flat floor";
   } else if (scenario == "hopper1") {
-    const iREAL topY = 0.22, bottomY = 0.08;
+    const iREAL topY = 0.42, bottomY = 0.28;   /* hopper lifted above floor */
     bodies.push_back(makeFloor(shapes, 0.12, 0.0));
     bodies.push_back(makeHopper(shapes, topY, bottomY, 0.10, 0.04, 0.10));
     bodies.push_back(makeGranulate(shapes, 1, radius, {{0.0, topY + 0.04, 0.0}}, 4001u));
     boundary = {{-0.15, -0.2, -0.15, 0.15, 1.0, 0.15}};
-    if (steps < 0) steps = 14000;
+    if (steps < 0) steps = 20000;
     title = "single granulate passing through a hopper onto a flat floor";
   } else { /* diagonal2 */
     /* Near-equal masses so the glancing collision sends both grains apart
@@ -316,10 +331,10 @@ int main(int argc, char** argv) {
     bodies.push_back(big);
     boundary = {{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}};
     gravity = {{0.0, 0.0, 0.0}};
-    if (steps < 0) steps = 16000;
+    if (steps < 0) steps = 24000;
     title = "two granulates (small and big) colliding and moving apart diagonally";
   }
-  if (frameEvery <= 0) frameEvery = std::max(1, steps / 80);
+  if (frameEvery <= 0) frameEvery = std::max(1, steps / 120);
 
   delta::core::data::Meta::Simulation meta;
   meta.plotScheme = delta::core::data::Meta::Plot::Never;
@@ -347,8 +362,17 @@ int main(int argc, char** argv) {
   if (!pf) { std::fprintf(stderr, "cannot write particles.csv\n"); return 1; }
   std::fprintf(pf, "frame,time,id,x,y,z,o0,o1,o2,o3,o4,o5,o6,o7,o8,speed\n");
 
+  std::FILE* gf = nullptr;
+  if (grid == "adaptive" || grid == "reluctant") {
+    gf = std::fopen((out + "/grid.csv").c_str(), "w");
+    if (!gf) { std::fprintf(stderr, "cannot write grid.csv\n"); return 1; }
+    std::fprintf(gf, "frame,level,x,y,z,edge\n");
+  }
+
   int frame = 0;
+  if (gf) engine.contactDetection();  /* build the frame-0 hierarchy only */
   writeFrame(pf, frame, 0.0, recs);
+  writeGridFrame(gf, frame, engine);
   for (int step = 1; step <= steps; ++step) {
     engine.iterate();
     if (step % frameEvery == 0 || step == steps) {
@@ -356,16 +380,19 @@ int main(int argc, char** argv) {
       if (!allFinite(recs, bad)) {
         std::fprintf(stderr, "non-finite particle %d at frame step %d\n", bad, step);
         std::fclose(pf);
+        if (gf) std::fclose(gf);
         return 3;
       }
       ++frame;
       writeFrame(pf, frame, step * dt, recs);
+      writeGridFrame(gf, frame, engine);
     }
     if (step % 1000 == 0 || step == steps) {
       int bad = -1;
       if (!allFinite(recs, bad)) {
         std::fprintf(stderr, "non-finite particle %d at step %d\n", bad, step);
         std::fclose(pf);
+        if (gf) std::fclose(gf);
         return 3;
       }
       std::printf("scenario=%s grid=%s step=%d/%d contacts=%zu\n",
@@ -375,6 +402,7 @@ int main(int argc, char** argv) {
     }
   }
   std::fclose(pf);
+  if (gf) std::fclose(gf);
   std::printf("wrote %d frames to %s\n", frame + 1, out.c_str());
   return 0;
 }

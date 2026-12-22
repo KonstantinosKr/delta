@@ -2,11 +2,17 @@
 
 ## Major updates
 
-- 2026-12-22: Granulate scenario videos — five scenarios (1000 same-size
+- 2026-12-22: Scenario videos v2 — reran the five granulate scenarios on the
+  adaptive and reluctant grids only, with the grid-cell refinement (occupied
+  cells coloured by level) drawn in every frame, longer runs (20 000–24 000
+  steps) and the hopper lifted higher above the floor. See
+  `tools/scenarios/README.md` and `output/scenarios/`.
+- 2026-12-22: Granulate scenario videos — five scenarios (100 same-size
   granulates on a flat floor / through a hopper, a single granulate on a floor /
-  through a hopper, and a small+big diagonal collision) run on all four
-  broadphase grids (`nogrid|regular|adaptive|reluctant`) with
-  `--collision-model hybrid`. New `granulate_scenarios` runner and
+  through a hopper, and a small+big diagonal collision) run with
+  `--collision-model hybrid`; adaptive and reluctant grids are the published
+  runs, and `nogrid`/`regular` remain available via `GRIDS`. New
+  `granulate_scenarios` runner and
   `tools/scenarios/{render_scenarios.py,run_all.sh}`; the serial backend now
   accepts `--mode` (GridHierarchy for regular/adaptive/reluctant). See
   `tools/scenarios/README.md` and `output/scenarios/`.
@@ -195,14 +201,17 @@ output file columns.
 ### Granulate scenario videos
 
 `tools/scenarios/run_all.sh` runs five triangulated-granulate scenarios with
-`--collision-model hybrid` on all four broadphase grids and renders one mp4 per
-run (`output/scenarios/<scenario>/<grid>.csv` → `<scenario>_<grid>.mp4`), with
-the canonical `nogrid` copies in `output/videos/<scenario>.mp4`:
+`--collision-model hybrid` on the adaptive and reluctant fine grids and renders
+one mp4 per run (`output/scenarios/<scenario>/<grid>/*.csv` →
+`<scenario>_<grid>.mp4`), with the canonical `adaptive` copies in
+`output/videos/<scenario>.mp4`. Every adaptive/reluctant frame overlays the
+grid refinement cells coloured by level; the hopper is lifted above the floor
+and the runs are longer (20 000–24 000 steps):
 
 | scenario | what it shows |
 |---|---|
-| `floor1000` | 1000 same-size granulates falling on a flat floor |
-| `hopper1000` | 1000 same-size granulates passing through a funnel hopper onto a floor |
+| `floor100` | 100 same-size granulates falling on a flat floor |
+| `hopper100` | 100 same-size granulates passing through a funnel hopper onto a floor |
 | `floor1` | one granulate falling on a flat floor |
 | `hopper1` | one granulate passing through a funnel hopper onto a floor |
 | `diagonal2` | small + big granulate colliding and moving apart diagonally across the box |

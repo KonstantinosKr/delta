@@ -91,6 +91,8 @@ class delta::core::Engine
 		iREAL 	getMaxForceMagnitude();
 		/* Number of broad-phase candidate cache builds so far. */
 		int 		getBroadphaseRebuildCount();
+		/* GridHierarchy built by the last contact pass (null for binned). */
+		const delta::core::parallel::GridHierarchy* gridHierarchy() const;
 		/* Force the obstacle BVH to rebuild on the next contact pass. Required
 		 * after mutating the vertices of an obstacle mesh in place (moving or
 		 * resizing an obstacle through getParticleRecords()); obstacle count and

@@ -19,7 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 W, H = 800, 600
 TOPBAR = 64
-BOTBAR = 36
+BOTBAR = 42
 FPS = 15
 
 AZ = math.radians(35.0)
@@ -30,6 +30,33 @@ UP = np.array([-math.sin(EL) * math.sin(AZ), math.cos(EL),
                -math.sin(EL) * math.cos(AZ)])
 DIR = np.array([math.cos(EL) * math.sin(AZ), math.sin(EL),
                 math.cos(EL) * math.cos(AZ)])
+
+LEVEL_COLOURS = {
+    0: (120, 130, 150),
+    1: (70, 120, 220),
+    2: (60, 170, 110),
+    3: (230, 150, 40),
+    4: (210, 70, 80),
+    5: (150, 90, 200),
+    6: (40, 170, 190),
+}
+
+
+def level_colour(level):
+    return LEVEL_COLOURS.get(level, (200, 100, 100))
+
+
+def load_grid(path):
+    if not os.path.exists(path):
+        return {}
+    frames = {}
+    with open(path) as f:
+        for ln in f:
+            if not ln.strip() or ln.startswith('frame,'):
+                continue
+            row = [float(v) for v in ln.split(',')]
+            frames.setdefault(int(row[0]), []).append(row[1:])
+    return {fr: np.array(rows, dtype=float) for fr, rows in frames.items()}
 
 
 def load_meta(path):
@@ -130,6 +157,7 @@ def render(dirpath, outpath):
     walls = load_walls(os.path.join(dirpath, 'walls.csv'))
     shapes = load_shapes(os.path.join(dirpath, 'shapes.csv'))
     frames = load_particles(os.path.join(dirpath, 'particles.csv'))
+    grid_frames = load_grid(os.path.join(dirpath, 'grid.csv'))
     frame_ids = sorted(frames)
     max_speed = max((float(rows[:, 15].max()) for rows in frames.values()
                      if len(rows)), default=1.0)
@@ -221,6 +249,33 @@ def render(dirpath, outpath):
             for x0, x1, y0, y1 in box_edges:
                 dr.line([(x0, y0), (x1, y1)], fill=(120, 130, 145, 150), width=1)
 
+        # grid cells (adaptive/reluctant): wireframe cube per occupied cell,
+        # coloured by refinement level.
+        grows = grid_frames.get(fr)
+        if grows is not None and len(grows):
+            for gi in np.argsort(-grows[:, 1:4] @ DIR):
+                lev = int(grows[gi, 0])
+                cg = grows[gi, 1:4]
+                edge = float(grows[gi, 4])
+                half = 0.5 * edge
+                corners8 = np.array([
+                    [cg[0] - half, cg[1] - half, cg[2] - half],
+                    [cg[0] + half, cg[1] - half, cg[2] - half],
+                    [cg[0] - half, cg[1] + half, cg[2] - half],
+                    [cg[0] + half, cg[1] + half, cg[2] - half],
+                    [cg[0] - half, cg[1] - half, cg[2] + half],
+                    [cg[0] + half, cg[1] - half, cg[2] + half],
+                    [cg[0] - half, cg[1] + half, cg[2] + half],
+                    [cg[0] + half, cg[1] + half, cg[2] + half]])
+                q = np.stack([corners8 @ RIGHT, corners8 @ UP], axis=-1)
+                gpx, gpy = to_px(q)
+                col = level_colour(lev)
+                for i, j in ((0, 1), (2, 3), (4, 5), (6, 7),
+                             (0, 2), (1, 3), (4, 6), (5, 7),
+                             (0, 4), (1, 5), (2, 6), (3, 7)):
+                    dr.line([(gpx[i], gpy[i]), (gpx[j], gpy[j])],
+                            fill=col + (170,), width=1)
+
         rows = frames[fr]
         if len(rows):
             pids = rows[:, 2].astype(int)
@@ -256,9 +311,21 @@ def render(dirpath, outpath):
                     n + 1, len(frame_ids)),
                 fill=(80, 95, 110), font=f_sub)
         dr.text((16, H - 25),
-                "dt=%s s   spring=%s   N=%d" % (
-                    meta.get('dt', '?'), meta.get('spring', '?'), len(rows)),
+                "dt=%s s   N=%d" % (
+                    meta.get('dt', '?'), len(rows)),
                 fill=(110, 125, 140), font=f_small)
+        if grows is not None and len(grows):
+            counts = {}
+            for row in grows:
+                lev = int(row[0])
+                counts[lev] = counts.get(lev, 0) + 1
+            lx = 150
+            for lev in sorted(counts):
+                col = level_colour(lev)
+                dr.rectangle([lx, H - 26, lx + 9, H - 17], fill=col + (255,))
+                dr.text((lx + 12, H - 27), "L%d:%d" % (lev, counts[lev]),
+                        fill=(70, 85, 100), font=f_small)
+                lx += 68
         # speed colour bar bottom right
         bx1, bx0, by = W - 20, W - 160, H - 22
         for k in range(bx0, bx1):
