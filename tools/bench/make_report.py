@@ -286,6 +286,32 @@ def make_setup_figures():
                         arrowprops=dict(arrowstyle="->", lw=1.0))
     figs.append(("setup_wrapper_calls.png", fig))
 
+    # 9. dense parallel stack: converging near-pair setup
+    fig, ax = _setup_ax(
+        "Setup 9: Dense parallel stack (all pairs near, converging)",
+        "Two meshes of 2 mm right triangles confined to parallel planes 2 mm "
+        "apart, rotated in-plane and jittered in a 0.5 mm box (max vertex "
+        "separation 3.37 mm < 4 mm margin). Every A-B pair is near, normals "
+        "are parallel and planes separated, so penalty Newton converges on all "
+        "pairs (0 % fallback) — SIMD penalty-block can solve every pair.")
+    # two small planes, one below/one above, with repeated triangle glyphs
+    for zoff, xoff, color in ((0, 0, "#fecaca"), (0, 3.4, "#bfdbfe")):
+        ax.add_patch(Polygon([[xoff + 1.2, 1.9], [xoff + 2.8, 2.4],
+                              [xoff + 1.7, 3.3]], closed=True,
+                             facecolor=color, edgecolor="#374151", lw=1.2))
+        for d in range(5):
+            ox = xoff + 0.2 + 0.45 * d
+            oy = 2.05 + 0.18 * d
+            ax.add_patch(Polygon([[ox, oy], [ox + 0.35, oy + 0.12],
+                                  [ox + 0.12, oy + 0.38]], closed=True,
+                                 facecolor=color, edgecolor="#374151",
+                                 lw=0.6, alpha=0.8))
+    ax.annotate("", xy=(8.4, 3.0), xytext=(8.4, 2.0),
+                arrowprops=dict(arrowstyle="<->", lw=1.2))
+    ax.text(8.6, 2.5, "2 mm\nplane gap", va="center", fontsize=8)
+    ax.text(3.3, 1.55, "all 200k pairs < 4 mm margin", ha="center", fontsize=8)
+    figs.append(("setup_dense_stack.png", fig))
+
     return figs
 
 
@@ -343,10 +369,14 @@ def main():
                     label += f"\n{pct:.0f}% fb"
                 ax.annotate(label, (b.get_x() + b.get_width() / 2, v),
                             ha="center", va="bottom", fontsize=6, rotation=90)
+        wl_short = {
+            "coplanar 4050-triangle walls (1.5 mm apart)": "coplanar walls\n(degenerate)",
+            "random oriented triangle pairs": "random oriented\n(general)",
+            "parallel overlapping triangle pairs (varied gap)": "parallel overlap\n(easy)",
+            "dense parallel stack (all near converging)": "dense parallel stack\n(all near)",
+        }
         ax.set_xticks(range(len(workloads)))
-        ax.set_xticklabels(["coplanar walls\n(degenerate)",
-                            "random oriented\n(general)",
-                            "parallel overlap\n(easy)"], fontsize=8)
+        ax.set_xticklabels([wl_short.get(w, w) for w in workloads], fontsize=7.5)
         ax.set_ylabel("ns / pair (1 thread, lower is better)")
         ax.set_title(f"{lab} build")
         ax.grid(axis="y", alpha=0.3)
@@ -369,12 +399,15 @@ def main():
     # collect: workload -> solver -> {build: ns}
     wl_order = ["coplanar 4050-triangle walls (1.5 mm apart)",
                 "random oriented triangle pairs",
-                "parallel overlapping triangle pairs (varied gap)"]
+                "parallel overlapping triangle pairs (varied gap)",
+                "dense parallel stack (all near converging)"]
     wl_short = {"coplanar 4050-triangle walls (1.5 mm apart)":
                 "coplanar walls\n(degenerate)",
                 "random oriented triangle pairs": "random oriented\n(general)",
                 "parallel overlapping triangle pairs (varied gap)":
-                "parallel overlap\n(easy)"}
+                "parallel overlap\n(easy)",
+                "dense parallel stack (all near converging)":
+                "dense parallel\nstack (all near)"}
     sol_order = ["bruteforce", "penalty-scalar", "penalty-block",
                  "hybrid-pair", "penalty-boundary-aware"]
     data = {}
@@ -612,8 +645,13 @@ def main():
     geo_names = [g for g in
                  ("coplanar walls (degenerate)",
                   "random soup (general, beyond margin)",
-                  "parallel overlap (converging)")
+                  "parallel overlap (converging stacks)",
+                  "dense parallel stack (all near)")
                  if any(g in par[lab][2] for lab in par)]
+    if len(geo_names) > 3:
+        fig, axes = plt.subplots(1, len(geo_names), figsize=(18, 4.6))
+    else:
+        fig, axes = plt.subplots(1, max(len(geo_names), 1), figsize=(14.5, 4.6))
     for ax, geo in zip(axes, geo_names):
         kernels = list(OrderedDict.fromkeys(
             k for lab in par for k in par[lab][2].get(geo, {})))
@@ -703,6 +741,7 @@ def main():
             "  6. 36-box pile + floor",
             "  7. Single kernel call (4050-triangle walls)",
             "  8. Full wrapper calls",
+            "  9. Dense parallel stack (converging)",
             "",
             "Plots:",
             "  A. Pair-solver latency (ns/pair)",

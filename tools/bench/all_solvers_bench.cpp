@@ -63,10 +63,9 @@ struct Workload
   long pairs() const { return static_cast<long>(aIdx.size()) * B.tris; }
 };
 
-Geometry makeGrid(int n, iREAL x0, iREAL zc)
+Geometry makeGrid(int n, iREAL x0, iREAL zc, iREAL h = 0.002)
 {
   Geometry g;
-  const iREAL h = 0.002;
   for (int i = 0; i < n; ++i)
     for (int j = 0; j < n; ++j)
     {
@@ -130,6 +129,45 @@ Workload randomPairs()
       w.B.z.push_back(rnd() * 0.002 + oz);
     }
   }
+  return w;
+}
+
+/* Dense parallel stack: triangles confined to two parallel planes 2 mm
+ * apart with random in-plane positions/orientations inside a 2 mm box. Every
+ * A/B pair is within the 4 mm margin (max 3.44 mm) and near-parallel
+ * separated (normals parallel, planes not coplanar), so penalty Newton
+ * converges on all pairs — hybrid = penalty-block with 0 % fallback. */
+Workload denseStack()
+{
+  Workload w;
+  w.name = "dense parallel stack (all near converging)";
+  uint64_t s = 0x9e3779b97f4a7c15ULL;
+  auto rnd = [&]() -> iREAL {
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<iREAL>((s >> 11) & 0xffffffffULL) / 4294967296.0;
+  };
+  /* Non-degenerate 2 mm right triangles, rotated in-plane around their
+   * centroid and jittered inside a 0.5 mm box; A at z=0, B at z=2 mm.
+   * Max vertex separation 3.37 mm < 4 mm margin, normals parallel (+z),
+   * planes separated — Newton converges on every pair. */
+  auto pushTri = [&](Geometry& g, iREAL z) {
+    const iREAL cx0 = 0.0003333333, cy0 = 0.0003333333;
+    const iREAL vx[3] = {0.0, 0.002, 0.0}, vy[3] = {0.0, 0.0, 0.002};
+    const iREAL th = rnd() * 6.283185307179586;
+    const iREAL ca = std::cos(th), sa = std::sin(th);
+    const iREAL offx = rnd() * 0.0005, offy = rnd() * 0.0005;
+    for (int v = 0; v < 3; ++v) {
+      const iREAL dx = vx[v] - cx0, dy = vy[v] - cy0;
+      g.x.push_back(offx + cx0 + ca * dx - sa * dy);
+      g.y.push_back(offy + cy0 + sa * dx + ca * dy);
+      g.z.push_back(z);
+    }
+    ++g.tris;
+  };
+  w.A.tris = 0; w.B.tris = 0;
+  for (int p = 0; p < 200; ++p) pushTri(w.A, 0.0);
+  for (int p = 0; p < 1000; ++p) pushTri(w.B, 0.002);
+  for (int i = 0; i < w.A.tris; ++i) w.aIdx.push_back(i);
   return w;
 }
 
@@ -494,7 +532,7 @@ int main(int argc, char** argv)
 
   std::printf("\n=== 1. Pair solvers (single thread, identical triangle pairs) ===\n");
   std::printf("  %-36s %-24s %10s %10s %10s\n", "workload", "solver", "ns/pair", "contacts", "fallback");
-  const std::vector<Workload> workloads = {walls(), randomPairs(), parallelPairs()};
+  const std::vector<Workload> workloads = {walls(), randomPairs(), parallelPairs(), denseStack()};
   const PairSolver solvers[] = {PairSolver::BF, PairSolver::PenaltyScalar,
                                  PairSolver::PenaltyBlock,
                                  PairSolver::HybridPair,

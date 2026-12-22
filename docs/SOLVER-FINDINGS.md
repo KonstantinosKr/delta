@@ -9,11 +9,11 @@ doubt a claim, follow its pointer to the table that supports it.
 
 **Runs.** Campaigns of 2026-12-21 via `tools/bench/run_all.sh`: baseline
 `20261221-103854`, cap-4 experiment `20261221-132550`, consistent-naming
-rerun `20261221-161008`, and the final AVX2-only rerun `20261222-092245`
+rerun `20261221-161008`, and the final AVX2-only rerun `20261222-095004`
 (numbers below are from that run; historical values are named explicitly).
 Machine: 16 CPUs, AVX2 Release build (the SSE2 variant exists in
 `tools/bench/run_all.sh` via `RUN_SSE2=1`, but the report tracks AVX2),
-commit at run time `fe82de58` (branch `plot-audit-notes`). Raw logs, CSVs,
+commit at run time `127bd730` (branch `plot-audit-notes`). Raw logs, CSVs,
 plots and the PDF report live in `tools/bench/results/<run>/` (regenerate
 with `tools/bench/make_report.py`).
 
@@ -30,6 +30,9 @@ points → hardened normals → filtering), which parallelizes internally over
 triangles of A.
 
 ## 1. The solvers, their geometry regimes, and the single-core story
+
+![Dense parallel stack geometry](../benchmarks/setup_dense_stack.png)
+
 
 ### 1.1 What each solver actually computes
 
@@ -121,6 +124,19 @@ penalty-block 84 ns (converging) / 21+172=193 ns (failing). Hybrid wins iff
 the converging fraction `c` satisfies `84c + 193(1−c) < 172`, i.e.
 `c > ~0.19` — about 20% converging near pairs. Below that, bf+gated wins.
 
+**The dense parallel stack is the hybrid-favouring setup.** 2 mm right
+triangles confined to two parallel planes 2 mm apart, rotated in-plane and
+jittered in a 0.5 mm box (max vertex separation 3.37 mm < 4 mm margin).
+Every pair is near and near-parallel separated → Newton converges on all
+pairs (0 % fallback, 100 % contacts). Pair level: penalty-block 76 ns,
+hybrid-pair 78 ns, bruteforce 203 ns; kernel 16T: hybrid 36 ms vs bf 46 ms
+(both 640 000 contacts); 1T: 92 vs 176 ms. Bruteforce does not vectorise
+(0.86–0.93× under SIMD) while penalty-block runs 4 AVX2 lanes. Hybrid's
+*absolute* time is better at every thread count; its thread-speedup **ratio**
+is lower (2.56× vs bf 3.84×) because both wrappers share a serial
+contact-list assembly floor — reduce/parallelise that copy to make the ratio
+favour hybrid too.
+
 `hybrid-pair` (penalty-first + bruteforce on fallback, measured per pair
 without SIMD amortization; cap 8 vs production cap 4, so it slightly
 overstates the production toll) confirms the arithmetic: on coplanar walls
@@ -150,13 +166,14 @@ but spread over 15 branchy feature cases. So:
   regimes the "win" is a cheaper *failed attempt* (coplanar) or a cheaper
   *fallback pipeline stage* (random).
 
-## 2. Per-pair results (1 thread, ns/pair) — run 20261222-092245
+## 2. Per-pair results (1 thread, ns/pair) — run 20261222-095004
 
 | workload | bruteforce | penalty-scalar | penalty-block | hybrid-pair | penalty-boundary-aware |
 |---|---|---|---|---|---|
 | coplanar walls (100 % fb for penalty/hybrid) | 159 | 82 | **21** | 28 | 271 |
 | random oriented (100 % fb) | 368 | 499 | **132** | 524 | 934 |
 | parallel overlap (0 % fb) | 190 | 224 | **83** | 84 | 301 |
+| dense parallel stack (0 % fb, all 200k contacts) | 203 | 244 | **76** | 78 | 321 |
 
 Contacts (coplanar walls): bruteforce 6196, penalty* 2374, hybrid-pair 6196,
 penalty-boundary-aware 6191. (*) pair-level penalty = raw kernel, no
@@ -205,7 +222,7 @@ wrapper-level penalty skips the whole workload (41 vs 320 ms, 0 contacts).
   (0.8×) on the pile because the workload is too small to amortize
   fork/join.
 
-## 4. Parallelism picture (run 20261222-092245)
+## 4. Parallelism picture (run 20261222-095004)
 
 | level | result |
 |---|---|

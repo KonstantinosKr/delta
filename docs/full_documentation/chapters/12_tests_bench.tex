@@ -104,7 +104,7 @@ candidate pairs (Figure 7.3 top), time step vs time (middle), wall time
 (bottom), plus contacts/tri-pairs/fallback frequency for the chapter-5 cost
 model.
 
-\paragraph{Reading the three geometry regimes (AVX2, run 20261222-092245).}
+\paragraph{Reading the three geometry regimes (AVX2, run 20261222-095004).}
 The per-pair chart is kernel-only. Newton convergence, not arithmetic
 volume, decides who wins. On coplanar walls every pair is degenerate: the
 penalty block's coplanar pre-check exits immediately (20\,ns/pair); the 20\,ns is a cheap refusal, not a contact answer (100\% fallback), and
@@ -117,7 +117,7 @@ pairs. Only the parallel-overlap workload converges (2--3 iterations,
 per-pair \code{hybrid-pair} row (penalty first, brute force on fallback,
 no SIMD amortisation) confirms the arithmetic: 28 vs 166\,ns on walls,
 496 vs 373\,ns on random pairs, 85\,ns on converging pairs. At wrapper
-level (run 20261222-092245) with the AABB precheck in BOTH the bruteforce
+level (run 20261222-095004) with the AABB precheck in BOTH the bruteforce
 wrapper and hybrid's fallback, gated bruteforce is the fastest exact model:
 32\,ms on the walls vs hybrid 64\,ms (both identical 205\,194 contacts),
 and 2.4 vs 33\,ms on the soup; plain penalty is 46\,ms but returns 0

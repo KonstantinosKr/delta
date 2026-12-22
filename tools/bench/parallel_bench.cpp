@@ -157,10 +157,9 @@ struct Wall
 /* A flat n x n grid of triangles in the plane z = `zc`, with a gap in x.
  * (Kept for reference; the thread-scaling section uses random soups, which
  * do not hand the degenerate coplanar regime to bruteforce for free.) */
-Wall makeGrid(int n, iREAL x0, iREAL zc)
+Wall makeGrid(int n, iREAL x0, iREAL zc, iREAL h = 0.002)
 {
   Wall w;
-  const iREAL h = 0.002;
   for (int i = 0; i < n; ++i)
     for (int j = 0; j < n; ++j)
     {
@@ -325,6 +324,35 @@ int main()
   std::for_each(soupB.z.begin(), soupB.z.end(), [](iREAL& z) { z += 0.016; });
   const Wall copA = makeGrid(45, 0.0, 0.0);
   const Wall copB = makeGrid(45, 0.0015, 0.0);
+  /* Dense parallel stack: random triangle soups confined to parallel planes
+   * 2 mm apart inside a 2 mm box (800 triangles each >= grain). All pairs are
+   * within the 4 mm margin (max distance 3.44 mm) and near-parallel separated,
+   * so Newton converges on every pair (no fallback). */
+  auto makePlanarSoup = [](int n, iREAL z) -> Wall {
+    Wall w;
+    w.triangles = n;
+    uint64_t s = 0x9e3779b97f4a7c15ULL ^ (uint64_t)(z * 1e9);
+    auto rnd = [&]() -> iREAL {
+      s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+      return static_cast<iREAL>((s >> 11) & 0xffffffffULL) / 4294967296.0;
+    };
+    const iREAL cx0 = 0.0003333333, cy0 = 0.0003333333;
+    const iREAL vx[3] = {0.0, 0.002, 0.0}, vy[3] = {0.0, 0.0, 0.002};
+    for (int t = 0; t < n; ++t) {
+      const iREAL th = rnd() * 6.283185307179586;
+      const iREAL ca = std::cos(th), sa = std::sin(th);
+      const iREAL offx = rnd() * 0.0005, offy = rnd() * 0.0005;
+      for (int v = 0; v < 3; ++v) {
+        const iREAL dx = vx[v] - cx0, dy = vy[v] - cy0;
+        w.x.push_back(offx + cx0 + ca * dx - sa * dy);
+        w.y.push_back(offy + cy0 + sa * dx + ca * dy);
+        w.z.push_back(z);
+      }
+    }
+    return w;
+  };
+  const Wall denseA = makePlanarSoup(800, 0.0);
+  const Wall denseB = makePlanarSoup(800, 0.002);
   /* Converging geometry = the pair-bench parallelPairs construction at
    * scale: every B triangle sits 0.5-3.5 mm above the A plane with a tiny
    * rotation and offset, so Newton converges on every pair (no fallback). */
@@ -360,7 +388,8 @@ int main()
   const struct Geom { const char* name; const Wall* a; const Wall* b; } geoms[] = {
       {"coplanar walls (degenerate)", &copA, &copB},
       {"random soup (general, beyond margin)", &soupA, &soupB},
-      {"parallel overlap (converging)", &parA, &parB},
+      {"parallel overlap (converging stacks)", &parA, &parB},
+      {"dense parallel stack (all near converging)", &denseA, &denseB},
   };
 
   std::printf("\n3. single kernel call per geometry, 1 vs %d threads\n", maxT);

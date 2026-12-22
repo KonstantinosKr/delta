@@ -2,19 +2,25 @@
 
 ## Major updates
 
+- 2026-12-22: Dense parallel stack workload added (2 mm parallel planes,
+  all pairs within margin, non-degenerate parallel faces so Newton converges
+  on every pair). Hybrid beats bruteforce there — pair 78 vs 203 ns, kernel
+  36 vs 46 ms at 16T, both 640 000 contacts; penalty-block SIMD 76 ns vs bf
+  203 ns (bf does not vectorise). See `docs/SOLVER-FINDINGS.md` and
+  `tools/bench/results/20261222-095004/`.
 - 2026-12-22: AABB precheck added to the bruteforce wrapper (`bf()`): far
   pairs skip `bfSolver`, so bruteforce is now the fastest exact model in the
   benchmark plots (walls wrapper 32 vs hybrid 64 ms; soup 2.4 vs 33 ms).
   See the near-pair break-even analysis in `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261222-092245/`.
+  `tools/bench/results/20261222-095004/`.
 - 2026-12-22: Hybrid AABB fallback precheck — hybrid became fastest exact
   model (walls 63 vs bruteforce 322 ms, soup 19 vs 60 ms, stacks 148 vs
   325 ms); superseded hours later by the bruteforce-wrapper gate below. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261222-092245/`.
+  `tools/bench/results/20261222-095004/`.
 - 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
   verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
   identified. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261222-092245/`.
+  `tools/bench/results/20261222-095004/`.
 - 2026-12-21: Layout change — all build trees now live under `builds/`
   (`builds/build_main` for daily work); `tools/bench/make_report.py`
   generates plots/setup diagrams and `report.pdf` from a benchmark run.
@@ -160,7 +166,7 @@ output file columns.
 
 ### December 2026 campaign — how to read the numbers
 
-Latest full run: `tools/bench/results/20261222-092245` (all 18 ctest tests
+Latest full run: `tools/bench/results/20261222-095004` (all 18 ctest tests
 pass on the AVX2 build). This section builds the picture in three steps, from
 one solver call to the whole simulation. Full analysis with tables:
 `docs/SOLVER-FINDINGS.md`.
@@ -203,6 +209,13 @@ contact):
   1.5 mm): Newton cannot converge; penalty-block detects coplanarity with a
   cheap pre-check and exits (21 ns). With the no-fallback contract, plain penalty emits
   no contact there. 100 % fb.
+- **Converging all-near** (dense parallel stack: 2 mm right triangles confined
+  to parallel planes 2 mm apart, rotated in-plane in a 0.5 mm box): every
+  pair is within the 4 mm margin and near-parallel separated, so Newton
+  converges on 100 % of pairs. Penalty-block is 2.7× faster than bruteforce
+  (76 vs 203 ns/pair); hybrid-pair follows the block (78 ns) — the setup
+  where hybrid beats bf without a gate advantage. Bruteforce does not
+  vectorise: its branchy 15-feature evaluation gains 0.86–0.93× under SIMD.
 - **Failing slow** (random oriented pairs): Newton also fails on ~100 % of
   pairs, but only *after* burning its iterations. Penalty-block still costs
   less than bruteforce (132 vs 368 ns) — but it produces **zero solved
@@ -273,11 +286,36 @@ Newton, is the path to hybrid taking the converging-mesh crown back.
 ![36-box pile scaling](docs/benchmarks/thread_scaling.png)
 ![Hopper scaling](docs/benchmarks/hopper.png)
 
+**Dense parallel stack — the setup where hybrid beats bruteforce.**
+Two meshes of 2 mm right triangles (200 A × 1000 B pair bench; 800 × 800 for
+the threaded kernel call) confined to parallel planes 2 mm apart, rotated
+in-plane and jittered in a 0.5 mm box. Max vertex separation 3.37 mm < 4 mm
+margin, normals parallel and planes separated → Newton converges on every
+pair (0 % fallback, 100 % contacts). Measured (`20261222-095004`):
+
+| metric | bruteforce | hybrid | takeaway |
+|---|---|---|---|
+| pair ns/pair | 203 | 78 (hybrid-pair, block+AABB gate) | hybrid ~2.6× faster; penalty-block 76 ns shows the SIMD win |
+| kernel call 16T | 46 ms | 36 ms | hybrid faster in absolute time, same 640 000 contacts |
+| kernel call 1T | 176 ms | 92 ms | same ratio at one thread |
+| thread speedup 1→16 | 3.84× | 2.56× | **ratio** favours bf because both wrappers share a serial contact-list assembly floor (~30 ms); hybrid has less parallel work, so its speedup ratio is lower — absolute throughput is still better at every thread count |
+| SIMD | no vectorisation (0.86–0.93× with SIMD) | 4-lane AVX2 block | hybrid is the SIMD path |
+
+So the dense stack delivers **hybrid faster than bf at 1 and 16 threads and
+SIMD-better**; it does **not** deliver a better thread-speedup *ratio* —
+that is a shared-wrapper serial-floor effect, not a solver effect. To make
+the ratio favour hybrid too, reduce or parallelise the final result-list
+assembly (the `perTriangle → result` copy) so the faster solver isn't taxed
+by the same serial floor as the slower one.
+
+![Dense parallel stack geometry](docs/benchmarks/setup_dense_stack.png)
+
 **Which model to use and when.**
 
 | workload | use | why |
 |---|---|---|
-| general meshes, exact contacts | `bruteforce` (AABB-gated) or `hybrid` | both bit-exact; gated bf is fastest in current plots, hybrid wins on converging near pairs once its gate is hoisted before the block |
+| general meshes, exact contacts | `bruteforce` (AABB-gated) or `hybrid` | both bit-exact; gated bf is fastest in the sparse/degenerate plots, hybrid wins the dense converging stack (78 vs 203 ns pair; 36 vs 46 ms kernel) |
+| dense near-parallel converging meshes | `hybrid` | all pairs converge; penalty-block SIMD 76 vs bf 203 ns/pair |
 | raw speed, missed degenerate contacts acceptable | `penalty` | no fallback; 46 ms walls but 0 contacts |
 | spheres / convex bodies | `sphere` / `convex` | analytic / GJK-EPA fast paths |
 | verifying another model's accuracy | `penalty-boundary-aware` | matches bruteforce exactly, ~13.7× wrapper cost |
