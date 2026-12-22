@@ -222,12 +222,13 @@ that document and in \ref{ch:bench}.
 Workload & Recommended model & Reason \\
 \midrule
 General triangle meshes & \code{hybrid} + AVX2 & Brute-force identical by
-fallback; near-brute-force cost on degenerate pairs; 2--5$\times$ faster per
-pair on converging pairs. \\
+fallback; +9\% over brute force on the coplanar-walls kernel. \\
 Degenerate/coplanar-heavy & \code{bruteforce}, or \code{hybrid} & Brute force is
-the fastest accurate kernel and scales well; hybrid is within about 5\%. \\
-Converging meshes & \code{hybrid}; never plain \code{penalty} & Plain penalty
-loses about 62\% of contacts on walls without the fallback. \\
+the fastest accurate kernel (355\,ms/call walls, 7.8$\times$ scaling); hybrid
+stays within +9\% of it. \\
+Converging meshes & \code{hybrid}; never plain \code{penalty} & Under the
+no-fallback contract plain penalty emits no contact for pairs where Newton
+fails (100\% of coplanar walls). \\
 Convex bodies & \code{convex} & Fastest engine model on the cube pile; scaling
 saturates at about 1.1$\times$. \\
 Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,

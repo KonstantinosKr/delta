@@ -188,7 +188,7 @@ wrapper-level penalty skips the whole workload (44 vs 348 ms, 0 contacts).
   within 4 mm), the fastest engine model on the 36-box pile (0.9 ms/step),
   but scaling saturates at ~1.1× (per-pair serial work).
 - **`sphere`** — analytic, driver-bound; 16 threads can even *lose* speed
-  (0.8×) on the pile because the workload is too small to amortize
+  (0.1×) on the pile because the workload is too small to amortize
   fork/join.
 
 ## 4. Parallelism picture (run 20261222-014750)
