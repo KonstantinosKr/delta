@@ -8,6 +8,20 @@ commits incrementally.
 
 ---
 
+## v1182 — 2026-12-22 — `d727768f`
+**Docs index: list README.md itself in the all-Markdown summary table**
+
+- commit: `d727768f65b47d56989976ee3a1121ebbf2662d7`
+- changed: 1 file changed, +2 / -2 line
+- paths: `docs/README.md`
+
+## v1181 — 2026-12-22 — `f35c167b`
+**Docs: add generated version history v0001-v1180**
+
+- commit: `f35c167bb612508d2afd3472e39e6bc3ced563fe`
+- changed: 1 file changed, +8269 / -0 line
+- paths: `docs/VERSIONS.md`
+
 ## v1180 — 2026-12-22 — `30f168a4`
 **Docs: add Markdown index/summaries and per-commit version history system (vNNNN sequential log + incremental updater/hook)**
 
