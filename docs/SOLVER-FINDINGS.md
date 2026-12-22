@@ -67,8 +67,9 @@ triangles of A.
   (barycentric coordinates strictly inside both triangles, non-zero
   distance). Everything else — degenerate, coplanar/parallel, boundary
   touches — goes to an exact 6 vertex-face + 9 edge-edge + parallel-face
-  solver. The result matches bruteforce everywhere while keeping the
-  iterative path where it is valid.
+  solver. Distances/witnesses agree with bruteforce to ~1e-15 while keeping
+  the iterative path where it is valid; contact counts can differ by FP
+  rounding for pairs sitting exactly on the margin (§2).
 - **`convex` (GJK/EPA)** — for convex bodies: GJK walks the Minkowski
   difference with support mappings until the simplex certifies separation;
   on intersection EPA expands the simplex to measure penetration depth.
@@ -131,7 +132,7 @@ cost) vs penalty-block 84 ns, and for coplanar-type failures 21 ns attempt
 + 168 ns fallback = 189 ns. Hybrid wins iff the converging fraction `c`
 satisfies `84c + 189(1−c) < 183`, i.e. `c > ~0.06` — **but only for
 fast-fail (coplanar-type) failures**: slow-failing pairs burn their
-iterations first (~132 ns attempt + fallback ≈ 315 ns) and can never beat
+iterations first (~130 ns attempt + fallback ≈ 310 ns) and can never beat
 bf's 183 ns, so on random-heavy near sets gated bf always wins. In practice
 hybrid only takes the lead where the near set is dominated by converging
 pairs — the dense stack.
@@ -190,7 +191,12 @@ but spread over 15 branchy feature cases. So:
 | dense parallel stack (0 % fb, all 200k contacts) | 203 | 244 | **76** | 78 | 321 |
 
 Contacts (coplanar walls): bruteforce 6196, penalty* 2374, hybrid-pair 6196,
-penalty-boundary-aware 6191. (*) pair-level penalty = raw kernel, no
+penalty-boundary-aware 6191. The 5-contact pba gap (and 205 045 vs 205 194 at
+wrapper level) is not a solver disagreement: on the 2 mm grid with a 4 mm
+margin many pair distances sit exactly on the threshold; `parallelFaceSolver`
+projects coplanar pairs into a 2D frame and lifts back, perturbing `d²` by
+~1e-20 and flipping the `<= margin` comparison (full walls: 283 flips, 216
+lost, 67 gained). (*) pair-level penalty = raw kernel, no
 fallback — diagnostic only: under the library contract the wrapper
 emits 0 of 205 194 contacts on walls (−100 %). Caveat: the pair benchmark
 counts a "contact" whenever the pair distance is within the margin *without*
@@ -203,7 +209,7 @@ Key reading of the coplanar row: penalty-block "wins" there because the
 coplanar pre-check *exits* instead of solving — every pair is flagged
 `failed`, and under the no-fallback contract the callers emit nothing for
 them. The 21 ns is a cheap refusal, not a fast contact answer; the
-wrapper-level penalty skips the whole workload (41 vs 33 ms gated bf, 0 contacts).
+wrapper-level penalty skips the whole workload (40 vs 33 ms gated bf, 0 contacts).
 
 ## 3. Solver verdicts
 
@@ -219,9 +225,12 @@ wrapper-level penalty skips the whole workload (41 vs 33 ms gated bf, 0 contacts
   parallel overlap it solves; on coplanar walls it rejects cheaply; on
   random pairs it fails cheaply and everything falls back. Not usable
   without the fallback.
-- **`penalty-boundary-aware`** — accuracy oracle: bruteforce-level
-  agreement (6191 vs 6196 contacts; 0 certified mismatches on all
-  workloads). ~1.8–2.4× bruteforce per pair, ~135× the gated bf wrapper per
+- **`penalty-boundary-aware`** — accuracy oracle: distances/witnesses agree
+  with bruteforce to ~1e-15; contact counts differ only by exact-margin FP
+  rounding on coplanar walls (6191 vs 6196 pair-level, 205 045 vs 205 194
+  wrapper-level; see §2). (The "0 certified mismatches" figure in
+  `solver_bench` is plain penalty vs bf, not a pba measurement.)
+  ~1.6–2.4× bruteforce per pair, ~135× the gated bf wrapper per
   call (4506 vs 33 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
 - **`hybrid`** — bruteforce-accuracy (bit-identical by test contract) with

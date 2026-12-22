@@ -186,8 +186,9 @@ deep:
 - **`hybrid`** — the same penalty-first-then-fallback contract, guaranteed
   bit-identical to bruteforce by a test.
 - **`penalty-boundary-aware`** — a mathematically certified penalty variant
-  (see `docs/penalty-boundary-aware.pdf`). As accurate as bruteforce, much
-  slower — our accuracy oracle.
+  (see `docs/penalty-boundary-aware.pdf`). Agrees with bruteforce to ~1e-15,
+  much slower — our accuracy oracle; contact membership at the exact margin
+  can flip by floating-point rounding (see `docs/SOLVER-FINDINGS.md` §2).
 - **`sphere` / `convex`** — the fast paths for spheres and convex bodies
   (analytic overlap / GJK+EPA). The convex path measured 1.24 µs per cube
   pair, 199/200 within 4 mm (`convex.png`):
@@ -217,7 +218,7 @@ contact):
   under SIMD.
 - **Failing slow** (random oriented pairs): Newton also fails on ~100 % of
   pairs, but only *after* burning its iterations. Penalty-block still costs
-  less than bruteforce (132 vs 368 ns) — but it produces **zero solved
+  less than bruteforce (130 vs 368 ns) — but it produces **zero solved
   pairs**; plain penalty emits no contact for them. SIMD "wins" here by
   failing cheaper, not by solving.
 
@@ -252,6 +253,13 @@ bruteforce wrapper and the hybrid fallback, the measured wall results flip:
 | penalty (no fallback) | 40 | 0 |
 | penalty-boundary-aware | 4506 | 205 045 |
 
+The 149-contact gap between penalty-boundary-aware (205 045) and bruteforce
+(205 194) is not a geometry disagreement: the walls are a 2 mm grid and the
+margin is 4 mm, so many pair distances land exactly on the threshold; the
+parallel-face solver's 2D projection/lift perturbs their `d²` by floating-point
+rounding and flips the `<= margin` test (full walls: 283 flips, 216 lost,
+67 gained).
+
 Bruteforce wins because its gate skips far pairs *before* any work, while
 hybrid's gate sits **after** the penalty-block attempt — so hybrid still
 pays the block over all 16.4 M pairs. Kernel level tells the same story:
@@ -265,7 +273,7 @@ coplanar-type failures 21 ns attempt + 168 ns fallback = 189 ns — hybrid
 wins iff more than ~6 % of the near pairs converge
 (`84c + 189(1−c) < 183` → `c > 0.06`). This holds **only for coplanar-type
 (fast-fail) failures**: slow-failing pairs burn their iterations first
-(~132 ns attempt + fallback ≈ 315 ns) and can never beat bruteforce's
+(~130 ns attempt + fallback ≈ 310 ns) and can never beat bruteforce's
 183 ns, so on random-heavy near sets gated bf always wins. That is why bf
 is currently fastest in the plots and why hoisting hybrid's gate before
 the penalty attempt, plus warm-started Newton, is the path to hybrid
@@ -331,7 +339,7 @@ by the same serial floor as the slower one.
 | dense near-parallel converging meshes | `hybrid` | all pairs converge; penalty-block SIMD 76 vs bf 203 ns/pair |
 | raw speed, missed degenerate contacts acceptable | `penalty` | no fallback; 40 ms walls but 0 contacts |
 | spheres / convex bodies | `sphere` / `convex` | analytic / GJK-EPA fast paths |
-| verifying another model's accuracy | `penalty-boundary-aware` | matches bruteforce exactly, ~135× the gated bf wrapper cost |
+| verifying another model's accuracy | `penalty-boundary-aware` | agrees with bruteforce to ~1e-15 (exact-margin contact membership can flip by FP rounding); ~135× the gated bf wrapper cost |
 
 Bottom line: `bruteforce` (now AABB-gated in its wrapper) is the fastest
 exact triangle model in the current benchmark plots; `hybrid` stays

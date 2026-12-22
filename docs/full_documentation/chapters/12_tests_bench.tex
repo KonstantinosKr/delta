@@ -124,7 +124,9 @@ level (run 20261222-095004) with the AABB precheck in BOTH the bruteforce
 wrapper and hybrid's fallback, gated bruteforce is the fastest exact model:
 33\,ms on the walls vs hybrid 65\,ms (both identical 205\,194 contacts),
 and 1.9 vs 20\,ms on the soup; plain penalty is 40\,ms but returns 0
-contacts; boundary-aware 4506\,ms per call at 16 threads. \code{bf} is
+contacts; boundary-aware 4506\,ms per call at 16 threads (its 205\,045
+contacts vs bf's 205\,194 are exact-margin FP-rounding flips on the 2\,mm
+grid, not a geometric disagreement). \code{bf} is
 branch-heavy and does not benefit from SIMD lanes. Hybrid's remaining edge
 is the near-pair break-even (analysis): after gating only near pairs remain,
 bruteforce 183\,ns/pair (converging cost) vs penalty-block 84\,ns, or
@@ -155,8 +157,10 @@ Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
 (0.9\,ms/step); scaling saturates at about 1.1$\times$. \\
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
 solver-bound. \\
-Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
-about $135\times$ the gated bf wrapper cost (4.51\,s vs 33\,ms) and 1.00$\times$ scaling. \\
+Accuracy oracle & \code{penalty-boundary-aware} & Agreement to $\sim10^{-15}$;
+205\,045 vs 205\,194 wall contacts from exact-margin FP rounding. About
+$135\times$ the gated bf wrapper cost (4.5\,s vs 33\,ms) and 1.00$\times$
+scaling. \\
 \bottomrule
 \end{longtable}
 

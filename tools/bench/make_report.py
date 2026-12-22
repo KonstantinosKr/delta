@@ -248,11 +248,12 @@ def make_setup_figures():
     # 7. parallel_bench: kernel call
     fig, ax = _setup_ax(
         "Setup 7: Full kernel call per geometry, 1 vs max threads",
-        "Three geometries through the full detection path: coplanar walls "
+        "Four geometries through the full detection path: coplanar walls "
         "(4050x4050, degenerate), a random soup beyond the 4 mm contact "
-        "margin (1500x1500, zero contacts — pure solver arithmetic), and "
-        "near-parallel converging stacks. Shows where bruteforce's "
-        "simplicity wins and where the fallback toll eats it.")
+        "margin (1500x1500, zero contacts — pure solver arithmetic), "
+        "near-parallel overlap stacks (mostly Newton failures) and a dense "
+        "parallel stack (all pairs near, converging). Shows where gated "
+        "bruteforce wins and where hybrid beats it.")
     _grid_wall(ax, 1.2, 2.6, 2.8, 1.6, n=7)
     _grid_wall(ax, 5.0, 2.6, 2.8, 1.6, n=7)
     ax.text(4.5, 1.95, "same wall pair, 1 thread vs N threads", ha="center",
@@ -290,10 +291,11 @@ def make_setup_figures():
     fig, ax = _setup_ax(
         "Setup 9: Dense parallel stack (all pairs near, converging)",
         "Two meshes of 2 mm right triangles confined to parallel planes 2 mm "
-        "apart, rotated in-plane and jittered in a 0.5 mm box (max vertex "
-        "separation 3.37 mm < 4 mm margin). Every A-B pair is near, normals "
-        "are parallel and planes separated, so penalty Newton converges on all "
-        "pairs (0 % fallback) — SIMD penalty-block can solve every pair.")
+        "apart, rotated in-plane and jittered in a 0.5 mm box. Every A-B "
+        "pair's closest-point distance is inside the 4 mm margin (measured "
+        "100 % contacts, 0 % fallback), normals are parallel and planes "
+        "separated, so penalty Newton converges on all pairs — SIMD "
+        "penalty-block can solve every pair.")
     # two small planes, one below/one above, with repeated triangle glyphs
     for zoff, xoff, color in ((0, 0, "#fecaca"), (0, 3.4, "#bfdbfe")):
         ax.add_patch(Polygon([[xoff + 1.2, 1.9], [xoff + 2.8, 2.4],
@@ -740,7 +742,7 @@ def main():
             "  6. 36-box pile + floor",
             "  7. Single kernel call (4050-triangle walls)",
             "  8. Full wrapper calls",
-            "  9. Dense parallel stack (converging)",
+            "  9. Dense parallel stack (near pairs, converging)",
             "",
             "Plots:",
             "  A. Pair-solver latency (ns/pair)",
@@ -748,7 +750,7 @@ def main():
             "  C. Full wrapper call latency (ms/call)",
             "  D. 36-box pile thread scaling",
             "  E. hopper.mbfcp ms/step vs threads",
-            "  F. Kernel parallel speedup (4050-triangle walls)",
+            "  F. Kernel call time per geometry at max threads",
             "  G. Convex GJK/EPA (cube pairs)",
         ]
         for i, line in enumerate(lines):
