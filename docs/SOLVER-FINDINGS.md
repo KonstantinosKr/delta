@@ -13,7 +13,7 @@ rerun `20261221-161008`, and the final AVX2-only rerun `20261222-005727`
 (numbers below are from that run; historical values are named explicitly).
 Machine: 16 CPUs, AVX2 Release build (the SSE2 variant exists in
 `tools/bench/run_all.sh` via `RUN_SSE2=1`, but the report tracks AVX2),
-commit at run time `929617c5` (branch `plot-audit-notes`). Raw logs, CSVs,
+commit at run time `73bd870a` (branch `plot-audit-notes`). Raw logs, CSVs,
 plots and the PDF report live in `tools/bench/results/<run>/` (regenerate
 with `tools/bench/make_report.py`).
 
@@ -136,7 +136,7 @@ but spread over 15 branchy feature cases. So:
   regimes the "win" is a cheaper *failed attempt* (coplanar) or a cheaper
   *fallback pipeline stage* (random).
 
-## 2. Per-pair results (1 thread, ns/pair) — run 20261222-005727
+## 2. Per-pair results (1 thread, ns/pair) — run 20261221-213205
 
 | workload | bruteforce | penalty-scalar | penalty-block | hybrid-pair | penalty-boundary-aware |
 |---|---|---|---|---|---|
@@ -172,7 +172,7 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
   (4350 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
 - **`hybrid`** — bruteforce-accuracy at ≈bruteforce wrapper cost
-  (341 vs 322 ms in the final run), bit-identical to bruteforce by test
+  (343 vs 319 ms in the final run), bit-identical to bruteforce by test
   contract. Pair level (no SIMD amortization) it is 1.4–2.4× bruteforce —
   the block amortization is what closes the gap. The Newton cap was reduced
   from 8 to 4 (see §5).
@@ -192,13 +192,16 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
 |---|---|
 | full kernel call, 1 → 16 threads, coplanar walls | 8.1–8.6× for bruteforce/penalty/hybrid; 1.00× for boundary-aware; hybrid +7 % over bruteforce |
 | full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | 7.6–10.4×; hybrid **+57 %** over bruteforce — pure fallback toll |
-| full kernel call, near-parallel stacks | 8.7–9.3×; hybrid +36 % over bruteforce |
+| full kernel call, near-parallel stacks | 8.7–9.1×; hybrid +36 % over bruteforce |
 | wrapper call (same path incl. contactpoint build), 16 threads | bruteforce 319, penalty 349, hybrid 343, hybrid-batch 345, boundary-aware 4347 ms (coplanar walls) |
-| engine models, 36-box pile, 1 → 16 threads | 5.6–7.2× for triangle models; sphere 0.8× (driver-bound), convex 1.5× |
-| hopper, 15 651 bodies, 1 → 16 threads | 1.84× ceiling — serial driver/broadphase dominates (Amdahl) |
+| engine models, 36-box pile, 1 → 16 threads | 5.4–7.2× for triangle models; sphere 0.8× (driver-bound), convex 1.5× |
+| hopper, 15 651 bodies, 1 → 16 threads | 1.96× ceiling — serial driver/broadphase dominates (Amdahl) |
 
 Note the wrapper numbers are max-thread measurements (the wrappers
-parallelize internally); the CSV now records `threads=16` for them.
+parallelize internally); the CSV now records `threads=16` for them. Two
+harnesses report this path: `parallel_bench` §3 uses 5-rep averages (the
+319/343 ms quoted here); the single-rep `all_solvers_bench` wrapper section
+reads 330/382 ms for the same call — same code, more run-to-run noise.
 
 ## 5. Experiments performed
 
@@ -224,7 +227,7 @@ parallelize internally); the CSV now records `threads=16` for them.
 1. **Broadphase for the triangle models** — kernels currently receive all
    A×B pairs; `TriBvh`/`ObstacleBvh`/Verlet grid already exist but only the
    `Convex` model uses them. Fewer pairs beats faster pairs, and it is the
-   only fix for the hopper's 1.84× ceiling.
+   only fix for the hopper's 1.96× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
 3. **Distance-gate the fallback** — skip the exact rerun for pairs provably

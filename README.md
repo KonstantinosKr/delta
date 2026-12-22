@@ -203,7 +203,7 @@ Newton solve failed and fell back to bruteforce):
 failed pair, bit-identical to bruteforce) measured per pair costs
 penalty + bruteforce on the failing regimes (262/880 ns vs bruteforce's
 145/379) — the production wrapper recovers this toll through SIMD lanes and
-threads, landing within ~6 % of bruteforce (step 2).
+threads, landing within ~7 % of bruteforce on walls (step 2).
 
 ![Pair solver latency](docs/benchmarks/pair_solvers.png)
 
@@ -216,7 +216,7 @@ the production contract without SIMD amortization:
 
 **Step 2 — a full narrowphase call on two whole meshes.** Now we include
 contact-point construction, normal hardening and filtering
-(`wrapper_calls.png`). All bruteforce-accurate models land within ~320–360 ms
+(`wrapper_calls.png`). All bruteforce-accurate models land within ~320–370 ms
 per call; `penalty-boundary-aware` is ~13.5× (4.3 s) — use it to check others,
 not in production.
 
@@ -230,10 +230,10 @@ Three regimes, one per plot:
   on the beyond-margin soup** — where it reruns the exact bruteforce
   fallback for every pair even though *zero contacts are possible* — and
   +36 % on near-parallel stacks. (`kernel_speedup.png`)
-- The **36-box pile** (mixed geometry) scales 5.6–7.2×; the
+- The **36-box pile** (mixed geometry) scales 5.4–7.2×; the
   driver eats part of the win. (`thread_scaling.png`)
 - The **hopper** (15 651 bodies: 15 625 spheres + 26 obstacles) caps at
-  ~1.8×: the serial driver/broadphase dominates — the broadphase is the
+  ~2.0×: the serial driver/broadphase dominates — the broadphase is the
   next target. (`hopper.png`)
 
 The soup exposes a concrete fix: **gate the fallback on distance**. Hybrid
@@ -251,7 +251,7 @@ the test sound) would cut the soup toll to roughly the block cost alone
 | workload | use | why |
 |---|---|---|
 | General triangle meshes (safe default) | `hybrid` with AVX2 | penalty-block first, per-pair bruteforce fallback: bit-identical to bruteforce, ≈bruteforce cost on degenerate pairs, 1.9× faster per pair on the converging regime |
-| Degenerate/coplanar-heavy (coplanar walls, dense pile) | `bruteforce`, or `hybrid` to keep the converging-mesh upside | bruteforce is the fastest accurate kernel there (322 ms/call walls, 8.6× scaling); hybrid is within ~6 % (341 vs 322 ms) |
+| Degenerate/coplanar-heavy (coplanar walls, dense pile) | `bruteforce`, or `hybrid` to keep the converging-mesh upside | bruteforce is the fastest accurate kernel there (319 ms/call walls, 8.6× scaling); hybrid is within ~7 % (343 vs 319 ms) |
 | Converging triangle meshes (few degenerate pairs) | `hybrid` with AVX2 — never plain `penalty` | plain penalty without fallback loses ~62 % contacts on coplanar walls |
 | Convex bodies | `convex` (GJK/EPA) | fastest engine model on the 36-box pile (0.9 ms/step); saturates at ~1.5× |
 | Sphere scenes | `sphere` | engine default; driver-bound, not solver-bound |
