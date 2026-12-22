@@ -29,6 +29,7 @@
 #include "core/Parallel.h"
 #include "dim3/contact/detection/coplanar.h"
 #include "dim3/contact/detection/hardennormal.h"
+#include "dim3/contact/detection/simd2.h"
 
 namespace {
   static std::vector<int> _numberOfNewtonIterations(MaxNumberOfNewtonIterations+1);
@@ -741,57 +742,7 @@ void delta::contact::detection::penaltySolver(
 
 
 namespace {
-#if defined(DELTA_ENABLE_AVX2)
-  constexpr int kSimdLanes = 4;
-  constexpr int kSimdBytes = 32;
-#else
-  constexpr int kSimdLanes = 2;
-  constexpr int kSimdBytes = 16;
-#endif
-  typedef iREAL v2df __attribute__((vector_size(kSimdBytes)));
-  typedef long long v2di __attribute__((vector_size(kSimdBytes)));
-
-  static inline v2df v2splat(iREAL x) {
-#if defined(DELTA_ENABLE_AVX2)
-    return (v2df){x, x, x, x};
-#else
-    return (v2df){x, x};
-#endif
-  }
-  static inline v2df v2load(const iREAL* p) {
-#if defined(DELTA_ENABLE_AVX2)
-    return (v2df){p[0], p[3], p[6], p[9]};
-#else
-    return (v2df){p[0], p[3]};
-#endif
-  }
-  static inline v2df v2sqrt(v2df x) {
-#if defined(DELTA_ENABLE_AVX2)
-    return (v2df){std::sqrt(x[0]), std::sqrt(x[1]), std::sqrt(x[2]), std::sqrt(x[3])};
-#else
-    return (v2df){std::sqrt(x[0]), std::sqrt(x[1])};
-#endif
-  }
-  static inline v2df v2sel(v2di m, v2df a, v2df b) {
-    return (v2df)(((v2di)a & m) | ((v2di)b & ~m));
-  }
-  static inline v2df v2dot3(const v2df a[3], const v2df b[3]) {
-    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
-  }
-  static inline v2di v2true() {
-#if defined(DELTA_ENABLE_AVX2)
-    return (v2di){-1LL, -1LL, -1LL, -1LL};
-#else
-    return (v2di){-1LL, -1LL};
-#endif
-  }
-  static inline v2di v2false() {
-#if defined(DELTA_ENABLE_AVX2)
-    return (v2di){0LL, 0LL, 0LL, 0LL};
-#else
-    return (v2di){0LL, 0LL};
-#endif
-  }
+  using namespace delta::contact::detection::simd;
 }
 
 void delta::contact::detection::penaltySolverBlock(

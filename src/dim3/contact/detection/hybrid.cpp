@@ -26,9 +26,11 @@
 
 #include <algorithm>
 #include <memory>
+#include <cstdlib>
 #include "core/Parallel.h"
 #include "dim3/contact/detection/hardennormal.h"
 #include "dim3/contact/detection/penalty_boundary_aware.h"
+#include "dim3/contact/detection/simd2.h"
 
 namespace {
 
@@ -48,6 +50,13 @@ struct Scratch {
   std::vector<iREAL> gx, gy, gz, gPAx, gPAy, gPAz, gPBx, gPBy, gPBz;
   std::unique_ptr<bool[]> gfailed;
   int gCapacity = 0;
+  /* 2D-fallback compaction: failed pairs gathered contiguously for the
+   * SIMD block solver (lanes must be consecutive triangles) */
+  std::vector<int> fIdx;
+  std::vector<int> fPos;      /* gathered slot j -> failed-list position */
+  std::vector<iREAL> fx, fy, fz;
+  std::unique_ptr<bool[]> fsolved;
+  int fCapacity = 0;
   void ensure(int n) {
     if (static_cast<int>(xPA.size()) < n) {
       xPA.resize(n); yPA.resize(n); zPA.resize(n);
@@ -70,6 +79,17 @@ struct Scratch {
     if (3*count + 3 > gCapacity) {
       gfailed.reset(new bool[3*count + 3]);
       gCapacity = 3*count + 3;
+    }
+  }
+  void ensureFailed(int count) {
+    if (static_cast<int>(fIdx.size()) < count) {
+      fIdx.resize(count);
+      fPos.resize(count);
+      fx.resize(3*count); fy.resize(3*count); fz.resize(3*count);
+    }
+    if (count > fCapacity) {
+      fsolved.reset(new bool[count]);
+      fCapacity = count;
     }
   }
 };
@@ -137,6 +157,7 @@ iREAL delta::contact::detection::getBatchError() {
  * pairs still rerun bfSolver and stay bit-identical.
  */
 namespace {
+namespace simd = delta::contact::detection::simd;
 using delta::contact::detection::penaltySolverBlock;
 using delta::contact::detection::bfSolver;
 using delta::contact::detection::coplanarParallelSolver;
@@ -236,6 +257,67 @@ std::vector<contactpoint> hybridImpl(
     // so a fallback pair is bit-identical to brute force (hybrid) or solved
     // by the 2D projection solver (hybrid2d, coplanar/parallel only).
     int failedCount = 0;
+    int fCount = 0;
+    int* fPos = nullptr;
+    bool* fsolved = nullptr;
+    if (use2dFallback)
+    {
+      /* compact the failed pairs so the SIMD block solver sees consecutive
+       * triangles (its lanes load from contiguous SoA) */
+      threadScratch.ensureFailed(nearCount);
+      int* fIdx = threadScratch.fIdx.data();
+      iREAL* fx = threadScratch.fx.data();
+      iREAL* fy = threadScratch.fy.data();
+      iREAL* fz = threadScratch.fz.data();
+      bool* fsolvedLocal = threadScratch.fsolved.get();
+      int* fPosLocal = threadScratch.fPos.data();
+      fsolved = fsolvedLocal;
+      fPos = fPosLocal;
+      for (int j = 0; j < nearCount; ++j)
+      {
+        fPos[j] = -1;
+        if (!gfailed[j * 3]) continue;
+        const int i = j * 3;
+        fPos[j] = fCount;
+        fIdx[fCount] = j;
+        fx[3*fCount]   = gx[i];
+        fx[3*fCount+1] = gx[i+1];
+        fx[3*fCount+2] = gx[i+2];
+        fy[3*fCount]   = gy[i];
+        fy[3*fCount+1] = gy[i+1];
+        fy[3*fCount+2] = gy[i+2];
+        fz[3*fCount]   = gz[i];
+        fz[3*fCount+1] = gz[i+1];
+        fz[3*fCount+2] = gz[i+2];
+        fsolved[fCount] = false;
+        ++fCount;
+      }
+      /* SIMD block pass over the failed set */
+      static const bool forceScalar = getenv("HYBRID2D_SCALAR") != nullptr;
+      for (int k = 0; forceScalar ? fCount : (k < fCount); k += simd::kSimdLanes)
+      {
+        if (forceScalar) break;
+        const int lanes = std::min(simd::kSimdLanes, fCount - k);
+        iREAL oPAx[simd::kSimdLanes], oPAy[simd::kSimdLanes], oPAz[simd::kSimdLanes];
+        iREAL oPBx[simd::kSimdLanes], oPBy[simd::kSimdLanes], oPBz[simd::kSimdLanes];
+        bool okL[simd::kSimdLanes];
+        delta::contact::detection::coplanarParallelSolverBlock(
+            xCoordinatesOfPointsOfGeometryA+(iA),
+            yCoordinatesOfPointsOfGeometryA+(iA),
+            zCoordinatesOfPointsOfGeometryA+(iA),
+            fx, fy, fz, k, lanes,
+            oPAx, oPAy, oPAz, oPBx, oPBy, oPBz, okL);
+        for (int l = 0; l < lanes; ++l)
+        {
+          if (!okL[l]) continue;   /* degenerate/not parallel: scalar path */
+          const int j = fIdx[k + l];
+          const int i = j * 3;
+          gPAx[i] = oPAx[l]; gPAy[i] = oPAy[l]; gPAz[i] = oPAz[l];
+          gPBx[i] = oPBx[l]; gPBy[i] = oPBy[l]; gPBz[i] = oPBz[l];
+          fsolved[k + l] = true;
+        }
+      }
+    }
     for (int j=0; j<nearCount; ++j)
     {
       if (gfailed[j * 3])   /* block flags are stored per vertex offset */
@@ -246,24 +328,32 @@ std::vector<contactpoint> hybridImpl(
         bool solved2d = false;
         if (use2dFallback)
         {
-          solved2d = delta::contact::detection::coplanarParallelSolver(
-              xCoordinatesOfPointsOfGeometryA+(iA),
-              yCoordinatesOfPointsOfGeometryA+(iA),
-              zCoordinatesOfPointsOfGeometryA+(iA),
-              xCoordinatesOfPointsOfGeometryB+(iB),
-              yCoordinatesOfPointsOfGeometryB+(iB),
-              zCoordinatesOfPointsOfGeometryB+(iB),
-              gPAx[i], gPAy[i], gPAz[i], gPBx[i], gPBy[i], gPBz[i]);
+          /* block pass already wrote witnesses for lanes it could solve */
+          solved2d = fPos[j] >= 0 && fsolved[fPos[j]];
         }
         if (!solved2d)
         {
-          bfSolver(xCoordinatesOfPointsOfGeometryA+(iA),
-                   yCoordinatesOfPointsOfGeometryA+(iA),
-                   zCoordinatesOfPointsOfGeometryA+(iA),
-                   xCoordinatesOfPointsOfGeometryB+(iB),
-                   yCoordinatesOfPointsOfGeometryB+(iB),
-                   zCoordinatesOfPointsOfGeometryB+(iB),
-                   gPAx[i], gPAy[i], gPAz[i], gPBx[i], gPBy[i], gPBz[i]);
+          if (use2dFallback)
+          {
+            solved2d = delta::contact::detection::coplanarParallelSolver(
+                xCoordinatesOfPointsOfGeometryA+(iA),
+                yCoordinatesOfPointsOfGeometryA+(iA),
+                zCoordinatesOfPointsOfGeometryA+(iA),
+                xCoordinatesOfPointsOfGeometryB+(iB),
+                yCoordinatesOfPointsOfGeometryB+(iB),
+                zCoordinatesOfPointsOfGeometryB+(iB),
+                gPAx[i], gPAy[i], gPAz[i], gPBx[i], gPBy[i], gPBz[i]);
+          }
+          if (!solved2d)
+          {
+            bfSolver(xCoordinatesOfPointsOfGeometryA+(iA),
+                     yCoordinatesOfPointsOfGeometryA+(iA),
+                     zCoordinatesOfPointsOfGeometryA+(iA),
+                     xCoordinatesOfPointsOfGeometryB+(iB),
+                     yCoordinatesOfPointsOfGeometryB+(iB),
+                     zCoordinatesOfPointsOfGeometryB+(iB),
+                     gPAx[i], gPAy[i], gPAz[i], gPBx[i], gPBy[i], gPBz[i]);
+          }
         }
         d[j] = std::sqrt(((gPBx[i]-gPAx[i])*(gPBx[i]-gPAx[i]))+((gPBy[i]-gPAy[i])*(gPBy[i]-gPAy[i]))+((gPBz[i]-gPAz[i])*(gPBz[i]-gPAz[i])));
       }

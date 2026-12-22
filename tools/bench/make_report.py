@@ -76,8 +76,9 @@ _MODEL_COLORS = {
     "hybrid-pair": "#e377c2",
     "penalty-boundary-aware": "#d62728",
     "hybrid": "#ff7f0e",
-    "hybrid-batch": "#ffbb78",
-    "hybrid-batch (duplicate)": "#ffbb78",
+    "hybrid2d": "#ffbb78",
+    "hybrid-batch": "#bcbd22",
+    "hybrid-batch (duplicate)": "#bcbd22",
     "convex": "#9467bd",
 }
 
@@ -639,8 +640,8 @@ def main():
         ax.legend(fontsize=7)
         figures.append(("hopper.png", fig))
 
-    # 5. kernel parallel time per geometry at max threads: gated bruteforce
-    # vs the fallback-carrying models, and the one geometry where hybrid wins.
+    # 5. kernel parallel time per geometry at max threads: hybrid family vs
+    # gated bruteforce, per geometry.
     fig, axes = plt.subplots(1, 3, figsize=(14.5, 4.6))
     geo_names = [g for g in
                  ("coplanar walls (degenerate)",
@@ -687,9 +688,9 @@ def main():
         ax.grid(axis="y", alpha=0.3)
         ax.set_yscale("log")
     fig.suptitle("Kernel call time per geometry at max threads (lower is "
-                 "better): gated bruteforce wins every geometry except the "
-                 "dense stack, where\nhybrid is faster at kernel level too "
-                 "(speedup ratios per model: thread_scaling.png)", fontsize=10)
+                 "better): hybrid/hybrid2d beat gated bruteforce on every "
+                 "geometry\n(hoisted gate + 2D fallback; speedup ratios per "
+                 "model: thread_scaling.png)", fontsize=10)
     handles, names = axes[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="lower center", ncol=5, fontsize=7)
     fig.tight_layout(rect=(0, 0.09, 1, 0.88))

@@ -125,18 +125,30 @@ to the benchmarks.
 \section{Hybrid solver: \code{hybrid.*} (Algorithm 6)}
 
 \paragraph{Algorithm (thesis 5.6).} \code{hybridWithPerTriangleFallBack()}
-runs the penalty solver first. If a triangle pair does not certify, it falls
-back to \code{bfSolver()} for that pair only and increments the fallback
-statistic. This is Algorithm 6 of the thesis and enforces the robustness
-claim: the hybrid returns bit-identical distances/contacts to brute force
-while using Newton for the majority of converging pairs.
+first compacts the candidate list with a sound AABB precheck (hoisted
+*before* the penalty block since 2026-12-22), runs the SIMD penalty block on
+the surviving pairs only, then falls back to \code{bfSolver()} per failing
+pair. This is Algorithm 6 of the thesis with an engineering gate and
+enforces the robustness claim: the hybrid returns bit-identical
+distances/contacts to brute force while using Newton for the majority of
+converging pairs.
 
 \paragraph{Evaluation of the hybrid claim.} The unit tests assert bit-exact
-hybrid/brute-force equality. The December-2026 benchmark (run 20261222-095004) shows the penalty
+hybrid/brute-force equality. The December-2026 benchmark (run 20261222-114458) shows the penalty
 solver certified **none** of the random oriented pairs (Newton hit the
 iteration cap on 100\%); it converges on near-parallel/stacked geometry
 (2--3 iterations). Hybrid keeps the bit-exact contract by rerunning brute
-force for every failing pair.
+force for every failing pair that passes the gate --- and with the hoisted
+gate it is now the fastest exact model on the walls and dense-stack kernels
+(27.0 vs 28.5\,ms; 35.4 vs 44.5\,ms at 16 threads).
+
+\paragraph{hybrid2d (extension).} \code{hybrid2dWithPerTriangleFallBack()}
+adds a 4-lane SIMD 2D projection fallback
+(\code{coplanarParallelSolverBlock()}) for coplanar/parallel failed pairs;
+non-coplanar pairs still rerun \code{bfSolver} bit-identically. It is the
+fastest exact model on the sparse kernels (soup 3.0 vs bf 3.2\,ms; stacks
+23.0 vs 23.6\,ms) but is not bit-identical on 2D-solved pairs (margin ties
+flip by FP rounding).
 
 \paragraph{Duplicate batch variant.} \code{hybridWithPerBatchFallBack()} is
 identical to the per-triangle variant apart from cosmetic variable names and
@@ -228,13 +240,12 @@ that document and in \ref{ch:bench}.
 \toprule
 Workload & Recommended model & Reason \\
 \midrule
-General triangle meshes & \code{hybrid} + AVX2, or \code{bruteforce}
-(AABB-gated) & Brute-force identical by fallback; gated bruteforce is now
-the fastest exact kernel on degenerate walls (23\,ms/call, 4.9$\times$
-scaling); hybrid keeps the converging-near-set upside. \\
-Degenerate/coplanar-heavy & \code{bruteforce} (AABB-gated), or \code{hybrid} & Gated brute
-force is the fastest accurate kernel (23\,ms/call walls, 4.9$\times$
-scaling); hybrid is within 3$\times$ (64\,ms). \\
+General triangle meshes & \code{hybrid} + AVX2 & Brute-force identical by
+fallback and fastest exact on walls (27.0 vs 28.5\,ms kernel, 26.8 vs
+32.1\,ms wrapper) and the dense stack (35.4 vs 44.5\,ms). \\
+Sparse/beyond-margin, near-parallel stacks & \code{hybrid2d} & Fastest exact
+model on the sparse kernels (3.0 vs 3.2\,ms soup; 23.0 vs 23.6\,ms stacks);
+not bit-identical on 2D-solved pairs. \\
 Converging meshes & \code{hybrid}; never plain \code{penalty} & Under the
 no-fallback contract plain penalty emits no contact for pairs where Newton
 fails (100\% of coplanar walls). \\

@@ -25,6 +25,7 @@
 #include "penalty_boundary_aware.h"
 #include "dim3/contact/detection/penalty.h"
 #include "dim3/contact/detection/hardennormal.h"
+#include "dim3/contact/detection/simd2.h"
 
 #include <cmath>
 #include <vector>
@@ -628,6 +629,325 @@ bool interiorBarycentric(const iREAL V0[3], const iREAL V1[3],
 }
 
 } /* namespace */
+
+/* 2D helpers for the branchless lane version below. All operate on v2df
+ * lanes with 2D vectors packed as (x-lane-vector, y-lane-vector) pairs of
+ * v2df registers. */
+namespace {
+
+namespace simd = delta::contact::detection::simd;
+
+using simd::v2df;
+using simd::v2di;
+using simd::v2splat;
+using simd::v2sel;
+using simd::v2true;
+using simd::v2false;
+using simd::kSimdLanes;
+
+static inline v2df v2clamp01(v2df x)
+{
+  const v2df zero = v2splat(0.0), one = v2splat(1.0);
+  return v2sel((x < zero), zero, v2sel((x > one), one, x));
+}
+
+/* Closest point on 2D segment (px,py)-(qx,qy) to point (wx,wy): clamped
+ * projection. Returns the distance; witness via out pointers. */
+static inline v2df v2PointSegment2D(
+  v2df px, v2df py, v2df qx, v2df qy, v2df wx, v2df wy,
+  v2df& ox, v2df& oy)
+{
+  const v2df ex = qx - px, ey = qy - py;
+  const v2df len2 = ex*ex + ey*ey;
+  const v2df zero = v2splat(0.0);
+  const v2di safe = len2 > zero;
+  const v2df t = v2sel(safe,
+      v2clamp01(((wx - px)*ex + (wy - py)*ey) / len2), zero);
+  ox = px + ex*t;
+  oy = py + ey*t;
+  const v2df dx = wx - ox, dy = wy - oy;
+  return dx*dx + dy*dy;
+}
+
+/* Squared distance from point to 2D triangle with barycentric interior
+ * test; witness is the point itself when inside (distance 0). */
+static inline v2df v2PointTriangle2D(
+  v2df ax, v2df ay, v2df bx, v2df by, v2df cx, v2df cy,
+  v2df wx, v2df wy,
+  v2df& ox, v2df& oy, v2df& dist2)
+{
+  v2df b0x, b0y, b1x, b1y, b2x, b2y;
+  v2df d0 = v2PointSegment2D(ax, ay, bx, by, wx, wy, b0x, b0y);
+  v2df d1 = v2PointSegment2D(bx, by, cx, cy, wx, wy, b1x, b1y);
+  v2df d2 = v2PointSegment2D(cx, cy, ax, ay, wx, wy, b2x, b2y);
+  (void)d0; (void)d1; (void)d2;
+
+  /* interior projection */
+  const v2df e0x = bx - ax, e0y = by - ay;
+  const v2df e1x = cx - ax, e1y = cy - ay;
+  const v2df w0x = wx - ax, w0y = wy - ay;
+  const v2df d00 = e0x*e0x + e0y*e0y;
+  const v2df d01 = e0x*e1x + e0y*e1y;
+  const v2df d11 = e1x*e1x + e1y*e1y;
+  const v2df den = d00*d11 - d01*d01;
+  const v2df tiny = v2splat(1e-300);
+  const v2di safe = den > tiny;
+  const v2df inv = v2sel(safe, 1.0/den, v2splat(0.0));
+  const v2df r0 = w0x*e0x + w0y*e0y;
+  const v2df r1 = w0x*e1x + w0y*e1y;
+  const v2df s = (r0*d11 - d01*r1) * inv;
+  const v2df t = (d00*r1 - d01*r0) * inv;
+  const v2df zero = v2splat(0.0), one = v2splat(1.0);
+  const v2di inside = (s >= zero) & (t >= zero) & (s + t <= one) & safe;
+
+  /* interior projection: witness is the point itself (distance 0 in 2D) */
+  v2df d01best = v2sel((d1 < d0), d1, d0);
+  v2df x01best = v2sel((d1 < d0), b1x, b0x);
+  v2df y01best = v2sel((d1 < d0), b1y, b0y);
+  v2df dEbest = v2sel((d2 < d01best), d2, d01best);
+  v2df xEbest = v2sel((d2 < d01best), b2x, x01best);
+  v2df yEbest = v2sel((d2 < d01best), b2y, y01best);
+
+  v2df bestD = v2sel(inside, v2splat(0.0), dEbest);
+  v2df bestX = v2sel(inside, wx, xEbest);
+  v2df bestY = v2sel(inside, wy, yEbest);
+  dist2 = bestD;
+  ox = bestX; oy = bestY;
+  return bestD;
+}
+
+}  // namespace
+
+namespace delta { namespace contact { namespace detection {
+
+void coplanarParallelSolverBlock(
+  const iREAL* xCoordinatesOfTriangleA,
+  const iREAL* yCoordinatesOfTriangleA,
+  const iREAL* zCoordinatesOfTriangleA,
+  const iREAL* xCoordinatesOfTrianglesB,
+  const iREAL* yCoordinatesOfTrianglesB,
+  const iREAL* zCoordinatesOfTrianglesB,
+  int b0,
+  int lanes,
+  iREAL* xPA,
+  iREAL* yPA,
+  iREAL* zPA,
+  iREAL* xPB,
+  iREAL* yPB,
+  iREAL* zPB,
+  bool* ok)
+{
+  for (int l = 0; l < simd::kSimdLanes; ++l) ok[l] = false;
+
+  iREAL A[3][3];
+  for (int i = 0; i < 3; ++i)
+  {
+    A[i][0] = xCoordinatesOfTriangleA[i];
+    A[i][1] = yCoordinatesOfTriangleA[i];
+    A[i][2] = zCoordinatesOfTriangleA[i];
+  }
+
+  iREAL BA[3], CA[3], BC[3];
+  sub3(A[1], A[0], BA);
+  sub3(A[2], A[0], CA);
+  sub3(CA, BA, BC);
+  const iREAL s2 = (dot3(BA,BA) + dot3(CA,CA) + dot3(BC,BC)) / 3.0;
+  if (isDegenerateTriangle(A) || !(s2 > 0.0) || !(s2 == s2)) return;
+
+  iREAL nA[3];
+  cross3(BA, CA, nA);
+  const iREAL lenA = length3(nA);
+  if (!(lenA > 0.0)) return;
+  for (int k = 0; k < 3; ++k) nA[k] /= lenA;
+
+  /* 2D orthonormal basis on A's plane, shared by all lanes */
+  iREAL e1[3];
+  const iREAL elen = length3(BA);
+  for (int k = 0; k < 3; ++k) e1[k] = BA[k] / elen;
+  iREAL e2[3];
+  cross3(nA, e1, e2);
+
+  /* A's 2D vertices (A0 maps to origin) */
+  iREAL ax2[3], ay2[3];
+  for (int v = 0; v < 3; ++v)
+  {
+    iREAL d[3];
+    sub3(A[v], A[0], d);
+    ax2[v] = dot3(d, e1);
+    ay2[v] = dot3(d, e2);
+  }
+
+  using simd::v2load;
+  using simd::v2splat;
+  using simd::v2dot3;
+  using simd::v2sqrt;
+  using simd::v2sel;
+  using simd::v2true;
+  using simd::v2false;
+
+  const v2df zero = v2splat(0.0);
+  const v2df huge = v2splat(1e30);
+  const v2df A0x = v2splat(A[0][0]), A0y = v2splat(A[0][1]), A0z = v2splat(A[0][2]);
+
+  /* per-lane B geometry (axis-indexed component arrays, like penalty-block) */
+  const v2df B0x = v2load(xCoordinatesOfTrianglesB + b0*3);
+  const v2df B0y = v2load(yCoordinatesOfTrianglesB + b0*3);
+  const v2df B0z = v2load(zCoordinatesOfTrianglesB + b0*3);
+  const v2df E1x = v2load(xCoordinatesOfTrianglesB + b0*3 + 1) - B0x;
+  const v2df E1y = v2load(yCoordinatesOfTrianglesB + b0*3 + 1) - B0y;
+  const v2df E1z = v2load(zCoordinatesOfTrianglesB + b0*3 + 1) - B0z;
+  const v2df F1x = v2load(xCoordinatesOfTrianglesB + b0*3 + 2) - B0x;
+  const v2df F1y = v2load(yCoordinatesOfTrianglesB + b0*3 + 2) - B0y;
+  const v2df F1z = v2load(zCoordinatesOfTrianglesB + b0*3 + 2) - B0z;
+
+  const v2df NBx = E1y*F1z - E1z*F1y;
+  const v2df NBy = E1z*F1x - E1x*F1z;
+  const v2df NBz = E1x*F1y - E1y*F1x;
+  const v2df lenB = v2sqrt(E1x*E1x + E1y*E1y + E1z*E1z);
+  const v2df lenNB = v2sqrt(NBx*NBx + NBy*NBy + NBz*NBz);
+  const v2df nBx = NBx / lenNB, nBy = NBy / lenNB, nBz = NBz / lenNB;
+
+  const v2df nAx = v2splat(nA[0]), nAy = v2splat(nA[1]), nAz = v2splat(nA[2]);
+  const v2df nCx = nAy*nBz - nAz*nBy;
+  const v2df nCy = nAz*nBx - nAx*nBz;
+  const v2df nCz = nAx*nBy - nAy*nBx;
+  const v2df parTol2 = v2splat(kParallelNormalTol * kParallelNormalTol);
+  const v2di lenBok = lenB > zero;
+  const v2di finiteB = (lenNB == lenNB);
+  const v2di valid = lenBok & finiteB & ((nCx*nCx + nCy*nCy + nCz*nCz) <= parTol2);
+
+  /* project B's vertices into the 2D basis (per lane) */
+  const v2df e1v[3] = {v2splat(e1[0]), v2splat(e1[1]), v2splat(e1[2])};
+  const v2df e2v[3] = {v2splat(e2[0]), v2splat(e2[1]), v2splat(e2[2])};
+  v2df bx2[3], by2[3];
+  const v2df Bvx[3] = {v2load(xCoordinatesOfTrianglesB + b0*3),
+                       v2load(xCoordinatesOfTrianglesB + b0*3 + 1),
+                       v2load(xCoordinatesOfTrianglesB + b0*3 + 2)};
+  const v2df Bvy[3] = {v2load(yCoordinatesOfTrianglesB + b0*3),
+                       v2load(yCoordinatesOfTrianglesB + b0*3 + 1),
+                       v2load(yCoordinatesOfTrianglesB + b0*3 + 2)};
+  const v2df Bvz[3] = {v2load(zCoordinatesOfTrianglesB + b0*3),
+                       v2load(zCoordinatesOfTrianglesB + b0*3 + 1),
+                       v2load(zCoordinatesOfTrianglesB + b0*3 + 2)};
+  for (int v = 0; v < 3; ++v)
+  {
+    const v2df dv[3] = {Bvx[v] - A0x, Bvy[v] - A0y, Bvz[v] - A0z};
+    bx2[v] = v2dot3(dv, e1v);
+    by2[v] = v2dot3(dv, e2v);
+  }
+
+  /* branchless candidate sweep, mirroring exactFeatureSolver's tie order:
+   * 9 edge-edge (A edge i outer, B edge j inner, strict <), then 6
+   * vertex-face, vertex wins ties. */
+  v2df bestEdge = huge;
+  v2df ePax, ePay, ePbx, ePby;
+  v2df bestVert = huge;
+  v2df vPax, vPay, vPbx, vPby;
+
+  for (int i = 0; i < 3; ++i)
+  {
+    const int i1 = (i + 1) % 3;
+    const iREAL px = ax2[i], py = ay2[i];
+    const iREAL ux = ax2[i1] - px, uy = ay2[i1] - py;
+    const v2df auu = v2splat(ux*ux + uy*uy);
+    for (int j = 0; j < 3; ++j)
+    {
+      const int j1 = (j + 1) % 3;
+      const v2df qx = bx2[j], qy = by2[j];
+      const v2df vx = bx2[j1] - qx, vy = by2[j1] - qy;
+      const v2df wx = qx - px, wy = qy - py;   /* B start minus A start */
+      const v2df b = ux*vx + uy*vy;
+      const v2df c = vx*vx + vy*vy;
+      const v2df d = ux*wx + uy*wy;
+      const v2df e = vx*wx + vy*wy;
+      const v2df D = auu*c - b*b;
+      const v2df tinyD = v2splat(1e-300) * (auu * c);
+      const v2di safe = (D > tinyD) | (D < -tinyD);
+      const v2df invD = v2sel(safe, 1.0/D, zero);
+      v2df t = v2sel(safe, (b*e - c*d) * invD, zero);
+      v2df s = v2sel(safe, (auu*e - b*d) * invD, zero);
+      /* clamped zigzag: clamp t, recompute s, clamp; one more round for
+       * corner cases; every round stays feasible so the final distance is
+       * always a true upper bound of the segment-pair minimum */
+      t = v2clamp01(t);
+      s = v2clamp01((b*t + e) / v2sel(c > zero, c, v2splat(1.0)));
+      t = v2clamp01((b*s + d) / v2sel(auu > zero, auu, v2splat(1.0)));
+      s = v2clamp01((b*t + e) / v2sel(c > zero, c, v2splat(1.0)));
+
+      const v2df pax = v2splat(px) + ux*t;
+      const v2df pay = v2splat(py) + uy*t;
+      const v2df pbx = qx + vx*s;
+      const v2df pby = qy + vy*s;
+      const v2df ddx = pax - pbx, ddy = pay - pby;
+      const v2df dist = ddx*ddx + ddy*ddy;
+      const v2di better = dist < bestEdge;
+      bestEdge = v2sel(better, dist, bestEdge);
+      ePax = v2sel(better, pax, ePax);
+      ePay = v2sel(better, pay, ePay);
+      ePbx = v2sel(better, pbx, ePbx);
+      ePby = v2sel(better, pby, ePby);
+    }
+  }
+
+  /* vertex-face: B vertices onto A (triangle = A, query = B vertex) */
+  for (int v = 0; v < 3; ++v)
+  {
+    v2df ox, oy, dist;
+    v2PointTriangle2D(v2splat(ax2[0]), v2splat(ay2[0]),
+                      v2splat(ax2[1]), v2splat(ay2[1]),
+                      v2splat(ax2[2]), v2splat(ay2[2]),
+                      bx2[v], by2[v], ox, oy, dist);
+    const v2di better = dist < bestVert;
+    bestVert = v2sel(better, dist, bestVert);
+    vPax = v2sel(better, ox, vPax);
+    vPay = v2sel(better, oy, vPay);
+    vPbx = v2sel(better, bx2[v], vPbx);
+    vPby = v2sel(better, by2[v], vPby);
+  }
+  /* vertex-face: A vertices onto B (triangle = B lanes, query = A vertex) */
+  for (int v = 0; v < 3; ++v)
+  {
+    v2df ox, oy, dist;
+    v2PointTriangle2D(bx2[0], by2[0], bx2[1], by2[1], bx2[2], by2[2],
+                      v2splat(ax2[v]), v2splat(ay2[v]), ox, oy, dist);
+    const v2di better = dist < bestVert;
+    bestVert = v2sel(better, dist, bestVert);
+    vPax = v2sel(better, v2splat(ax2[v]), vPax);
+    vPay = v2sel(better, v2splat(ay2[v]), vPay);
+    vPbx = v2sel(better, ox, vPbx);
+    vPby = v2sel(better, oy, vPby);
+  }
+
+  /* scalar tie rule: vertex wins unless the edge is strictly closer */
+  const v2di useEdge = bestVert > bestEdge;
+  const v2df Pax = v2sel(useEdge, ePax, vPax);
+  const v2df Pay = v2sel(useEdge, ePay, vPay);
+  const v2df Pbx = v2sel(useEdge, ePbx, vPbx);
+  const v2df Pby = v2sel(useEdge, ePby, vPby);
+
+  /* lift the 2D witnesses back to the 3D planes */
+  for (int l = 0; l < lanes; ++l)
+  {
+    if (!valid[l]) { ok[l] = false; continue; }
+    ok[l] = true;
+    const iREAL pax2 = Pax[l], pay2 = Pay[l];
+    const iREAL pbx2 = Pbx[l], pby2 = Pby[l];
+    xPA[l] = A[0][0] + e1[0]*pax2 + e2[0]*pay2;
+    yPA[l] = A[0][1] + e1[1]*pax2 + e2[1]*pay2;
+    zPA[l] = A[0][2] + e1[2]*pax2 + e2[2]*pay2;
+    /* base point on A's plane, lifted along B's normal onto B's plane */
+    const iREAL basex = A[0][0] + e1[0]*pbx2 + e2[0]*pby2;
+    const iREAL basey = A[0][1] + e1[1]*pbx2 + e2[1]*pby2;
+    const iREAL basez = A[0][2] + e1[2]*pbx2 + e2[2]*pby2;
+    const iREAL h = (B0x[l] - basex)*nBx[l] + (B0y[l] - basey)*nBy[l]
+                  + (B0z[l] - basez)*nBz[l];
+    xPB[l] = basex + nBx[l]*h;
+    yPB[l] = basey + nBy[l]*h;
+    zPB[l] = basez + nBz[l]*h;
+  }
+}
+
+} } }  // namespace delta::contact::detection
 
 bool delta::contact::detection::coplanarParallelSolver(
   const iREAL*    xCoordinatesOfTriangleA,

@@ -85,6 +85,34 @@ namespace delta {
 		iREAL&          yPB,
 		iREAL&          zPB);
 
+	  /**
+	   * SIMD block version of coplanarParallelSolver: one triangle A, up to
+	   * kSimdLanes consecutive triangles B from per-vertex SoA arrays (triangle
+	   * t at [3t], lanes b0..b0+lanes-1 share A's projection basis). ok[l] is
+	   * false when lane l is degenerate or not parallel within tolerance - the
+	   * caller must fall back to bfSolver for that lane. Distances agree with
+	   * the scalar path to FP tolerance; witnesses may differ (2D solve is
+	   * branchless).
+	   */
+	  void coplanarParallelSolverBlock(
+		const iREAL*    xCoordinatesOfTriangleA,
+		const iREAL*    yCoordinatesOfTriangleA,
+		const iREAL*    zCoordinatesOfTriangleA,
+
+		const iREAL*    xCoordinatesOfTrianglesB,
+		const iREAL*    yCoordinatesOfTrianglesB,
+		const iREAL*    zCoordinatesOfTrianglesB,
+		int             b0,
+		int             lanes,
+
+		iREAL*          xPA,
+		iREAL*          yPA,
+		iREAL*          zPA,
+		iREAL*          xPB,
+		iREAL*          yPB,
+		iREAL*          zPB,
+		bool*           ok);
+
 	  // Same parameter/result shape as penalty(): SoA triangle meshes,
 	  // triangle counts, epsilons, friction flags and particle ids.
 	  std::vector<contactpoint> penaltyBoundaryAware(
