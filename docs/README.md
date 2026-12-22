@@ -7,6 +7,7 @@ Summaries of every Markdown guide under `docs/`. Start with
 
 | File | Scope | Summary |
 |---|---|---|
+| [README.md](README.md) | This index | Entry point summarising every Markdown file under `docs/` with links and status notes. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Current code | Authoritative map of the 3D/2D cores, narrowphase/broadphase models (`sphere`, `convex`, `bruteforce`, `penalty`, `penalty-boundary-aware`, `hybrid`, `hybrid2d`), dynamics, serial and AMReX backends, apps and test suites; notes the current 18/18 ctest baseline. |
 | [SPEC.md](SPEC.md) | Replication contract | Translation of the thesis algorithms into implementable rules: common conventions, thesis 6.3–6.4 grid morphologies, broadphase, contact/force laws, time-step controller and module contracts. |
 | [SOLVER-FINDINGS.md](SOLVER-FINDINGS.md) | Current benchmarks | December 2026 AVX2 campaign report (latest run `20261222-120623`): per-pair regimes, wrapper calls, thread scaling, `hybrid2d`'s SIMD 2D fallback, verdicts and ordered roadmap. Primary source for performance claims. |
@@ -22,7 +23,6 @@ Summaries of every Markdown guide under `docs/`. Start with
 | [VERSIONING.md](VERSIONING.md) | Versioning policy | Explains the `vNNNN` scheme and how to append new commits incrementally with `tools/docs/update_changelog.py` (optional git hook included). |
 | [full_documentation/README.md](full_documentation/README.md) | LaTeX manual | Guide to the chapter-per-code-area LaTeX documentation (`main.tex` → `main.pdf`), chapter-to-module/thesis-anchor table and build commands. |
 
-This index ([docs/README.md](README.md)) is the entry point for the other
-files. Binary PDFs in `docs/` (`thesis_kk.pdf`, `penalty-boundary-aware.pdf`,
+Binary PDFs in `docs/` (`thesis_kk.pdf`, `penalty-boundary-aware.pdf`,
 `hopper-bug-report.pdf`, `full_documentation/main.pdf`) are companions to the
 Markdown guides and are not summarised here.
