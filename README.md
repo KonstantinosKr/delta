@@ -20,13 +20,15 @@
   all pairs within margin, non-degenerate parallel faces so Newton converges
   on every pair). Hybrid beats bruteforce there — pair 78 vs 203 ns, kernel
   36 vs 46 ms at 16T, both 640 000 contacts; penalty-block SIMD 76 ns vs bf
-  203 ns (bf does not vectorise). See `docs/SOLVER-FINDINGS.md` and
+  203 ns (bf does not vectorise). Figures are from that run; see the top
+  entry for the latest numbers. See `docs/SOLVER-FINDINGS.md` and
   `tools/bench/results/20261222-095004/`.
 - 2026-12-22: AABB precheck in both the bruteforce wrapper (`bf()`) and
   hybrid's fallback (the hybrid-only gate from earlier the same day is
   superseded by the wrapper gate): far pairs skip `bfSolver`. Superseded
   later the same day by the gate hoist and the hybrid2d model (top entry):
-  the penalty family now wins every kernel geometry.
+  the penalty family now leads the walls, soup and dense-stack kernels and
+  sits within 3 % on the stacks.
   See the near-pair break-even analysis in `docs/SOLVER-FINDINGS.md` and
   `tools/bench/results/20261222-095004/`.
 - 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
@@ -152,7 +154,7 @@ For the full architecture and data flow, read `docs/ARCHITECTURE.md`.
 | `sphere` | analytic sphere–sphere / sphere–mesh | default; real overlap depth |
 | `convex` | convexity load check + GJK/EPA; non-convex BVH + triangle path | cached hull support sets, lazy obstacle BVH |
 | `bruteforce` | 15 primitive evaluations per triangle pair; AABB precheck skips pairs provably beyond margin | exact oracle; no SIMD (case analysis does not vectorise) |
-| `penalty` | Algorithm 5 penalty Newton (SIMD block solver); **no fallback** | fastest raw kernel — but pairs where Newton fails (coplanar/degenerate) emit **no contact**; use `hybrid` when exactness matters |
+| `penalty` | Algorithm 5 penalty Newton (SIMD block solver); **no fallback** | raw kernel, fastest only on the dense-stack kernel — pairs where Newton fails (coplanar/degenerate) emit **no contact**; use `hybrid` when exactness matters |
 | `penalty-boundary-aware` | interior penalty only when certified; otherwise exact 6 vertex–face + 9 edge–edge + coplanar/parallel 2D solver | separate model, no brute-force rerun; CLI alias `penaltyboundaryaware` |
 | `hybrid` / `hybridbatches` | penalty first, per-triangle-pair brute-force fallback gated by a sound AABB precheck | bit-identical to brute force; gate hoisted before the block attempt so only margin-resident pairs are attempted; CLI alias `hybridbatches` maps to `hybrid` with a warning |
 | `hybrid2d` | hybrid with the gate hoisted and coplanar/parallel failed pairs solved by a 4-lane SIMD 2D projection solver instead of scalar bf | fastest/tying exact model on walls/stacks kernels (23.9 walls, 20.5 stacks); non-coplanar pairs stay bit-identical to bf, 2D-solved pairs agree to FP tolerance (margin ties can flip, like `penalty-boundary-aware`) |
@@ -196,8 +198,8 @@ deep:
   inner loop is pure arithmetic, so it can process 4 (AVX2) pairs at once —
   that vectorized kernel is called *penalty-block*. It has **no fallback**:
   pairs where Newton fails (coplanar, degenerate — see step 1) emit no
-  contact. Raw speed, no exactness guarantee; the exact contract is
-  `hybrid`'s.
+  contact. No exactness guarantee, and slower than `hybrid2d` on the walls
+  (39.7 vs 28.6 ms); the exact contract is `hybrid`'s.
 - **`hybrid`** — the same penalty-first-then-fallback contract, guaranteed
   bit-identical to bruteforce by a test.
 - **`penalty-boundary-aware`** — a mathematically certified penalty variant
@@ -251,7 +253,7 @@ coplanar/parallel failures (6191 contacts on the walls subset vs 6196).
 ![Pair solver latency](docs/benchmarks/pair_solvers.png)
 
 The per-geometry comparison makes the trade-off explicit — same solvers,
-three geometries side by side, plus the 1-vs-max-thread kernel picture on
+four workloads side by side, plus the 1-vs-max-thread kernel picture on
 the right (light = 1 thread, solid = max threads). `hybrid-pair` shows
 the production contract without SIMD amortization:
 
@@ -317,7 +319,7 @@ sparse geometries (soup/stacks) to hybrid2d.
   (dense/walls/soup), hybrid2d 2.6×/6.0×/9.5× (dense/walls/soup); the only
   serial parts are the B-mesh AABB precompute and the result-list copy —
   the gate sits inside the parallel loop. (`kernel_speedup.png`)
-- The **36-box pile** (mixed geometry) scales 2.4–7.1×; the driver eats
+- The **36-box pile** (mixed geometry) scales 2.5–7.0×; the driver eats
   part of the win. (`thread_scaling.png`)
 - The **hopper** (15 651 bodies: 15 625 spheres + 26 obstacles) caps at
   ~1.9×: the serial driver/broadphase dominates — the broadphase is the
@@ -357,16 +359,16 @@ by the same serial floor as the slower one.
 | workload | use | why |
 |---|---|---|
 | general meshes, exact contacts | `hybrid` | bit-exact to bf and fastest on soup/dense-stack kernels (1.79 vs 2.12 ms; 37.4 vs 44.4 ms) |
-| coplanar/parallel-heavy or beyond-margin | `hybrid2d` | fastest/tied on walls kernel (23.9 vs bf 25.4 ms), walls wrapper (28.6 vs 29.4 ms) and stacks (20.5 vs bf 19.9 ms, within noise) |
-| raw speed, missed degenerate contacts acceptable | `penalty` | no fallback; 45 ms walls but 0 contacts |
+| coplanar/parallel-heavy | `hybrid2d` | fastest on the walls kernel (23.9 vs bf 25.4 ms) and walls wrapper (28.6 vs 29.4 ms); within noise on the stacks (20.5 vs bf 19.9 ms) |
+| dense near-parallel converging meshes, missed degenerate contacts acceptable | `penalty` | no fallback; its only lead is the dense-stack kernel (34.4 vs hybrid 37.4 ms); 39.7 ms walls but 0 contacts |
 | spheres / convex bodies | `sphere` / `convex` | analytic / GJK-EPA fast paths |
-| verifying another model's accuracy | `penalty-boundary-aware` | agrees with bruteforce to ~1e-15 (exact-margin contact membership can flip by FP rounding); ~145× the gated bf wrapper cost |
+| verifying another model's accuracy | `penalty-boundary-aware` | agrees with bruteforce to ~1e-15 (exact-margin contact membership can flip by FP rounding); ~155× the gated bf wrapper cost |
 
 Bottom line: `hybrid` (hoisted gate, bit-identical) is the fastest exact
-triangle model on walls and the dense stack, and `hybrid2d` adds the SIMD
-2D fallback that wins the sparse geometries (soup, stacks) — the penalty
-family now leads every kernel geometry. Plain `penalty` is the raw-speed
-option; `penalty-boundary-aware` an oracle; gated `bruteforce` remains the
+triangle model on the soup and dense-stack kernels, and `hybrid2d` (SIMD
+2D fallback) the fastest on the coplanar walls. On the near-parallel stacks
+gated bruteforce leads by 3 %, inside run-to-run noise. Plain `penalty` has
+no fallback and beats the hybrid models only on the dense-stack kernel; `penalty-boundary-aware` an oracle; gated `bruteforce` remains the
 bit-exact baseline every model is checked against.
 
 One CMake project builds the core, `apps/dem3d` (`delta`), and the default test
