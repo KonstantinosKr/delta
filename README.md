@@ -3,13 +3,13 @@
 ## Major updates
 
 - 2026-12-22: Hybrid AABB fallback precheck — hybrid is now the fastest
-  exact model on every geometry (walls 66 vs bruteforce 320 ms, soup 19 vs
-  61 ms, stacks 147 vs 329 ms). See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261222-083127/`.
+  exact model on every geometry (walls 63 vs bruteforce 322 ms, soup 19 vs
+  60 ms, stacks 148 vs 325 ms). See `docs/SOLVER-FINDINGS.md` and
+  `tools/bench/results/20261222-084120/`.
 - 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
   verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
   identified. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261222-083127/`.
+  `tools/bench/results/20261222-084120/`.
 - 2026-12-21: Layout change — all build trees now live under `builds/`
   (`builds/build_main` for daily work); `tools/bench/make_report.py`
   generates plots/setup diagrams and `report.pdf` from a benchmark run.
@@ -155,7 +155,7 @@ output file columns.
 
 ### December 2026 campaign — how to read the numbers
 
-Latest full run: `tools/bench/results/20261222-083127` (all 18 ctest tests
+Latest full run: `tools/bench/results/20261222-084120` (all 18 ctest tests
 pass on the AVX2 build). This section builds the picture in three steps, from
 one solver call to the whole simulation. Full analysis with tables:
 `docs/SOLVER-FINDINGS.md`.
@@ -180,7 +180,7 @@ deep:
   (see `docs/penalty-boundary-aware.pdf`). As accurate as bruteforce, much
   slower — our accuracy oracle.
 - **`sphere` / `convex`** — the fast paths for spheres and convex bodies
-  (analytic overlap / GJK+EPA). The convex path measured 1.22 µs per cube
+  (analytic overlap / GJK+EPA). The convex path measured 1.24 µs per cube
   pair, 199/200 within 4 mm (`convex.png`):
 
 ![Convex GJK/EPA](docs/benchmarks/convex.png)
@@ -193,23 +193,21 @@ contact):
 
 - **Converging** (parallel overlap, gap 0.5–3.5 mm): Newton converges in
   2–3 iterations on *every* pair, 0 % fallback. Penalty-block wins outright:
-  84 vs 167 ns/pair. This is the regime where SIMD is a pure win.
+  84 vs 173 ns/pair. This is the regime where SIMD is a pure win.
 - **Failing fast** (coplanar walls: two grids in the *same* plane, shifted
   1.5 mm): Newton cannot converge; penalty-block detects coplanarity with a
   cheap pre-check and exits (20 ns). With the no-fallback contract, plain penalty emits
   no contact there. 100 % fb.
 - **Failing slow** (random oriented pairs): Newton also fails on ~100 % of
   pairs, but only *after* burning its iterations. Penalty-block still costs
-  less than bruteforce (131 vs 364 ns) — but it produces **zero solved
+  less than bruteforce (134 vs 373 ns) — but it produces **zero solved
   pairs**; plain penalty emits no contact for them. SIMD "wins" here by
   failing cheaper, not by solving.
 
-`hybrid` (the production contract: penalty first, exact bruteforce per
-failed pair, bit-identical to bruteforce) measured per pair costs
-penalty + bruteforce on the failing regimes (266/868 ns vs bruteforce's
-145/364) — the wrapper gates the fallback with a sound AABB precheck, skipping bf
-when the triangles are provably beyond the contact margin — hybrid is now
-the fastest exact model everywhere (step 2/3).
+`hybrid` (the production contract: penalty-block first, exact bruteforce per
+failed pair that passes the AABB gate, bit-identical to bruteforce) is
+measured at pair level in the `hybrid-pair` row; at call level it is the
+fastest exact model on every benchmark geometry (step 2/3).
 
 ![Pair solver latency](docs/benchmarks/pair_solvers.png)
 
@@ -223,27 +221,27 @@ the production contract without SIMD amortization:
 **Step 2 — a full narrowphase call on two whole meshes.** Now we include
 contact-point construction, normal hardening and filtering
 (`wrapper_calls.png`, measured at 16 threads on this node — the wrappers
-parallelize internally). Plain `penalty` is still the fastest call (41 ms)
+parallelize internally). Plain `penalty` is still the fastest call (48 ms)
 but returns **0 contacts** on the coplanar walls (no fallback). With the new
 **AABB-gated fallback**, `hybrid` is the fastest *exact* call everywhere:
-**66 ms vs bruteforce's 320 ms** on the coplanar walls (identical 205 194
-contacts), **19 vs 61 ms** on the soup (0 contacts, exact), and 147 vs
-329 ms kernel-level on converging stacks (164 025 contacts). The gate skips
+**63 ms vs bruteforce's 322 ms** on the coplanar walls (identical 205 194
+contacts), **19 vs 60 ms** on the soup (0 contacts, exact), and 148 vs
+325 ms kernel-level on converging stacks (164 025 contacts). The gate skips
 `bfSolver` only when the triangle AABBs are farther apart than the contact
 margin — a sound lower bound, so results stay bit-identical.
-`penalty-boundary-aware` remains the accuracy oracle at ~13.8× (4.4 s).
+`penalty-boundary-aware` remains the accuracy oracle at ~13.7× (4.4 s).
 
 ![Wrapper calls](docs/benchmarks/wrapper_calls.png)
 
 **Step 3 — many threads.** What threading adds on top, per geometry:
 
 - The **kernel call** ladder: with the AABB gate, `hybrid` beats bruteforce
-  on every geometry at 16 threads — **61 vs 319 ms** on coplanar walls
-  (identical contacts), **19 vs 61 ms** on the soup, **147 vs 329 ms** on
+  on every geometry at 16 threads — **62 vs 323 ms** on coplanar walls
+  (identical contacts), **19 vs 60 ms** on the soup, **148 vs 325 ms** on
   near-parallel stacks — while keeping the bit-identical fallback contract.
-  Plain `penalty` stays the raw-fastest (41 ms walls, 0 contacts). The exact
+  Plain `penalty` stays the raw-fastest (48 ms walls, 0 contacts). The exact
   models scale 7.6–9.9×. (`kernel_speedup.png`)
-- The **36-box pile** (mixed geometry) scales 3.4–7.3×; the driver eats
+- The **36-box pile** (mixed geometry) scales 3.5–7.0×; the driver eats
   part of the win. (`thread_scaling.png`)
 - The **hopper** (15 651 bodies: 15 625 spheres + 26 obstacles) caps at
   ~1.9×: the serial driver/broadphase dominates — the broadphase is the

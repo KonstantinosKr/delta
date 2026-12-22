@@ -104,7 +104,7 @@ candidate pairs (Figure 7.3 top), time step vs time (middle), wall time
 (bottom), plus contacts/tri-pairs/fallback frequency for the chapter-5 cost
 model.
 
-\paragraph{Reading the three geometry regimes (AVX2, run 20261222-083127).}
+\paragraph{Reading the three geometry regimes (AVX2, run 20261222-084120).}
 The per-pair chart is kernel-only. Newton convergence, not arithmetic
 volume, decides who wins. On coplanar walls every pair is degenerate: the
 penalty block's coplanar pre-check exits immediately (20\,ns/pair); the 20\,ns is a cheap refusal, not a contact answer (100\% fallback), and
@@ -113,14 +113,14 @@ random oriented pairs Newton also fails on essentially every pair (100\%
 fallback), but only after burning its iterations: penalty-block still
 costs less than brute force (131 vs 364\,ns) while producing zero solved
 pairs. Only the parallel-overlap workload converges (2--3 iterations,
-0\% fallback), where penalty-block wins outright (84 vs 167\,ns). The
+0\% fallback), where penalty-block wins outright (84 vs 173\,ns). The
 per-pair \code{hybrid-pair} row (penalty first, brute force on fallback,
-no SIMD amortisation) confirms the arithmetic: 266 vs 145\,ns on walls,
-868 vs 364\,ns on random pairs, 224\,ns on converging pairs. At wrapper
-level (run 20261222-083127) hybrid with the AABB-gated fallback is the
-fastest exact model: 66\,ms on the walls vs brute force 320\,ms (identical
-205\,194 contacts), 19 vs 61\,ms on the soup; plain penalty is 41\,ms but
-returns 0 contacts; boundary-aware 4404\,ms per call at 16 threads. \code{bf}
+no SIMD amortisation) confirms the arithmetic: 28 vs 166\,ns on walls,
+496 vs 373\,ns on random pairs, 85\,ns on converging pairs. At wrapper
+level (run 20261222-084120) hybrid with the AABB-gated fallback is the
+fastest exact model: 63\,ms on the walls vs brute force 322\,ms (identical
+205\,194 contacts), 19 vs 60\,ms on the soup; plain penalty is 48\,ms but
+returns 0 contacts; boundary-aware 4420\,ms per call at 16 threads. \code{bf}
 is branch-heavy, does not benefit from SIMD lanes, but is the fastest
 \emph{accurate} kernel on degenerate geometry.
 
@@ -133,27 +133,27 @@ General triangle meshes & \code{hybrid} + AVX2 & Bit-identical to brute force
 by fallback; AABB gate skips provably-far fallbacks; fastest exact model
 everywhere in these benchmarks. \\
 Degenerate/coplanar-heavy & \code{hybrid} or \code{bruteforce} & With the AABB-gated fallback
-hybrid is the fastest exact model (66\,ms wrapper walls vs brute force
-320\,ms, identical 205\,194 contacts); plain penalty is faster still
-(41\,ms) but returns 0 contacts. \\
+hybrid is the fastest exact model (63\,ms wrapper walls vs brute force
+322\,ms, identical 205\,194 contacts); plain penalty is faster still
+(48\,ms) but returns 0 contacts. \\
 Converging meshes & \code{hybrid}, never plain \code{penalty} & Under the no-fallback contract plain penalty loses about 62\% contacts on
 walls at kernel level (2374 vs 6196) and 100\% at wrapper level (0 of 205\,194). \\
 Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
-(0.9\,ms/step); scaling saturates at about 1.2$\times$. \\
+(0.9\,ms/step); scaling saturates at about 1.4$\times$. \\
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
 solver-bound. \\
 Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
-about $13.8\times$ wrapper cost (4.40\,s vs 0.32\,s) and 1.00$\times$ scaling. \\
+about $13.7\times$ wrapper cost (4.42\,s vs 0.32\,s) and 1.00$\times$ scaling. \\
 \bottomrule
 \end{longtable}
 
 Thread scaling (1 to 16 threads, AVX2), per geometry: with the AABB gate
-hybrid is fastest exact everywhere --- 61 vs 319\,ms on coplanar walls
-(205\,194 contacts), 19 vs 61\,ms on the beyond-margin soup (0 contacts),
-147 vs 329\,ms on near-parallel stacks (164\,025 contacts), scaling
-7.7--9.9$\times$; plain penalty is raw-fastest but drops Newton failures
-(41\,ms walls, 0 contacts; 222\,ms stacks, 16\,154 contacts). Engine
-models 3.4--7.3$\times$ on the 36-box pile; the hopper (15\,651 bodies)
+hybrid is fastest exact everywhere --- 62 vs 323\,ms on coplanar walls
+(205\,194 contacts), 19 vs 60\,ms on the beyond-margin soup (0 contacts),
+148 vs 325\,ms on near-parallel stacks (164\,025 contacts), scaling
+7.6--10.0$\times$; plain penalty is raw-fastest but drops Newton failures
+(48\,ms walls, 0 contacts; 222\,ms stacks, 16\,154 contacts). Engine
+models 3.5--7.0$\times$ on the 36-box pile; the hopper (15\,651 bodies)
 caps near 1.9$\times$ because the serial driver/broadphase dominates. Detailed numbers and raw logs are in
 \code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}
 currently publishes no measured tables (stale numbers were removed).

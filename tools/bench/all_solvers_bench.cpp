@@ -204,7 +204,7 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
   PairTiming out;
   double t0 = 0.0;
 
-  if (which == PairSolver::PenaltyBlock)
+  if (which == PairSolver::PenaltyBlock || which == PairSolver::HybridPair)
   {
     std::vector<iREAL> xPA(3 * nb + 3), yPA(3 * nb + 3), zPA(3 * nb + 3);
     std::vector<iREAL> xPB(3 * nb + 3), yPB(3 * nb + 3), zPB(3 * nb + 3);
@@ -215,6 +215,15 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
       for (int ai : w.aIdx)
       {
         const int a = ai * 3;
+        const iREAL ax0 = w.A.x[a], ax1 = w.A.x[a + 1], ax2 = w.A.x[a + 2];
+        const iREAL ay0 = w.A.y[a], ay1 = w.A.y[a + 1], ay2 = w.A.y[a + 2];
+        const iREAL az0 = w.A.z[a], az1 = w.A.z[a + 1], az2 = w.A.z[a + 2];
+        const iREAL aminx = std::min(ax0, std::min(ax1, ax2));
+        const iREAL amaxx = std::max(ax0, std::max(ax1, ax2));
+        const iREAL aminy = std::min(ay0, std::min(ay1, ay2));
+        const iREAL amaxy = std::max(ay0, std::max(ay1, ay2));
+        const iREAL aminz = std::min(az0, std::min(az1, az2));
+        const iREAL amaxz = std::max(az0, std::max(az1, az2));
         delta::contact::detection::penaltySolverBlock(
             w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
             w.B.x.data(), w.B.y.data(), w.B.z.data(), nb,
@@ -223,9 +232,40 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
         for (int b = 0; b < nb; ++b)
         {
           const int i = b * 3;
-          const iREAL dx = xPB[i] - xPA[i];
-          const iREAL dy = yPB[i] - yPA[i];
-          const iREAL dz = zPB[i] - zPA[i];
+          iREAL dx = xPB[i] - xPA[i];
+          iREAL dy = yPB[i] - yPA[i];
+          iREAL dz = zPB[i] - zPA[i];
+          if (which == PairSolver::HybridPair && failed[i])
+          {
+            /* Same sound AABB gate as hybridWithPerTriangleFallBack: skip the
+             * exact bf rerun when boxes are beyond the contact margin. */
+            const iREAL bx0 = w.B.x[i], bx1 = w.B.x[i + 1], bx2 = w.B.x[i + 2];
+            const iREAL by0 = w.B.y[i], by1 = w.B.y[i + 1], by2 = w.B.y[i + 2];
+            const iREAL bz0 = w.B.z[i], bz1 = w.B.z[i + 1], bz2 = w.B.z[i + 2];
+            const iREAL bminx = std::min(bx0, std::min(bx1, bx2));
+            const iREAL bmaxx = std::max(bx0, std::max(bx1, bx2));
+            const iREAL bminy = std::min(by0, std::min(by1, by2));
+            const iREAL bmaxy = std::max(by0, std::max(by1, by2));
+            const iREAL bminz = std::min(bz0, std::min(bz1, bz2));
+            const iREAL bmaxz = std::max(bz0, std::max(bz1, bz2));
+            const iREAL gx = std::max((iREAL)0, std::max(aminx - bmaxx, bminx - amaxx));
+            const iREAL gy = std::max((iREAL)0, std::max(aminy - bmaxy, bminy - amaxy));
+            const iREAL gz = std::max((iREAL)0, std::max(aminz - bmaxz, bminz - amaxz));
+            if (gx * gx + gy * gy + gz * gz <= margin2)
+            {
+              delta::contact::detection::bfSolver(
+                  w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
+                  w.B.x.data() + i, w.B.y.data() + i, w.B.z.data() + i,
+                  xPA[i], yPA[i], zPA[i], xPB[i], yPB[i], zPB[i]);
+              dx = xPB[i] - xPA[i];
+              dy = yPB[i] - yPA[i];
+              dz = zPB[i] - zPA[i];
+            }
+            else
+            {
+              dx = dy = dz = 1e9;   /* far: no contact possible */
+            }
+          }
           const iREAL d2 = dx * dx + dy * dy + dz * dz;
           out.contacts += (d2 <= margin2);
           out.fallback += failed[i];
@@ -253,26 +293,6 @@ PairTiming timePairSolver(const Workload& w, PairSolver which, int reps)
                 w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
                 w.B.x.data() + bi, w.B.y.data() + bi, w.B.z.data() + bi,
                 pA[0], pA[1], pA[2], pB[0], pB[1], pB[2]);
-          }
-          else if (which == PairSolver::HybridPair)
-          {
-            /* Per-pair hybrid contract: penalty Newton first, exact
-             * bruteforce rerun when it fails. This is the hybrid decision
-             * cost WITHOUT the SIMD block amortisation (the real hybrid
-             * kernel solves 2-4 pairs per block and caps Newton at 4, so
-             * pairs converging at 5-8 iterations take bf in production but
-             * Newton here — hybrid-pair slightly overstates the toll); the
-             * wrapper-level cost is the wrapper section. */
-            delta::contact::detection::penaltySolver(
-                w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
-                w.B.x.data() + bi, w.B.y.data() + bi, w.B.z.data() + bi,
-                pA[0], pA[1], pA[2], pB[0], pB[1], pB[2],
-                margin / 16.0, failed);
-            if (failed)
-              delta::contact::detection::bfSolver(
-                  w.A.x.data() + a, w.A.y.data() + a, w.A.z.data() + a,
-                  w.B.x.data() + bi, w.B.y.data() + bi, w.B.z.data() + bi,
-                  pA[0], pA[1], pA[2], pB[0], pB[1], pB[2]);
           }
           else if (which == PairSolver::PenaltyScalar)
           {
