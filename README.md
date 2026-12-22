@@ -9,6 +9,34 @@
 - 2026-12-21: Layout change — all build trees now live under `builds/`
   (`builds/build_main` for daily work); `tools/bench/make_report.py`
   generates plots/setup diagrams and `report.pdf` from a benchmark run.
+- 2026-12-20: New triangle narrowphase models — AVX2/SSE2 vectorized
+  penalty block, penalty-boundary-aware accuracy oracle, coplanar fast path
+  and hybrid fallback. See `docs/SOLVER-FINDINGS.md` and
+  `docs/penalty-boundary-aware.pdf`.
+- 2026-12-19: Collision-model selection and narrowphase/broadphase
+  integration — `--collision-model` (`sphere`, `convex`, `bruteforce`,
+  `penalty`, `penalty-boundary-aware`, `hybrid`), Verlet-pair/flat-grid
+  broadphase, triangle/obstacle BVH pruning, and convex GJK/EPA engine path.
+  See `docs/ARCHITECTURE.md`.
+- 2026-12-19: Contact/physics/IO hardening and expanded CTest coverage —
+  wired suites for `dem_phase0`, `narrowphase`, `broadphase`, `bvh`,
+  `convex_narrowphase`, `convex_engine`, `penalty_boundary_aware`,
+  `regression`, `stl_read`, `hopper`, `hopper_fall`, and `frame_staging`.
+  See `docs/ARCHITECTURE.md`.
+- 2026-11-15: OpenMP threading and `omp simd` vectorization added to serial
+  narrowphase/particle loops; `parallel_test` enforces 1-vs-N bit-identical
+  results and `parallel_bench` measures model/kernel scaling. See
+  `docs/PARALLEL-PLAN.md`.
+- 2026-11-14: AMReX backend integrated and default when AMReX is found —
+  `delta --backend serial|amrex`, grid modes `nogrid`/`regular`/`adaptive`/
+  `reluctant`, `--dt-source grid` chapter-7 controller, and vendored AMReX
+  bootstrap. See `docs/REPORT-amrex-backend.md` and
+  `docs/ARCHITECTURE.md`.
+- 2026-11-14: Project restructured into `src/{core,dim2,dim3}`, `apps/`,
+  `tests/`, `tools/`, `docs/`; added `delta2d` and CMake build, removed
+  legacy `multiscale`/`zoltan`/Peano trees, and moved to VTK-free VTU plus
+  native STL/mbfcp readers. See `README.md` Layout and
+  `docs/ARCHITECTURE.md`.
 
 ## Layout
 
