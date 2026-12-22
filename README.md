@@ -176,7 +176,7 @@ deep:
   (see `docs/penalty-boundary-aware.pdf`). As accurate as bruteforce, much
   slower — our accuracy oracle.
 - **`sphere` / `convex`** — the fast paths for spheres and convex bodies
-  (analytic overlap / GJK+EPA). The convex path measured 1.25 µs per cube
+  (analytic overlap / GJK+EPA). The convex path measured 1.34 µs per cube
   pair, 199/200 within 4 mm (`convex.png`):
 
 ![Convex GJK/EPA](docs/benchmarks/convex.png)
@@ -184,7 +184,8 @@ deep:
 **Step 1 — one solver call, one thread: scalar vs SIMD, per geometry.**
 Three workloads pin down three regimes (`pair_solvers.png`,
 `scalar_vs_simd.png`; bars marked "fb" show the fraction of pairs whose
-Newton solve failed and fell back to bruteforce):
+Newton solve failed — under the no-fallback contract those pairs emit no
+contact):
 
 - **Converging** (parallel overlap, gap 0.5–3.5 mm): Newton converges in
   2–3 iterations on *every* pair, 0 % fallback. Penalty-block wins outright:
@@ -201,9 +202,10 @@ Newton solve failed and fell back to bruteforce):
 
 `hybrid` (the production contract: penalty first, exact bruteforce per
 failed pair, bit-identical to bruteforce) measured per pair costs
-penalty + bruteforce on the failing regimes (262/880 ns vs bruteforce's
-145/379) — the production wrapper recovers this toll through SIMD lanes and
-threads, landing within ~7 % of bruteforce on walls (step 2).
+penalty + bruteforce on the failing regimes (270/897 ns vs bruteforce's
+150/378) — the wrapper recovers part of this toll through SIMD lanes and
+threads: +9 % over bruteforce on the walls kernel, +10 % on the soup
+(step 2/3).
 
 ![Pair solver latency](docs/benchmarks/pair_solvers.png)
 
@@ -219,12 +221,31 @@ contact-point construction, normal hardening and filtering
 (`wrapper_calls.png`, measured at 16 threads on this node — the wrappers
 parallelize internally). With the no-fallback contract the pictures split
 sharply: plain `penalty` is the **fastest call everywhere** — 44 ms on the
-coplanar walls and ~4.6× below bruteforce on the soup — but on the walls it
-returns **0 contacts** where bruteforce finds 205 194. The bruteforce-
+coplanar walls and 2.2× below bruteforce on the soup (30 vs 66 ms) — but
+on the walls it returns **0 contacts** where bruteforce finds 205 194. The bruteforce-
 accurate models (`bruteforce`, `hybrid`) land at 348–404 ms;
 `penalty-boundary-aware` is ~12.6× (4.4 s) — the accuracy oracle, not a
 production path.
 
 ![Wrapper calls](docs/benchmarks/wrapper_calls.png)
 
-*
+**Step 3 — many threads.** What threading adds on top, per geometry:
+
+- The **kernel call** ladder: plain `penalty` stays the fastest call on
+  every geometry (52 vs 355 ms on the coplanar walls, 30 vs 66 ms on the
+  soup, 224 vs 329 ms on near-parallel stacks) — but it returns 0 contacts
+  on the walls and misses most on the stacks. The exact models pay the
+  fallback toll: hybrid +9 % over bruteforce on the walls, +10 % on the
+  soup (where the exact rerun is provably wasted — the distance-gate
+  roadmap item), +35 % on the stacks. (`kernel_speedup.png`)
+- The **36-box pile** (mixed geometry) scales 3.7–6.5×; the driver eats
+  part of the win. (`thread_scaling.png`)
+- The **hopper** (15 651 bodies: 15 625 spheres + 26 obstacles) caps at
+  ~1.8×: the serial driver/broadphase dominates — the broadphase is the
+  next target. (`hopper.png`)
+
+![Kernel parallel speedup](docs/benchmarks/kernel_speedup.png)
+![36-box pile scaling](docs/benchmarks/thread_scaling.png)
+![Hopper scaling](docs/benchmarks/hopper.png)
+
+**Which model to use and when.**

@@ -182,7 +182,7 @@ wrapper-level penalty skips the whole workload (44 vs 348 ms, 0 contacts).
 - **`hybrid-batch`** — duplicate of `hybrid` (same code, cosmetic diff);
   kept labelled as duplicate, CLI `hybridbatches` maps to `hybrid` with a
   warning.
-- **`convex` (GJK/EPA)** — 1254 ns per convex cube pair (199/200 pairs
+- **`convex` (GJK/EPA)** — 1342 ns per convex cube pair (199/200 pairs
   within 4 mm), the fastest engine model on the 36-box pile (0.9 ms/step),
   but scaling saturates at ~1.5× (per-pair serial work).
 - **`sphere`** — analytic, driver-bound; 16 threads can even *lose* speed

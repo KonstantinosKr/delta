@@ -421,9 +421,9 @@ def main():
     ax.legend(handles, names, fontsize=7, ncol=3)
     ax.set_ylabel("ns / pair at 1 thread (lower is better)")
     ax.set_title("Pair solvers per geometry: where SIMD pays off and where\n"
-                 "it cannot (coplanar = every pair falls back to bruteforce;\n"
-                 "hybrid-pair = penalty + bruteforce on fallback; fb = the\n"
-                 "fraction of pairs where Newton failed and the exact path ran)",
+                 "it cannot (coplanar = every pair fails Newton; fb = the fraction\n"
+                 "of pairs where Newton failed — no-fallback penalty emits no\n"
+                 "contact for them, hybrid reruns bruteforce)",
                  fontsize=10)
     ax.grid(axis="y", alpha=0.3)
 
