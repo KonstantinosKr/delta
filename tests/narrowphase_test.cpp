@@ -445,6 +445,22 @@ static void testCoplanarFastPath()
     /* Plain penalty has no fallback: coplanar pairs emit no contact. */
     CHECK(penC.empty());
   }
+
+  /* Far coplanar pair: Newton fails (coplanar), but the AABB separation is
+   * beyond the 2*eps margin so hybrid's gate skips the bf rerun and emits
+   * nothing — same result as bf (no contact within margin). */
+  {
+    Soup A, B;
+    addTri(A, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+    addTri(B, 3.0, 3.0, 0, 5.0, 3.0, 0, 3.0, 5.0, 0);
+    const iREAL eps = 0.03;               /* margin 0.06 << AABB gap 1.0 */
+    cleanHybridStatistics();
+    Contacts bfC = runBF(A, B, eps, eps);
+    Contacts hyC = runHybrid(A, B, eps, eps);
+    CHECK(bfC.empty());
+    CHECK(hyC.empty());
+    CHECK(getPenaltyFails() >= 1);        /* penalty attempted, gate skipped bf */
+  }
 }
 
 static void testTouching()

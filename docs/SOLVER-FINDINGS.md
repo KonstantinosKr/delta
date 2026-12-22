@@ -9,11 +9,11 @@ doubt a claim, follow its pointer to the table that supports it.
 
 **Runs.** Campaigns of 2026-12-21 via `tools/bench/run_all.sh`: baseline
 `20261221-103854`, cap-4 experiment `20261221-132550`, consistent-naming
-rerun `20261221-161008`, and the final AVX2-only rerun `20261222-014750`
+rerun `20261221-161008`, and the final AVX2-only rerun `20261222-083127`
 (numbers below are from that run; historical values are named explicitly).
 Machine: 16 CPUs, AVX2 Release build (the SSE2 variant exists in
 `tools/bench/run_all.sh` via `RUN_SSE2=1`, but the report tracks AVX2),
-commit at run time `53d7e0b7` (branch `plot-audit-notes`). Raw logs, CSVs,
+commit at run time `f31e3bc0` (branch `plot-audit-notes`). Raw logs, CSVs,
 plots and the PDF report live in `tools/bench/results/<run>/` (regenerate
 with `tools/bench/make_report.py`).
 
@@ -53,9 +53,12 @@ triangles of A.
   (`kSimdLanes = 4`), with a per-lane coplanarity pre-check *before* any
   Newton work (coplanar lanes exit immediately with the fallback flag).
 - **`hybrid`** — the production contract: penalty-block first, then the
-  exact bruteforce kernel per *failed* pair. Guaranteed bit-identical to
-  bruteforce by `tests/parallel_test.cpp`. `hybrid-batch` is the same code
-  (duplicate; see ARCHITECTURE).
+  exact bruteforce kernel per *failed* pair — **gated by a sound per-triangle
+  AABB precheck** (since 2026-12-22): if the triangle bounding boxes are
+  farther apart than the contact margin (centred lower bound), no contact is
+  possible and bf is skipped. Guaranteed bit-identical to bruteforce by
+  `tests/parallel_test.cpp`. `hybrid-batch` is the same code (duplicate; see
+  ARCHITECTURE).
 - **`penalty-boundary-aware`** — runs the same penalty Newton but *accepts
   its answer only when it certifies an interior, separated solution*
   (barycentric coordinates strictly inside both triangles, non-zero
@@ -79,49 +82,46 @@ arithmetic volume, decides who wins**:
 
 | regime | workload | Newton behavior | winner at 1 thread |
 |---|---|---|---|
-| Converging | parallel overlap, gap 0.5–3.5 mm | converges in 2–3 iterations on every pair, 0 % fallback | `penalty-block` 85 ns vs bruteforce 166 ns (1.9×) |
-| Failing-fast | coplanar walls (same plane, 1.5 mm shift) | cap on 100 % of pairs, pre-check rejects before Newton (no contact emitted) | `penalty-block` 21 ns — a *rejection*, not an answer; plain penalty emits no contact |
-| Failing-slow | random oriented pairs | cap on 100 % of pairs, *after* burning iterations | `penalty-block` 134 ns vs bruteforce 378 ns — still faster, but no pair is actually solved (100 % fail) |
+| Converging | parallel overlap, gap 0.5–3.5 mm | converges in 2–3 iterations on every pair, 0 % fallback | `penalty-block` 84 ns vs bruteforce 167 ns (2.0×) |
+| Failing-fast | coplanar walls (same plane, 1.5 mm shift) | cap on 100 % of pairs, pre-check rejects before Newton (no contact emitted) | `penalty-block` 20 ns — a *rejection*, not an answer; plain penalty emits no contact |
+| Failing-slow | random oriented pairs | cap on 100 % of pairs, *after* burning iterations | `penalty-block` 131 ns vs bruteforce 364 ns — still faster, but no pair is actually solved (100 % fail) |
 
 The random-oriented row is the subtle one: SIMD block "wins" there while
-producing **zero solved pairs** — its 134 ns is the cost of *trying and
+producing **zero solved pairs** — its 131 ns is the cost of *trying and
 failing* Newton in vectorized form, which is still cheaper than bruteforce's
-378 ns of exact evaluation. Under the no-fallback contract plain penalty
-emits no contact for them; hybrid reruns bruteforce and gets the exact
-answers at the full bruteforce price. Any claim that "SIMD wins on general
-geometry" must be read as "SIMD fails cheaper on general geometry".
+364 ns of exact evaluation. Under the no-fallback contract plain penalty
+emits no contact for them; hybrid reruns bruteforce for failed pairs that are
+within the contact margin and now skips it otherwise (AABB gate). Any claim
+that "SIMD wins on general geometry" must be read as "SIMD fails cheaper on
+general geometry".
 
 Two structural points complete the picture:
 
 **The converging regime cannot be realized in an all-pairs kernel call.**
-The pair-bench converging numbers (85 vs 166 ns) come from a B mesh stacked
+The pair-bench converging numbers (84 vs 167 ns) come from a B mesh stacked
 on top of A. In an all-pairs A×B evaluation, most pairs are *far apart*
 (nothing a broadphase would have kept), Newton fails on them, and — under
-the no-fallback contract — plain penalty emits no contact for them. The
-converging potential is only fully realizable after pair filtering
-(broadphase).
+the no-fallback contract — plain penalty emits no contact for them. Hybrid's
+AABB gate now culls those far fallback reruns without needing a broadphase,
+which is why hybrid wins the kernel measurements end-to-end.
 
-**The soup quantifies what the fallback used to cost.** On the beyond-margin
-soup (2.25 M pairs, zero possible contacts) the *old* fallback-carrying
-penalty cost 85 ms vs bruteforce's 60 ms at 16 threads (run 20261222-005727;
-hybrid measured 95 ms). With the fallback
-removed, plain penalty is **30 ms — 2.2× faster than bruteforce** — and the
-same toll now shows up only where it belongs, in `hybrid` (73 vs 66 ms,
-+10 %): the exact rerun for pairs that cannot produce a contact. Gating
-`hybrid`'s fallback on a conservative per-triangle distance bound would drop
-it to roughly the block cost — below bruteforce — with bit-identical output.
-This is a concrete, low-risk optimization; see §6.
+**The soup quantifies what the AABB gate removed.** On the beyond-margin
+soup (2.25 M pairs, zero possible contacts) the ungated hybrid paid 73 ms
+vs bruteforce's 66 ms at 16 threads (run 20261222-005727). With the AABB
+gate implemented, hybrid drops to **19 ms vs bruteforce's 61 ms** (3.1×
+faster, 0 contacts, bit-identical) — the exact rerun for pairs that cannot
+produce a contact is skipped entirely. Plain penalty is 31 ms (no fallback,
+0 contacts).
 
 `hybrid-pair` (penalty-first + bruteforce on fallback, measured per pair
 without SIMD amortization; cap 8 vs production cap 4, so it slightly
 overstates the production toll) confirms the arithmetic: on coplanar walls
-it pays penalty + bruteforce (270 vs 150 ns, a little over the sum —
-single-shot reps=1), on random pairs likewise (897 vs 378 ns, within
+it pays penalty + bruteforce (266 vs 145 ns, a little over the sum —
+single-shot reps=1), on random pairs likewise (868 vs 364 ns, within
 timing noise of the sum), and on converging pairs it is just penalty
-(229 ns). The production `hybrid` wrapper amortizes the toll over SIMD
-lanes and threads on coplanar walls (388 vs 355 ms, +9 %) — but on the soup
-the toll *grows* to +10 % relative to bruteforce (73 vs 66 ms), because
-every failed pair pays the exact rerun even beyond the margin.
+(224 ns). The production `hybrid` wrapper with the AABB gate is the fastest
+exact model at 16 threads: **66 vs 320 ms on walls, 19 vs 61 ms on the soup,
+147 vs 329 ms on stacks** (kernel; all contact counts identical to bf).
 
 ### 1.3 Per-iteration cost, from first principles
 
@@ -139,13 +139,13 @@ but spread over 15 branchy feature cases. So:
   regimes the "win" is a cheaper *failed attempt* (coplanar) or a cheaper
   *fallback pipeline stage* (random).
 
-## 2. Per-pair results (1 thread, ns/pair) — run 20261222-014750
+## 2. Per-pair results (1 thread, ns/pair) — run 20261222-083127
 
 | workload | bruteforce | penalty-scalar | penalty-block | hybrid-pair | penalty-boundary-aware |
 |---|---|---|---|---|---|
-| coplanar walls (100 % fb for penalty/hybrid) | 150 | 83 | **21** | 270 | 266 |
-| random oriented (100 % fb) | 378 | 509 | **134** | 897 | 931 |
-| parallel overlap (0 % fb) | 166 | 231 | **85** | 229 | 304 |
+| coplanar walls (100 % fb for penalty/hybrid) | 145 | 81 | **20** | 266 | 262 |
+| random oriented (100 % fb) | 364 | 495 | **131** | 868 | 904 |
+| parallel overlap (0 % fb) | 167 | 224 | **84** | 224 | 307 |
 
 Contacts (coplanar walls): bruteforce 6196, penalty* 2374, hybrid-pair 6196,
 penalty-boundary-aware 6191. (*) pair-level penalty = raw kernel, no
@@ -157,15 +157,15 @@ is the *without-fallback* number, included for diagnosis).
 Key reading of the coplanar row: penalty-block "wins" there because the
 coplanar pre-check *exits* instead of solving — every pair is flagged
 `failed`, and under the no-fallback contract the callers emit nothing for
-them. The 21 ns is a cheap refusal, not a fast contact answer; the
-wrapper-level penalty skips the whole workload (44 vs 348 ms, 0 contacts).
+them. The 20 ns is a cheap refusal, not a fast contact answer; the
+wrapper-level penalty skips the whole workload (41 vs 320 ms, 0 contacts).
 
 ## 3. Solver verdicts
 
-- **`bruteforce`** — the fastest *accurate* model on degenerate-heavy
-  workloads at the kernel level (kernel call 7.8× scaling, 355 ms/call
-  walls, 4.7× pile). Does not benefit from SIMD lanes (branch-heavy
-  closed-form evaluations), but scales fine over threads.
+- **`bruteforce`** — the exact scalar oracle; 8.6× kernel scaling, 319 ms
+  kernel / 320 ms wrapper walls, 5.7× pile scaling. Does not benefit from
+  SIMD lanes (branch-heavy closed-form evaluations). Now beaten by
+  AABB-gated hybrid everywhere.
 - **`penalty` (block)** — 2.7–4.0× over scalar penalty and 1.9× (converging)
   to 7× (coplanar rejection) vs bruteforce per pair, but remember *what it is faster at*: on
   parallel overlap it solves; on coplanar walls it rejects cheaply; on
@@ -173,41 +173,36 @@ wrapper-level penalty skips the whole workload (44 vs 348 ms, 0 contacts).
   without the fallback.
 - **`penalty-boundary-aware`** — accuracy oracle: bruteforce-level
   agreement (6191 vs 6196 contacts; 0 certified mismatches on all
-  workloads). ~1.8–2.4× bruteforce per pair, ~13× per wrapper call
-  (4401 ms), and does not parallelize (1.00×). Reference tool, not a
+  workloads). ~1.8–2.4× bruteforce per pair, ~13.8× per wrapper call
+  (4404 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
-- **`hybrid`** — bruteforce-accuracy (bit-identical by test contract) at
-  +9 % over bruteforce on the walls kernel (388 vs 355 ms), +10 % on the
-  soup, +35 % on stacks. Pair level (no SIMD amortization) it is 1.4–2.4×
-  bruteforce — the block amortization is what closes most of the gap. The
-  Newton cap is 4 (see §5). The distance-gated fallback (§6) targets
-  exactly this remaining toll.
+- **`hybrid`** — bruteforce-accuracy (bit-identical by test contract) and
+  with the AABB-gated fallback **the fastest exact model on every geometry**:
+  walls 66 vs 320 ms (4.9×), soup 19 vs 61 ms (3.1×), stacks 147 vs 329 ms
+  (2.2×); identical contact counts to bruteforce. Pair level (without AABB
+  gate/SIMD amortization) it still shows the raw 1.4–2.4× toll
+  (`hybrid-pair` row); the gate and block lanes remove it at call level. The
+  Newton cap is 4 (see §5).
 - **`hybrid-batch`** — duplicate of `hybrid` (same code, cosmetic diff);
   kept labelled as duplicate, CLI `hybridbatches` maps to `hybrid` with a
   warning.
-- **`convex` (GJK/EPA)** — 1342 ns per convex cube pair (199/200 pairs
+- **`convex` (GJK/EPA)** — 1225 ns per convex cube pair (199/200 pairs
   within 4 mm), the fastest engine model on the 36-box pile (0.9 ms/step),
-  but scaling saturates at ~1.1× (per-pair serial work).
+  but scaling saturates at ~1.2× (per-pair serial work).
 - **`sphere`** — analytic, driver-bound; 16 threads can even *lose* speed
-  (0.1×) on the pile because the workload is too small to amortize
+  (0.8×) on the pile because the workload is too small to amortize
   fork/join.
 
-## 4. Parallelism picture (run 20261222-014750)
+## 4. Parallelism picture (run 20261222-083127)
 
 | level | result |
 |---|---|
-| full kernel call, 1 → 16 threads, coplanar walls | bruteforce/hybrid 7.3–7.8×, penalty 7.3×; boundary-aware 1.00×; penalty **0 contacts** (no fallback), hybrid +9 % over bruteforce |
-| full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | 9.3–10.0×; plain penalty **30 ms — 2.2× faster than bruteforce** (66 ms); hybrid +10 % (fallback toll) |
-| full kernel call, near-parallel stacks | 8.8–9.9×; plain penalty 224 vs bruteforce 329 ms (16 k contacts, most missed); hybrid +35 % |
-| wrapper call (same path incl. contactpoint build), 16 threads | bruteforce 348, penalty 44 (0 contacts), hybrid 404, hybrid-batch 360, boundary-aware 4401 ms (coplanar walls, wrapper) |
-| engine models, 36-box pile, 1 → 16 threads | 3.7–6.5× for triangle models; sphere 0.1× (driver-bound), convex 1.1× |
-| hopper, 15 651 bodies, 1 → 16 threads | 1.81× ceiling — serial driver/broadphase dominates (Amdahl) |
-
-Note the wrapper numbers are max-thread measurements (the wrappers
-parallelize internally); the CSV now records `threads=16` for them. The
-kernel §3 numbers (355/388 ms walls, 5-rep averages) and the single-rep
-wrapper CSV (348/404 ms) measure the same call — same code, run-to-run
-noise.
+| full kernel call, 1 → 16 threads, coplanar walls | hybrid **61 ms vs bruteforce 319 ms** (identical 205 194 contacts), penalty 41 ms (0 contacts); hybrid 7.7×, bf 8.6×; boundary-aware 1.00× |
+| full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | hybrid **19 vs bruteforce 61 ms** (3.1×, 0 contacts); plain penalty 31 ms; scaling 9.3–10.4× |
+| full kernel call, near-parallel stacks | hybrid **147 vs bruteforce 329 ms** (164 025 contacts identical); plain penalty 222 ms but only 16 154 contacts; hybrid 9.4× |
+| wrapper calls (walls, 16 threads) | bruteforce 320, hybrid 66 (205 194), hybrid-batch 66, penalty 41 (0), boundary-aware 4404 ms |
+| engine models, 36-box pile, 1 → 16 threads | 3.4–7.3× for triangle models (bruteforce 5.7, penalty 4.3, pba 7.3, hybrid 3.4); sphere 0.8×, convex 1.2× |
+| hopper, 15 651 bodies, 1 → 16 threads | 1.86× ceiling — serial driver/broadphase dominates (Amdahl) |
 
 ## 5. Experiments performed
 
@@ -220,6 +215,13 @@ noise.
   coplanarity test must be paid wherever it sits and is already
   SIMD-amortized inside the block; expected gain ≤ ~7 % on the wall workload
   only, within noise. Not worth restructuring for.
+- **AABB precheck in hybrid's fallback** (2026-12-22): each triangle gets
+  a 3-axis AABB; for a failed pair, if the AABB-to-AABB lower-bound distance
+  exceeds the contact margin, `bfSolver` is skipped (and `d` forced out of
+  margin since failed-lane points can lie outside the triangle). Applied to
+  all four hybrid variants. Sound: AABB distance ≤ true triangle distance.
+  Results: hybrid becomes fastest exact on all three geometries (60 vs 319
+  ms walls, 19 vs 61 soup, 147 vs 329 stacks; contact counts unchanged).
 - **No-fallback contract for plain penalty** (2026-12-22): `penalty()` and
   `penaltyStat()` no longer rerun `bfSolver` for failed pairs — they emit no
   contactpoint instead. Plain penalty becomes the fastest call on every
@@ -242,18 +244,13 @@ noise.
    only fix for the hopper's 1.81× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
-3. **Distance-gate `hybrid`'s fallback** — skip the exact rerun for pairs
-   provably beyond the margin (conservative per-triangle vertex+edge bound).
-   Plain penalty already benefits (30 vs 66 ms soup); hybrid still pays the
-   toll (73 vs 66 ms) and the gate would take it below bruteforce with
-   bit-identical output. Sound bound required: the block's failed-lane
-   vertex distance is only an upper bound of the true closest distance.
-4. **Vectorized bruteforce fallback** (`bfSolverBlock`) — hybrid's failed
-   pairs currently rerun scalar `bfSolver` pair by pair.
-5. **Single precision** — `iREAL` is double; float doubles the AVX2 lane
+3. **Vectorized bruteforce fallback** (`bfSolverBlock`) — hybrid's remaining
+   failed-and-near pairs rerun scalar `bfSolver` pair by pair (now only the
+   near-margin subset thanks to the AABB gate).
+4. **Single precision** — `iREAL` is double; float doubles the AVX2 lane
    count and halves memory traffic. Verify accuracy against bruteforce
    first.
-6. **Parallelize the serial parts** — boundary-aware's exact coplanar solver
+5. **Parallelize the serial parts** — boundary-aware's exact coplanar solver
    (1.00×) and the Sphere driver pair-loop (loses speed at 16 threads).
 
 Not worth more effort: more cap tuning, bruteforce SIMD lanes, hoisting the

@@ -24,6 +24,7 @@
 
 #include "hybrid.h"
 
+#include <algorithm>
 #include <memory>
 #include "core/Parallel.h"
 #include "dim3/contact/detection/hardennormal.h"
@@ -52,6 +53,28 @@ struct Scratch {
   }
 };
 thread_local Scratch threadScratch;
+
+/* Sound AABB precheck for hybrid's fallback: if the triangle bounding boxes
+ * are farther apart than the contact margin, no point of the two triangles can
+ * be within the margin, so bfSolver would emit nothing and is skipped. */
+struct AABB { iREAL mn[3], mx[3]; };
+
+inline void triAABB(const iREAL* x, const iREAL* y, const iREAL* z, AABB& b) {
+  b.mn[0] = std::min(x[0], std::min(x[1], x[2]));
+  b.mx[0] = std::max(x[0], std::max(x[1], x[2]));
+  b.mn[1] = std::min(y[0], std::min(y[1], y[2]));
+  b.mx[1] = std::max(y[0], std::max(y[1], y[2]));
+  b.mn[2] = std::min(z[0], std::min(z[1], z[2]));
+  b.mx[2] = std::max(z[0], std::max(z[1], z[2]));
+}
+
+inline bool aabbFartherThan(const AABB& a, const AABB& b, iREAL margin) {
+  const iREAL dx = std::max((iREAL)0, std::max(a.mn[0] - b.mx[0], b.mn[0] - a.mx[0]));
+  const iREAL dy = std::max((iREAL)0, std::max(a.mn[1] - b.mx[1], b.mn[1] - a.mx[1]));
+  const iREAL dz = std::max((iREAL)0, std::max(a.mn[2] - b.mx[2], b.mn[2] - a.mx[2]));
+  const iREAL m = margin * (1.0 + 1e-12);  /* conservative on rounding */
+  return dx * dx + dy * dy + dz * dz > m * m;
+}
 
 }
 
@@ -113,6 +136,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   int numberOfTrianglesA = numberOfPointsOfGeometryA * 3;
   int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
 
+  std::vector<AABB> aabbB(numberOfTrianglesB / 3);
+  for (int t = 0; t < numberOfTrianglesB / 3; ++t)
+    triAABB(xCoordinatesOfPointsOfGeometryB + 3*t,
+            yCoordinatesOfPointsOfGeometryB + 3*t,
+            zCoordinatesOfPointsOfGeometryB + 3*t, aabbB[t]);
+
   /* One slot per triangle of A (never B: the two meshes may have different
    * triangle counts). Each iA writes only its own slot, so the loop needs no
    * lock and the sweep at the end keeps the serial order - which is what fixes
@@ -132,6 +161,9 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
     iREAL* zPB = threadScratch.zPB.data();
     iREAL* d = threadScratch.d.data();
     bool* failed = threadScratch.failed.get();
+    AABB aabbA;
+    triAABB(xCoordinatesOfPointsOfGeometryA+iA, yCoordinatesOfPointsOfGeometryA+iA,
+            zCoordinatesOfPointsOfGeometryA+iA, aabbA);
 
     penaltySolverBlock(xCoordinatesOfPointsOfGeometryA+(iA),
                        yCoordinatesOfPointsOfGeometryA+(iA),
@@ -156,6 +188,13 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
       if (failed[iB])
       {
         failedCount++;
+        if (aabbFartherThan(aabbA, aabbB[iB / 3], epsilonMargin)) {
+          /* AABB separation > contact margin: bf would emit no contact.
+           * Failed-lane points may lie outside the triangle, so force the
+           * stored distance out of the margin as well. */
+          d[iB] = 1e99;
+          continue;
+        }
         bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
         				yCoordinatesOfPointsOfGeometryA+(iA),
 					zCoordinatesOfPointsOfGeometryA+(iA),
@@ -163,7 +202,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
 					yCoordinatesOfPointsOfGeometryB+(iB),
 					zCoordinatesOfPointsOfGeometryB+(iB),
 					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
-
         d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
       }
     }
@@ -242,6 +280,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
   #endif
 
   const int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
+
+  std::vector<AABB> aabbB(numberOfTrianglesB / 3);
+  for (int t = 0; t < numberOfTrianglesB / 3; ++t)
+    triAABB(xCoordinatesOfPointsOfGeometryB + 3*t,
+            yCoordinatesOfPointsOfGeometryB + 3*t,
+            zCoordinatesOfPointsOfGeometryB + 3*t, aabbB[t]);
   #ifdef OMPTriangle
     #pragma omp parallel for schedule(static)
   #endif
@@ -262,6 +306,9 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
     iREAL* zPB = threadScratch.zPB.data();
     iREAL* d = threadScratch.d.data();
     bool* failed = threadScratch.failed.get();
+    AABB aabbA;
+    triAABB(xCoordinatesOfPointsOfGeometryA+iA, yCoordinatesOfPointsOfGeometryA+iA,
+            zCoordinatesOfPointsOfGeometryA+iA, aabbA);
 
     #ifdef OMPTriangle
       #pragma omp critical
@@ -294,6 +341,13 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
       if (failed[iB])
       {
         counter++;
+        if (aabbFartherThan(aabbA, aabbB[iB / 3], epsilonMargin)) {
+          /* AABB separation > contact margin: bf would emit no contact.
+           * Failed-lane points may lie outside the triangle, so force the
+           * stored distance out of the margin as well. */
+          d[iB] = 1e99;
+          continue;
+        }
         bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
         				yCoordinatesOfPointsOfGeometryA+(iA),
 					zCoordinatesOfPointsOfGeometryA+(iA),
@@ -301,7 +355,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
 					yCoordinatesOfPointsOfGeometryB+(iB),
 					zCoordinatesOfPointsOfGeometryB+(iB),
 					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
-
         d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
       }
     }
@@ -370,6 +423,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   int numberOfTrianglesA = numberOfPointsOfGeometryA * 3;
   int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
 
+  std::vector<AABB> aabbB(numberOfTrianglesB / 3);
+  for (int t = 0; t < numberOfTrianglesB / 3; ++t)
+    triAABB(xCoordinatesOfPointsOfGeometryB + 3*t,
+            yCoordinatesOfPointsOfGeometryB + 3*t,
+            zCoordinatesOfPointsOfGeometryB + 3*t, aabbB[t]);
+
   /* One slot per batch. Each batch writes only its own slot, so the loop needs
    * no lock and the sweep at the end keeps the order of the serial run - which
    * is what fixes the floating-point accumulation order downstream. */
@@ -388,6 +447,9 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
     iREAL* zPB = threadScratch.zPB.data();
     iREAL* d = threadScratch.d.data();
     bool* failed = threadScratch.failed.get();
+    AABB aabbA;
+    triAABB(xCoordinatesOfPointsOfGeometryA+iA, yCoordinatesOfPointsOfGeometryA+iA,
+            zCoordinatesOfPointsOfGeometryA+iA, aabbA);
 
     penaltySolverBlock(xCoordinatesOfPointsOfGeometryA+(iA),
                        yCoordinatesOfPointsOfGeometryA+(iA),
@@ -412,6 +474,13 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
       if (failed[iB])
       {
         counter++;
+        if (aabbFartherThan(aabbA, aabbB[iB / 3], epsilonMargin)) {
+          /* AABB separation > contact margin: bf would emit no contact.
+           * Failed-lane points may lie outside the triangle, so force the
+           * stored distance out of the margin as well. */
+          d[iB] = 1e99;
+          continue;
+        }
         bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
         				yCoordinatesOfPointsOfGeometryA+(iA),
 					zCoordinatesOfPointsOfGeometryA+(iA),
@@ -419,7 +488,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
 					yCoordinatesOfPointsOfGeometryB+(iB),
 					zCoordinatesOfPointsOfGeometryB+(iB),
 					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
-
         d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
       }
     }
@@ -498,6 +566,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
   #endif
 
   const int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
+
+  std::vector<AABB> aabbB(numberOfTrianglesB / 3);
+  for (int t = 0; t < numberOfTrianglesB / 3; ++t)
+    triAABB(xCoordinatesOfPointsOfGeometryB + 3*t,
+            yCoordinatesOfPointsOfGeometryB + 3*t,
+            zCoordinatesOfPointsOfGeometryB + 3*t, aabbB[t]);
   #ifdef OMPTriangle
     #pragma omp parallel for schedule(static)
   #endif
@@ -518,6 +592,9 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
     iREAL* zPB = threadScratch.zPB.data();
     iREAL* d = threadScratch.d.data();
     bool* failed = threadScratch.failed.get();
+    AABB aabbA;
+    triAABB(xCoordinatesOfPointsOfGeometryA+iA, yCoordinatesOfPointsOfGeometryA+iA,
+            zCoordinatesOfPointsOfGeometryA+iA, aabbA);
 
     #ifdef OMPTriangle
       #pragma omp critical
@@ -550,6 +627,13 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
       if (failed[iB])
       {
         counter++;
+        if (aabbFartherThan(aabbA, aabbB[iB / 3], epsilonMargin)) {
+          /* AABB separation > contact margin: bf would emit no contact.
+           * Failed-lane points may lie outside the triangle, so force the
+           * stored distance out of the margin as well. */
+          d[iB] = 1e99;
+          continue;
+        }
         bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
         				yCoordinatesOfPointsOfGeometryA+(iA),
 					zCoordinatesOfPointsOfGeometryA+(iA),
@@ -557,7 +641,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
 					yCoordinatesOfPointsOfGeometryB+(iB),
 					zCoordinatesOfPointsOfGeometryB+(iB),
 					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
-
         d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
       }
     }
