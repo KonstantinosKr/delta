@@ -12,13 +12,15 @@ the adaptive grid (the `reluctant`/`nogrid`/`regular` modes remain available via
 | `hopper1` | one granulate passing through a lifted funnel hopper onto a flat floor |
 | `diagonal2` | small (WOOD) + big (GRAPHITE, near-equal mass) granulate starting on opposite sides of the domain box, colliding and moving apart diagonally (zero friction: mesh-triangle contacts are dashpot-only) |
 
-Timing-only scenarios (not rendered): `hopper_sph10000` (10 000 analytic
-spheres, 20×25×20 lattice) and `hopper_gran1000` (1 000 granulates, 10×10×10
-lattice). Run with `--no-dump` to skip CSV output:
+Large hopper videos: `hopper_sph10000` (10 000 analytic spheres, 20×25×20
+lattice, default 2 200 steps at `dt=2e-4`) and `hopper_gran1000` (1 000
+granulates, 10×10×10 lattice, default 4 400 steps at `dt=1e-4`, `spring=5e3`).
+Both run the full 0.44 s on the adaptive grid and render to
+`output/videos/<scenario>.mp4`; `--no-dump` skips CSV output for timing runs:
 
 ```sh
 OMP_NUM_THREADS=1 builds/build_main/granulate_scenarios \
-  --scenario hopper_sph10000 --grid adaptive --steps 1000 --no-dump
+  --scenario hopper_sph10000 --grid adaptive --out /tmp/t --no-dump
 ```
 
 Build with:
@@ -55,7 +57,7 @@ python3 tools/scenarios/render_scenarios.py \
 Outputs:
 
 - `output/scenarios/<scenario>/<grid>/{walls,shapes,particles,grid}.csv` + `meta.txt`
-- `output/videos/<scenario>.mp4` (one adaptive-grid video per scenario)
+- `output/videos/<scenario>.mp4` (one adaptive-grid video per scenario; includes `hopper_sph10000` and `hopper_gran1000`)
 
 Runner flags: `--scenario`, `--grid`, `--out`, `--steps N`, `--frame-every N`,
 `--dt S`, `--spring K`. Defaults for the videos: `dt=2e-5`,

@@ -2,6 +2,10 @@
 
 ## Major updates
 
+- 2026-12-22: Added full hopper videos `hopper_sph10000.mp4` (10 000 spheres)
+  and `hopper_gran1000.mp4` (1 000 granulates) on the adaptive grid; mesh
+  obstacle broadphase now culls by obstacle AABB, and the renderer draws
+  analytic spheres. See `tools/scenarios/README.md` and `output/videos/`.
 - 2026-12-22: `hybrid` now routes non-mesh sphere pairs (sphere–sphere and
   sphere–mesh) through the analytic sphere kernels while keeping mesh–mesh on
   the triangle hybrid path; adaptive-only scenario videos (reluctant outputs

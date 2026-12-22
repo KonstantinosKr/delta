@@ -1787,10 +1787,42 @@ void delta::core::Engine::gridCandidates(
   {
     const int obstacleIndex = obstacleParticles[oi];
     delta::core::data::ParticleRecord& obstacle = _data.getParticle(obstacleIndex);
+    /* Mesh obstacles: cull by the actual obstacle AABB expanded by the free
+     * body's conservative reach. The old halo-sphere predicate used the whole
+     * mesh diameter, so a floor/hopper matched every free particle every step. */
+    bool hasAabb = obstacle.getIsMesh() && obstacle.getNumberOfTriangles() > 0 &&
+                   !obstacle._xCoordinates.empty();
+    iREAL blo[3] = {0, 0, 0}, bhi[3] = {0, 0, 0};
+    if (hasAabb)
+    {
+      const int nv = (int)obstacle._xCoordinates.size();
+      blo[0] = bhi[0] = obstacle._xCoordinates[0];
+      blo[1] = bhi[1] = obstacle._yCoordinates[0];
+      blo[2] = bhi[2] = obstacle._zCoordinates[0];
+      for (int i = 1; i < nv; ++i)
+      {
+        const iREAL x = obstacle._xCoordinates[i];
+        const iREAL y = obstacle._yCoordinates[i];
+        const iREAL z = obstacle._zCoordinates[i];
+        if (x < blo[0]) blo[0] = x; if (x > bhi[0]) bhi[0] = x;
+        if (y < blo[1]) blo[1] = y; if (y > bhi[1]) bhi[1] = y;
+        if (z < blo[2]) blo[2] = z; if (z > bhi[2]) bhi[2] = z;
+      }
+    }
+    const iREAL obsEps = obstacle.getEpsilon();
     for (std::size_t f = 0; f < freeParticles.size(); ++f)
     {
       const int j = freeParticles[f];
-      if (haloOverlap(obstacle, _data.getParticle(j), 0.0))
+      delta::core::data::ParticleRecord& freeBody = _data.getParticle(j);
+      if (hasAabb)
+      {
+        const iREAL reach = freeBody.getHaloDiameter() + obsEps;
+        const iREAL dx = std::max((iREAL)0, std::max(blo[0] - freeBody._centre[0], freeBody._centre[0] - bhi[0]));
+        const iREAL dy = std::max((iREAL)0, std::max(blo[1] - freeBody._centre[1], freeBody._centre[1] - bhi[1]));
+        const iREAL dz = std::max((iREAL)0, std::max(blo[2] - freeBody._centre[2], freeBody._centre[2] - bhi[2]));
+        if (dx*dx + dy*dy + dz*dz > reach*reach) continue;
+      }
+      if (haloOverlap(obstacle, freeBody, 0.0))
       {
         candidates.push_back(std::pair<int,int>(obstacleIndex, j));
       }

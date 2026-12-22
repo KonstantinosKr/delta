@@ -181,6 +181,18 @@ void writeShapes(const std::string& path,
   std::fclose(f);
 }
 
+void writeSpheres(const std::string& path,
+                  std::vector<delta::core::data::ParticleRecord>& recs) {
+  std::FILE* f = std::fopen(path.c_str(), "w");
+  if (!f) return;
+  std::fprintf(f, "id,radius\n");
+  for (std::size_t p = 0; p < recs.size(); ++p) {
+    if (recs[p].getIsObstacle() || recs[p].getIsMesh()) continue;
+    std::fprintf(f, "%d,%.8g\n", recs[p].getGlobalParticleID(), recs[p].getRad());
+  }
+  std::fclose(f);
+}
+
 void writeMeta(const std::string& path, const std::string& scenario,
                const std::string& grid, iREAL dt, iREAL spring,
                const std::array<iREAL, 6>& boundary, const std::string& title) {
@@ -249,6 +261,7 @@ int main(int argc, char** argv) {
   iREAL dt = 2e-5;
   iREAL spring = 1e4;
   iREAL friction = 0.5;
+  bool dtSet = false, springSet = false;
   for (int a = 1; a < argc; ++a) {
     const std::string flag = argv[a];
     if (flag == "--no-dump") { noDump = true; continue; }
@@ -259,8 +272,8 @@ int main(int argc, char** argv) {
     else if (flag == "--out") out = val;
     else if (flag == "--steps") steps = std::atoi(val.c_str());
     else if (flag == "--frame-every") frameEvery = std::atoi(val.c_str());
-    else if (flag == "--dt") dt = std::atof(val.c_str());
-    else if (flag == "--spring") spring = std::atof(val.c_str());
+    else if (flag == "--dt") { dt = std::atof(val.c_str()); dtSet = true; }
+    else if (flag == "--spring") { spring = std::atof(val.c_str()); springSet = true; }
     else if (flag == "--friction") friction = std::atof(val.c_str());
     else { usage(argv[0]); return 2; }
   }
@@ -271,6 +284,16 @@ int main(int argc, char** argv) {
   }
   if (grid != "nogrid" && grid != "regular" &&
       grid != "adaptive" && grid != "reluctant") { usage(argv[0]); return 2; }
+
+  /* Per-scenario physics defaults that remain stable over the full run. */
+  if (scenario == "hopper_sph10000") {
+    if (!dtSet) dt = 2e-4;
+    if (steps < 0) steps = 2200;
+  } else if (scenario == "hopper_gran1000") {
+    if (!dtSet) dt = 1e-4;
+    if (!springSet) spring = 5e3;
+    if (steps < 0) steps = 4400;
+  }
 
   delta::core::ContactParams cp;
   cp.spring = spring;
@@ -350,7 +373,6 @@ int main(int argc, char** argv) {
           bodies.push_back(makeSphere(sid++, srad, c));
         }
     boundary = {{-0.65, -0.5, -0.65, 0.65, 2.0, 0.65}};
-    if (steps < 0) steps = 22000;
     title = "hopper: 10000 spheres";
   } else if (scenario == "hopper_gran1000") {
     const iREAL topY = 0.50, bottomY = 0.28;
@@ -358,7 +380,6 @@ int main(int argc, char** argv) {
     bodies.push_back(makeHopper(shapes, topY, bottomY, 0.30, 0.25, 0.25));
     addLattice(10, 10, 10, 0.044, topY + 0.04, 2000u, 0.018);
     boundary = {{-0.65, -0.5, -0.65, 0.65, 2.0, 0.65}};
-    if (steps < 0) steps = 22000;
     title = "hopper: 1000 granulates";
   } else { /* diagonal2 */
     /* Near-equal masses so the glancing collision sends both grains apart
@@ -405,6 +426,7 @@ int main(int argc, char** argv) {
     mkdirp(out);
     writeWalls(out + "/walls.csv", recs);
     writeShapes(out + "/shapes.csv", recs);
+    writeSpheres(out + "/spheres.csv", recs);
     writeMeta(out + "/meta.txt", scenario, grid, dt, spring, boundary, title);
     pf = std::fopen((out + "/particles.csv").c_str(), "w");
     if (!pf) { std::fprintf(stderr, "cannot write particles.csv\n"); return 1; }

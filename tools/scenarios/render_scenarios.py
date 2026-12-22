@@ -79,14 +79,34 @@ def load_walls(path):
 
 
 def load_shapes(path):
-    data = np.loadtxt(path, delimiter=',', skiprows=1)
-    if data.ndim == 1:
-        data = data[None, :]
+    if not os.path.exists(path):
+        return {}
+    rows = []
+    with open(path) as f:
+        for ln in f:
+            if not ln.strip() or ln.startswith('id,'):
+                continue
+            rows.append([float(v) for v in ln.split(',')])
+    if not rows:
+        return {}
     shapes = {}
-    for row in data:
+    for row in rows:
         pid = int(row[0])
         shapes.setdefault(pid, []).append(row[2:5])
     return {pid: np.array(v, dtype=float) for pid, v in shapes.items()}
+
+
+def load_spheres(path):
+    if not os.path.exists(path):
+        return {}
+    out = {}
+    with open(path) as f:
+        for ln in f:
+            if not ln.strip() or ln.startswith('id,'):
+                continue
+            pid, rad = ln.split(',')
+            out[int(pid)] = float(rad)
+    return out
 
 
 def load_particles(path):
@@ -156,6 +176,7 @@ def render(dirpath, outpath):
     meta = load_meta(os.path.join(dirpath, 'meta.txt'))
     walls = load_walls(os.path.join(dirpath, 'walls.csv'))
     shapes = load_shapes(os.path.join(dirpath, 'shapes.csv'))
+    sphere_radii = load_spheres(os.path.join(dirpath, 'spheres.csv'))
     frames = load_particles(os.path.join(dirpath, 'particles.csv'))
     grid_frames = load_grid(os.path.join(dirpath, 'grid.csv'))
     frame_ids = sorted(frames)
@@ -166,14 +187,18 @@ def render(dirpath, outpath):
 
     # union of all local shape vertices for one padded array per particle id
     ids = sorted(shapes)
-    # map particle id -> column index
+    # map particle id -> column index (mesh granulates only)
     id_to_col = {pid: k for k, pid in enumerate(ids)}
-    maxv = max(shapes[pid].shape[0] for pid in ids)
-    shape_arr = np.zeros((len(ids), maxv, 3), dtype=float)
-    for pid in ids:
-        s = shapes[pid]
-        shape_arr[id_to_col[pid], :s.shape[0], :] = s
-        shape_arr[id_to_col[pid], s.shape[0]:, :] = s[0]
+    if ids:
+        maxv = max(shapes[pid].shape[0] for pid in ids)
+        shape_arr = np.zeros((len(ids), maxv, 3), dtype=float)
+        for pid in ids:
+            sh = shapes[pid]
+            shape_arr[id_to_col[pid], :sh.shape[0], :] = sh
+            shape_arr[id_to_col[pid], sh.shape[0]:, :] = sh[0]
+    else:
+        maxv = 0
+        shape_arr = np.zeros((0, 0, 3), dtype=float)
 
     xmin, xmax, ymin, ymax = bounds(meta, walls, frames, shapes)
     wall_pts = walls.reshape(-1, 3) if len(walls) else np.zeros((0, 3))
@@ -282,22 +307,47 @@ def render(dirpath, outpath):
             centres = rows[:, 3:6]
             orient = rows[:, 6:15].reshape(-1, 3, 3).transpose(0, 2, 1)
             speeds = rows[:, 15]
-            # world vertices for all particles at once
-            sel = np.array([id_to_col[pid] for pid in pids])
-            local = shape_arr[sel]
-            world = centres[:, None, :] + np.einsum('nij,nkj->nki', orient, local)
-            sx = world @ RIGHT
-            sy = world @ UP
             depth = np.einsum('ni,i->n', centres, DIR)
-            sx, sy = to_px(np.stack([sx, sy], axis=-1))
+            is_sph = np.array([pid in sphere_radii for pid in pids])
+            sph_pos = np.full(len(rows), -1, dtype=int)
+            mesh_pos = np.full(len(rows), -1, dtype=int)
+            # spheres: projected centres + pixel radius
+            sph_xy = None
+            if is_sph.any():
+                sph_pos[is_sph] = np.arange(int(is_sph.sum()))
+                cxy = np.stack([centres[is_sph] @ RIGHT, centres[is_sph] @ UP], axis=-1)
+                cpx, cpy = to_px(cxy)
+                sph_xy = (cpx, cpy, np.array([sphere_radii[pid] for pid in pids[is_sph]]))
+            # mesh granulates: world vertices at once
+            sx = sy = None
+            if (~is_sph).any():
+                mesh_pos[~is_sph] = np.arange(int((~is_sph).sum()))
+                mesh_rows = ~is_sph
+                sel = np.array([id_to_col[pid] for pid in pids[mesh_rows]])
+                local = shape_arr[sel]
+                world = centres[mesh_rows, None, :] + np.einsum(
+                    'nij,nkj->nki', orient[mesh_rows], local)
+                msx = world @ RIGHT
+                msy = world @ UP
+                msx, msy = to_px(np.stack([msx, msy], axis=-1))
+                sx, sy = msx, msy
             order = np.argsort(depth)
             for i in order:
-                pts = convex_hull(zip(sx[i], sy[i]))
-                if len(pts) < 3:
-                    continue
                 col = speed_colour(float(speeds[i]) / max_speed)
                 edge = tuple(int(c * 0.62) for c in col)
-                dr.polygon(pts, fill=col + (245,), outline=edge + (255,))
+                if is_sph[i]:
+                    cpx, cpy, rads = sph_xy
+                    k = sph_pos[i]
+                    rpx = max(1.5, float(rads[k]) * scale)
+                    x0, y0 = float(cpx[k]), float(cpy[k])
+                    dr.ellipse([x0 - rpx, y0 - rpx, x0 + rpx, y0 + rpx],
+                               fill=col + (245,), outline=edge + (255,))
+                else:
+                    k = mesh_pos[i]
+                    pts = convex_hull(zip(sx[k], sy[k]))
+                    if len(pts) < 3:
+                        continue
+                    dr.polygon(pts, fill=col + (245,), outline=edge + (255,))
         # top/bottom bars
         dr.rectangle([0, 0, W, TOPBAR], fill=(252, 252, 253, 255))
         dr.line([(0, TOPBAR), (W, TOPBAR)], fill=(220, 224, 230, 255))

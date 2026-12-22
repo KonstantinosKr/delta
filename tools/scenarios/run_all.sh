@@ -8,7 +8,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${BIN:-$ROOT/builds/build_main/granulate_scenarios}"
 OUT="${OUT:-$ROOT/output/scenarios}"
 JOBS="${JOBS:-8}"
-SCENARIOS=${SCENARIOS:-"floor100 hopper100 floor1 hopper1 diagonal2"}
+SCENARIOS=${SCENARIOS:-"floor100 hopper100 floor1 hopper1 diagonal2 hopper_sph10000 hopper_gran1000"}
 GRIDS=${GRIDS:-"adaptive"}
 export BIN OUT ROOT
 
