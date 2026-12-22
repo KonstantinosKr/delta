@@ -24,7 +24,8 @@ processed simultaneously by one vector instruction (2 on SSE2, 4 on AVX2).
 *Coplanar* = both triangles lie in the same plane — the degenerate case
 where Newton does not converge. *Fallback* = rerunning bruteforce for pairs
 the penalty solver gave up on. *fb* (in plots) = the percentage of pairs
-that fell back. *Wrapper* = the full narrowphase call (pairs → contact
+whose Newton solve failed (no-fallback penalty emits no contact for them;
+hybrid reruns bruteforce). *Wrapper* = the full narrowphase call (pairs → contact
 points → hardened normals → filtering), which parallelizes internally over
 triangles of A.
 
@@ -79,15 +80,16 @@ arithmetic volume, decides who wins**:
 | regime | workload | Newton behavior | winner at 1 thread |
 |---|---|---|---|
 | Converging | parallel overlap, gap 0.5–3.5 mm | converges in 2–3 iterations on every pair, 0 % fallback | `penalty-block` 85 ns vs bruteforce 166 ns (1.9×) |
-| Failing-fast | coplanar walls (same plane, 1.5 mm shift) | cap on 100 % of pairs, pre-check rejects before Newton (no contact emitted) | `penalty-block` 20 ns — but it is a *rejection*, every pair reruns bruteforce |
-| Failing-slow | random oriented pairs | cap on 100 % of pairs, *after* burning iterations | `penalty-block` 131 ns vs bruteforce 379 ns — still faster, but no pair is actually solved (100 % fallback) |
+| Failing-fast | coplanar walls (same plane, 1.5 mm shift) | cap on 100 % of pairs, pre-check rejects before Newton (no contact emitted) | `penalty-block` 21 ns — a *rejection*, not an answer; plain penalty emits no contact |
+| Failing-slow | random oriented pairs | cap on 100 % of pairs, *after* burning iterations | `penalty-block` 134 ns vs bruteforce 378 ns — still faster, but no pair is actually solved (100 % fail) |
 
 The random-oriented row is the subtle one: SIMD block "wins" there while
-producing **zero solved pairs** — its 130 ns is the cost of *trying and
+producing **zero solved pairs** — its 134 ns is the cost of *trying and
 failing* Newton in vectorized form, which is still cheaper than bruteforce's
-379 ns of exact evaluation, but every answer comes from the fallback. Any
-claim that "SIMD wins on general geometry" must be read as "SIMD fails
-cheaper on general geometry".
+378 ns of exact evaluation. Under the no-fallback contract plain penalty
+emits no contact for them; hybrid reruns bruteforce and gets the exact
+answers at the full bruteforce price. Any claim that "SIMD wins on general
+geometry" must be read as "SIMD fails cheaper on general geometry".
 
 Two structural points complete the picture:
 

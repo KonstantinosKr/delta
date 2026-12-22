@@ -249,3 +249,16 @@ production path.
 ![Hopper scaling](docs/benchmarks/hopper.png)
 
 **Which model to use and when.**
+
+| workload | use | why |
+|---|---|---|
+| spheres / convex bodies | `sphere` / `convex` (fast paths) | analytic overlap / GJK+EPA |
+| general meshes, want exact contacts | `hybrid` | bit-identical to bruteforce; penalty toll only where Newton fails |
+| raw speed, missed degenerate contacts acceptable | `penalty` | fastest call on every geometry, no fallback |
+| degenerate-heavy geometry | `bruteforce`, or `hybrid` for exactness | fastest accurate kernel; plain penalty returns 0 contacts there |
+| verifying another model's accuracy | `penalty-boundary-aware` | matches bruteforce exactly, ~12.6× wrapper cost |
+
+Bottom line: `hybrid` with AVX2 is the production triangle model
+(bruteforce-accurate). Plain `penalty` is the raw-speed option — fastest
+everywhere, but it drops every pair Newton cannot solve.
+`penalty-boundary-aware` is an oracle only.
