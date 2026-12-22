@@ -360,7 +360,9 @@ filters cached pairs.
   from its build snapshot. Otherwise cached pairs are filtered against the
   current halo reach, preserving a contact superset and deterministic order.
 - Cache build:
-  - cell size `(2·maxHalo + skin)·(1+1e-9)`;
+  - reach is `½·(haloA + haloB) + skin` (halo diameter already includes the
+    1.1 safety factor over `diameter + 2·epsilon`), and cell size is
+    `(maxHalo + skin)·(1+1e-9)`;
   - binning into a flat open-addressed hash table + counting-sorted contiguous
     cell particle arrays (deterministic, thread-safe parallel key scatter);
   - forward 13-offset half-stencil of the 26-neighbourhood emits each unordered
@@ -373,7 +375,9 @@ filters cached pairs.
   obstacles only with free particles).
 - `evaluateCandidates()` runs narrowphase in parallel with per-candidate result
   slots (dynamic schedule grain 16 pairs), then serial replay through
-  `addCollision()`.
+  `addCollision()`. Each collision entry stores a lightweight partner snapshot
+  (the force-relevant kinematics/material fields) instead of copying the whole
+  `ParticleRecord`.
 
 ### AMReX backend
 

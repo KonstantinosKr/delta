@@ -2,6 +2,12 @@
 
 ## Major updates
 
+- 2026-12-22: Serial broadphase reach fix (half-halo sum + skin instead of
+  full halo diameters; 2.2× over-reach removed) and lightweight collision
+  partner snapshot (no full `ParticleRecord` copy per contact pair). Hopper
+  probe: ~2.4× faster at 1 thread (~197 → ~83 ms/step), ~1.6× at 16 threads
+  (~106 → ~66 ms); candidates 739k → 87k, identical contacts, 18/18 ctest.
+  See `docs/SOLVER-FINDINGS.md` §5 and `docs/ARCHITECTURE.md` §6.
 - 2026-12-22: Full campaign rerun (`20261222-120623`) with hybrid2d added
   to the pair/pile benchmarks and every plot: the penalty family is fastest
   on the walls kernel (hybrid2d 23.9 / hybrid 24.5 vs gated bf 25.4 ms),

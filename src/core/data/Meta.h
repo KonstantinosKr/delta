@@ -16,9 +16,26 @@ namespace delta {
 		namespace data {
 			namespace Meta {
 
+				/* Snapshot of the partner fields deriveForces() reads. Keeping
+				 * only these avoids copying the whole ParticleRecord (six
+				 * coordinate vectors, mesh data) for every contact pair. */
+				struct CollisionPartner
+				{
+					int                               globalParticleID = 0;
+					iREAL                             mass = 0.0;
+					std::array<iREAL, 3>              centreOfMass = {{0,0,0}};
+					std::array<iREAL, 3>              refCentreOfMass = {{0,0,0}};
+					std::array<iREAL, 3>              linearVelocity = {{0,0,0}};
+					std::array<iREAL, 3>              angularVelocity = {{0,0,0}};
+					std::array<iREAL, 3>              refAngularVelocity = {{0,0,0}};
+					std::array<iREAL, 9>              orientation = {{0,0,0,0,0,0,0,0,0}};
+					std::array<iREAL, 9>              inverse = {{0,0,0,0,0,0,0,0,0}};
+					int                               material = 0;
+				};
+
 				struct Collisions
 				{
-					delta::core::data::ParticleRecord             _copyOfPartnerParticle;
+					CollisionPartner                              _partner;
 					std::vector<delta::contact::contactpoint>     _contactPoints;
 				};
 

@@ -317,6 +317,16 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   37.4 ms) — the fallback was also its degenerate-geometry path.
   Exactness moves entirely to `hybrid`. Tests updated to the new contract
   (narrowphase/parallel).
+- **Serial broadphase reach fix + lightweight collision snapshot** (2026-12-22):
+  `haloOverlap()` compared centre distance against the sum of halo *diameters*
+  (2.2× the true sphere contact reach) and used the same diameter scale for the
+  cell size and obstacle query; now uses half-halo sum + skin (still 1.1×
+  conservative), and `Collisions` stores a partner kinematics snapshot instead
+  of copying the full `ParticleRecord` per contact pair. Hopper probe (15 651
+  bodies, 20 steps): candidates 739 185 → 87 088, contactDetection 1T
+  ~179 → ~67 ms, 16T ~95 → ~56 ms, total step 1T ~197 → ~83 ms (~2.4×), 16T
+  ~106 → ~66 ms (~1.6×), contacts identical (312 660 contact events over 20
+  steps). Not yet in a full campaign rerun; ctest 18/18 passes.
 - **Pair-level hybrid measurement added** (`hybrid-pair` and
   `hybrid2d-pair` rows in `all_solvers_bench`): quantifies the fallback toll
   without SIMD amortization, which the wrapper numbers had hidden. Both
