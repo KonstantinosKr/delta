@@ -50,11 +50,13 @@
 #include "dim3/world/World.h"
 
 #include <map>
+#include <memory>
 
 namespace delta {
   namespace core {
 		class Engine;
 		using namespace delta::core::data::Meta;
+		namespace parallel { class GridHierarchy; }
 
   } /* namespace core */
 } /* namespace delta */
@@ -112,7 +114,10 @@ class delta::core::Engine
 		
 		/* Candidate enumeration (uniform-cell broad phase and reference scan). */
 		void binnedCandidates(std::vector<std::pair<int,int> >& candidates);
+		void gridCandidates(std::vector<std::pair<int,int> >& candidates);
 		void bruteForceCandidates(std::vector<std::pair<int,int> >& candidates);
+		int _gridMode;
+		std::unique_ptr<delta::core::parallel::GridHierarchy> _gridHierarchy;
 		void evaluateCandidates(std::vector<std::pair<int,int> >& candidates);
 
 		/* Verlet-style broad-phase cache: pairs built with an extra skin around

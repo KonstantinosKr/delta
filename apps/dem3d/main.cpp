@@ -27,7 +27,7 @@ static void printUsage(const char* program)
 	std::cout << "usage: " << program << " [options]\n"
 		  << "  --backend serial|amrex   engine to run (default serial)\n"
 		  << "  --mode nogrid|regular|adaptive|reluctant\n"
-		  << "                           AMReX broadphase grid (default nogrid; amrex only)\n"
+		  << "                           broadphase grid (applies to serial and amrex)\n"
 		  << "  --collision-model sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybrid2d\n"
 		  << "                           contact model (default sphere; amrex: sphere only)\n"
 		  << "  --dt-source fixed|grid  fixed meta.dt or chapter-7 controller (default fixed)\n"
@@ -169,11 +169,6 @@ int main(int argc, const char *argv[]) {
 	{
 		std::cerr << "unknown --mode '" << gridMode
 				  << "' (nogrid|regular|adaptive|reluctant)" << std::endl;
-		return 2;
-	}
-	if(backendName == "serial" && modeSet)
-	{
-		std::cerr << "--mode applies to --backend amrex only" << std::endl;
 		return 2;
 	}
 	if(scenarioName != "auto" && scenarioName != "diagonal" &&
@@ -346,6 +341,13 @@ int main(int argc, const char *argv[]) {
 	simMeta.gravityVector = gravity;
 	simMeta.maxPrescribedRefinement = -1.0;
 	simMeta.resolveContacts = true;
+	if(backendName == "serial" && modeSet)
+	{
+		if(gridMode == "nogrid") {simMeta.gridMode = delta::core::data::Meta::GridNoGrid;}
+		else if(gridMode == "regular") {simMeta.gridMode = delta::core::data::Meta::GridRegular;}
+		else if(gridMode == "adaptive") {simMeta.gridMode = delta::core::data::Meta::GridAdaptive;}
+		else if(gridMode == "reluctant") {simMeta.gridMode = delta::core::data::Meta::GridReluctant;}
+	}
 
 	std::array<iREAL, 6> boundary = {{ 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 }};
 

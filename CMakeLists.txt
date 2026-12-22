@@ -54,8 +54,9 @@ file(GLOB_RECURSE DELTA2D_SOURCES CONFIGURE_DEPENDS
 file(GLOB_RECURSE DELTA3D_SOURCES CONFIGURE_DEPENDS
   "${PROJECT_SOURCE_DIR}/src/*.cpp")
 if(NOT DELTA_USE_AMREX)
-  # The AMReX backend is AMReX-only; keep it out of the serial build.
-  list(FILTER DELTA3D_SOURCES EXCLUDE REGEX "/dim3/backends/amrex/")
+  # AMReX-only engine files stay out of the serial build; GridHierarchy.h/.cpp
+  # has no AMReX dependency and is the serial grid-mode broadphase.
+  list(FILTER DELTA3D_SOURCES EXCLUDE REGEX "/dim3/backends/amrex/(DemAmrexEngine|DtController)\\.cpp$")
 endif()
 list(REMOVE_ITEM DELTA3D_SOURCES ${DELTA2D_SOURCES})
 # The writer is VTK-dependent and is compiled into delta2d_io below; the
@@ -271,6 +272,11 @@ target_link_libraries(hf_video PRIVATE delta3d_core)
 # The same for the full hopper.mbfcp scenario (15 651 bodies) and its timing.
 add_executable(hf_big "${PROJECT_SOURCE_DIR}/tools/report/hf_big.cpp")
 target_link_libraries(hf_big PRIVATE delta3d_core)
+
+# Five granulate scenarios (floor/hopper/1 particle/2-particle diagonal) for
+# any grid mode with the hybrid solver; dumps CSV frames for the video renderer.
+add_executable(granulate_scenarios "${PROJECT_SOURCE_DIR}/tools/scenarios/granulate_scenarios.cpp")
+target_link_libraries(granulate_scenarios PRIVATE delta3d_core)
 
 # Guard for the shared .vtu writer: FrameStaging::validate() must reject the
 # geometry that would otherwise be written silently wrong.

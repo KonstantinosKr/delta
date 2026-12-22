@@ -2,6 +2,14 @@
 
 ## Major updates
 
+- 2026-12-22: Granulate scenario videos — five scenarios (1000 same-size
+  granulates on a flat floor / through a hopper, a single granulate on a floor /
+  through a hopper, and a small+big diagonal collision) run on all four
+  broadphase grids (`nogrid|regular|adaptive|reluctant`) with
+  `--collision-model hybrid`. New `granulate_scenarios` runner and
+  `tools/scenarios/{render_scenarios.py,run_all.sh}`; the serial backend now
+  accepts `--mode` (GridHierarchy for regular/adaptive/reluctant). See
+  `tools/scenarios/README.md` and `output/scenarios/`.
 - 2026-12-22: Full campaign rerun (`20261222-120623`) with hybrid2d added
   to the pair/pile benchmarks and every plot: the penalty family is fastest
   on the walls kernel (hybrid2d 23.9 / hybrid 24.5 vs gated bf 25.4 ms),
@@ -118,6 +126,8 @@ the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penal
 ./builds/build_main/delta --backend serial              # default
 ./builds/build_main/delta --backend serial --collision-model convex
 ./builds/build_main/delta --backend serial --collision-model penalty-boundary-aware
+./builds/build_main/delta --backend serial --mode adaptive --collision-model hybrid
+./builds/build_main/delta --backend serial --mode reluctant --collision-model hybrid
 ./builds/build_main/delta --backend amrex               # parallel, uniform grid
 ./builds/build_main/delta --backend amrex --mode regular  # parallel, refined to smallest body
 ./builds/build_main/delta --backend amrex --mode adaptive   # levels by body size
@@ -125,7 +135,9 @@ the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penal
 ./builds/build_main/delta --backend amrex --mode reluctant --dt-source grid  # ch.7 step bound
 ```
 
-`--mode` applies to the amrex backend only:
+`--mode` selects the broadphase grid for both backends (`--backend serial`
+implements `regular`/`adaptive`/`reluctant` with `GridHierarchy` and keeps
+`nogrid` as the uniform-cell grid; obstacles are paired outside the hierarchy):
 
 | mode | grid |
 |---|---|
@@ -135,8 +147,9 @@ the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penal
 | `reluctant` | ch. 7, everything starts on the mono-cell and a cell is refined only when it holds >= 2 approaching bodies |
 
 All four must produce the same contact set - that is what `tests/grid_modes_test.cpp`
-asserts. `adaptive`/`reluctant` are single-rank only: they replace AMReX's
-neighbour list with the hierarchy, so there is no cross-rank ghost exchange.
+(AMReX) and the serial grid-mode check in `tests/broadphase_test.cpp` assert.
+`adaptive`/`reluctant` are single-rank only: they replace AMReX's neighbour list
+with the hierarchy, so there is no cross-rank ghost exchange.
 
 `--dt-source grid` hands the step to the chapter-7 controller
 (`tests/dt_controller_test.cpp`). It is supported for `adaptive` and `reluctant`
@@ -178,6 +191,23 @@ penalty-boundary-aware, wrappers, convex GJK/EPA, CSV output) and
 `tools/bench/results/<UTC timestamp>/`. See `tools/bench/README.md` for the
 descriptions of every test and benchmark table, environment overrides, and
 output file columns.
+
+### Granulate scenario videos
+
+`tools/scenarios/run_all.sh` runs five triangulated-granulate scenarios with
+`--collision-model hybrid` on all four broadphase grids and renders one mp4 per
+run (`output/scenarios/<scenario>/<grid>.csv` → `<scenario>_<grid>.mp4`), with
+the canonical `nogrid` copies in `output/videos/<scenario>.mp4`:
+
+| scenario | what it shows |
+|---|---|
+| `floor1000` | 1000 same-size granulates falling on a flat floor |
+| `hopper1000` | 1000 same-size granulates passing through a funnel hopper onto a floor |
+| `floor1` | one granulate falling on a flat floor |
+| `hopper1` | one granulate passing through a funnel hopper onto a floor |
+| `diagonal2` | small + big granulate colliding and moving apart diagonally across the box |
+
+See `tools/scenarios/README.md` for the runner flags and renderer details.
 
 ### December 2026 campaign — how to read the numbers
 

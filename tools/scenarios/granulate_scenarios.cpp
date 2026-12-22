@@ -1,0 +1,380 @@
+/* Run the five granulate scenarios for one broadphase grid with the hybrid
+ * triangle solver, and dump per-frame CSVs for tools/scenarios/render_scenarios.py.
+ *
+ * Usage:
+ *   granulate_scenarios --scenario <floor1000|hopper1000|floor1|hopper1|diagonal2>
+ *                       --grid <nogrid|regular|adaptive|reluctant>
+ *                       --out <dir> [--steps N] [--frame-every N]
+ */
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+#include <sys/stat.h>
+
+#include "core/ContactParams.h"
+#include "core/data/Meta.h"
+#include "dim3/backends/serial/Engine.h"
+#include "dim3/contact/forces/forces.h"
+#include "dim3/geometry/hull/granulate.h"
+#include "dim3/geometry/structure/Mesh.h"
+#include "dim3/world/structure/Object.h"
+
+using delta::world::structure::Object;
+typedef delta::geometry::mesh::Mesh Mesh;
+
+namespace {
+
+const iREAL kEps = 0.002;
+const int kMeshDensity = 8;
+const unsigned kShapeSeed = 449u;  /* compact 8-point hull (10 triangles) */
+
+struct Shapes {
+  std::vector<Mesh*> meshes;
+  ~Shapes() { for (Mesh* m : meshes) delete m; }
+};
+
+void addTri(std::vector<iREAL>& x, std::vector<iREAL>& y, std::vector<iREAL>& z,
+            const iREAL a[3], const iREAL b[3], const iREAL c[3]) {
+  x.push_back(a[0]); y.push_back(a[1]); z.push_back(a[2]);
+  x.push_back(b[0]); y.push_back(b[1]); z.push_back(b[2]);
+  x.push_back(c[0]); y.push_back(c[1]); z.push_back(c[2]);
+}
+void addQuad(std::vector<iREAL>& x, std::vector<iREAL>& y, std::vector<iREAL>& z,
+             const iREAL a[3], const iREAL b[3], const iREAL c[3], const iREAL d[3]) {
+  addTri(x, y, z, a, b, c);
+  addTri(x, y, z, a, c, d);
+}
+
+Mesh* triMesh(const std::vector<iREAL>& x, const std::vector<iREAL>& y,
+              const std::vector<iREAL>& z, Shapes& keep) {
+  std::vector<iREAL> cx = x, cy = y, cz = z;
+  Mesh* m = new Mesh(cx, cy, cz);
+  keep.meshes.push_back(m);
+  return m;
+}
+
+Object makeGranulate(Shapes& keep, int id, iREAL radius,
+                     std::array<iREAL, 3> centre, unsigned seed,
+                     delta::geometry::material::MaterialType material =
+                         delta::geometry::material::MaterialType::WOOD) {
+  (void)seed;
+  /* One compact shape for all grains (same size); deterministic per-id
+   * rotation gives varied orientations without degenerate hulls whose tiny
+   * inertia would blow up under torque. */
+  iREAL origin[3] = {0.0, 0.0, 0.0};
+  Mesh* m = delta::geometry::primitive::granulate::generateParticle(
+      origin, 2.0 * radius, kMeshDensity, kShapeSeed);
+  m->rotateX(0.37 * id + 0.41);
+  m->rotateY(0.91 * id + 0.13);
+  m->rotateZ(1.73 * id + 0.57);
+  keep.meshes.push_back(m);
+  Object o("granulate", id, m, centre, material,
+           false, true, true, kEps,
+           {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+  return o;
+}
+
+/* Flat rectangular floor at y=0, normal +y (same winding as hopper_fall_test). */
+Object makeFloor(Shapes& keep, iREAL half, iREAL y) {
+  std::vector<iREAL> x, yv, z;
+  const iREAL a[3] = {-half, y, -half}, b[3] = {half, y, -half};
+  const iREAL c[3] = {half, y, half}, d[3] = {-half, y, half};
+  addQuad(x, yv, z, d, c, b, a);   /* normal +y, into the container */
+  Mesh* m = triMesh(x, yv, z, keep);
+  return Object("floor", 0, m, {{0.0, 0.0, 0.0}},
+                delta::geometry::material::MaterialType::WOOD,
+                true, true, true, kEps, {{0, 0, 0}}, {{0, 0, 0}});
+}
+
+/* Open funnel: four slanted walls, no floor (so grains pass through the throat
+ * and then land on the separate flat floor). Winding faces into the funnel. */
+Object makeHopper(Shapes& keep, iREAL topY, iREAL bottomY,
+                  iREAL halfAtTop, iREAL halfAtBottom, iREAL depth) {
+  std::vector<iREAL> x, yv, z;
+  const iREAL tl = -halfAtTop, tr = halfAtTop;
+  const iREAL bl = -halfAtBottom, br = halfAtBottom;
+  const iREAL z0 = -depth, z1 = depth;
+  {
+    const iREAL a[3] = {tl, topY, z0}, b[3] = {tl, topY, z1};
+    const iREAL c[3] = {bl, bottomY, z1}, d[3] = {bl, bottomY, z0};
+    addQuad(x, yv, z, a, b, c, d);
+  }
+  {
+    const iREAL a[3] = {tr, topY, z0}, b[3] = {tr, topY, z1};
+    const iREAL c[3] = {br, bottomY, z1}, d[3] = {br, bottomY, z0};
+    addQuad(x, yv, z, d, c, b, a);
+  }
+  {
+    const iREAL a[3] = {tl, topY, z0}, b[3] = {tr, topY, z0};
+    const iREAL c[3] = {br, bottomY, z0}, d[3] = {bl, bottomY, z0};
+    addQuad(x, yv, z, d, c, b, a);
+  }
+  {
+    const iREAL a[3] = {tl, topY, z1}, b[3] = {tr, topY, z1};
+    const iREAL c[3] = {br, bottomY, z1}, d[3] = {bl, bottomY, z1};
+    addQuad(x, yv, z, a, b, c, d);
+  }
+  Mesh* m = triMesh(x, yv, z, keep);
+  return Object("hopper", 1, m, {{0.0, 0.5 * (topY + bottomY), 0.0}},
+                delta::geometry::material::MaterialType::WOOD,
+                true, true, true, kEps, {{0, 0, 0}}, {{0, 0, 0}});
+}
+
+void mkdirp(const std::string& path) {
+  std::string cmd = "mkdir -p '" + path + "'";
+  if (std::system(cmd.c_str()) != 0) {
+    std::fprintf(stderr, "cannot create %s\n", path.c_str());
+    std::exit(1);
+  }
+}
+
+void writeWalls(const std::string& path,
+                std::vector<delta::core::data::ParticleRecord>& recs) {
+  std::FILE* f = std::fopen(path.c_str(), "w");
+  if (!f) { std::fprintf(stderr, "cannot write %s\n", path.c_str()); std::exit(1); }
+  std::fprintf(f, "x,y,z\n");
+  for (std::size_t p = 0; p < recs.size(); ++p) {
+    if (!recs[p].getIsObstacle() || !recs[p].getIsMesh()) continue;
+    const int nv = recs[p].getNumberOfTriangles() * 3;
+    for (int i = 0; i < nv; ++i)
+      std::fprintf(f, "%.8g,%.8g,%.8g\n",
+                   recs[p]._xCoordinates[i], recs[p]._yCoordinates[i],
+                   recs[p]._zCoordinates[i]);
+  }
+  std::fclose(f);
+}
+
+void writeShapes(const std::string& path,
+                 std::vector<delta::core::data::ParticleRecord>& recs) {
+  std::FILE* f = std::fopen(path.c_str(), "w");
+  if (!f) { std::fprintf(stderr, "cannot write %s\n", path.c_str()); std::exit(1); }
+  std::fprintf(f, "id,vi,x,y,z\n");
+  for (std::size_t p = 0; p < recs.size(); ++p) {
+    if (recs[p].getIsObstacle() || !recs[p].getIsMesh()) continue;
+    const int id = recs[p].getGlobalParticleID();
+    const int nv = recs[p].getNumberOfTriangles() * 3;
+    const std::array<iREAL, 3>& com = recs[p]._refCentreOfMass;
+    for (int i = 0; i < nv; ++i)
+      std::fprintf(f, "%d,%d,%.8g,%.8g,%.8g\n", id, i,
+                   recs[p]._refxCoordinates[i] - com[0],
+                   recs[p]._refyCoordinates[i] - com[1],
+                   recs[p]._refzCoordinates[i] - com[2]);
+  }
+  std::fclose(f);
+}
+
+void writeMeta(const std::string& path, const std::string& scenario,
+               const std::string& grid, iREAL dt, iREAL spring,
+               const std::array<iREAL, 6>& boundary, const std::string& title) {
+  std::FILE* f = std::fopen(path.c_str(), "w");
+  if (!f) return;
+  std::fprintf(f, "scenario=%s\ngrid=%s\ntitle=%s\ndt=%.8g\nspring=%.8g\n",
+               scenario.c_str(), grid.c_str(), title.c_str(), dt, spring);
+  std::fprintf(f, "boundary=%.8g,%.8g,%.8g,%.8g,%.8g,%.8g\n",
+               boundary[0], boundary[1], boundary[2],
+               boundary[3], boundary[4], boundary[5]);
+  std::fclose(f);
+}
+
+void writeFrame(std::FILE* f, int frame, iREAL time,
+                std::vector<delta::core::data::ParticleRecord>& recs) {
+  for (std::size_t p = 0; p < recs.size(); ++p) {
+    if (recs[p].getIsObstacle()) continue;
+    const int id = recs[p].getGlobalParticleID();
+    const iREAL* c = recs[p]._centreOfMass.data();
+    const iREAL* v = recs[p]._linearVelocity.data();
+    const iREAL speed = std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
+    const iREAL* o = recs[p]._orientation.data();
+    std::fprintf(f, "%d,%.8g,%d,%.8g,%.8g,%.8g,%.8g,%.8g,%.8g,%.8g,%.8g,%.8g,%.8g,%.8g,%.8g,%.8g\n",
+                 frame, time, id, c[0], c[1], c[2],
+                 o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7], o[8], speed);
+  }
+}
+
+bool allFinite(std::vector<delta::core::data::ParticleRecord>& recs, int& bad) {
+  for (std::size_t p = 0; p < recs.size(); ++p) {
+    if (recs[p].getIsObstacle()) continue;
+    for (int d = 0; d < 6; ++d) {
+      const iREAL val = d < 3 ? recs[p]._centreOfMass[d] : recs[p]._linearVelocity[d - 3];
+      if (!std::isfinite(val)) { bad = (int)p; return false; }
+    }
+  }
+  return true;
+}
+
+void usage(const char* prog) {
+  std::fprintf(stderr,
+      "usage: %s --scenario <floor1000|hopper1000|floor1|hopper1|diagonal2>\n"
+      "       --grid <nogrid|regular|adaptive|reluctant> --out <dir>\n"
+      "       [--steps N] [--frame-every N]\n", prog);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::string scenario, grid = "nogrid", out = "output/scenarios";
+  int steps = -1, frameEvery = -1;
+  iREAL dt = 2e-5;
+  iREAL spring = 1e4;
+  iREAL friction = 0.5;
+  for (int a = 1; a < argc; ++a) {
+    const std::string flag = argv[a];
+    if (a + 1 >= argc) { usage(argv[0]); return 2; }
+    const std::string val = argv[++a];
+    if (flag == "--scenario") scenario = val;
+    else if (flag == "--grid") grid = val;
+    else if (flag == "--out") out = val;
+    else if (flag == "--steps") steps = std::atoi(val.c_str());
+    else if (flag == "--frame-every") frameEvery = std::atoi(val.c_str());
+    else if (flag == "--dt") dt = std::atof(val.c_str());
+    else if (flag == "--spring") spring = std::atof(val.c_str());
+    else if (flag == "--friction") friction = std::atof(val.c_str());
+    else { usage(argv[0]); return 2; }
+  }
+  if (scenario != "floor1000" && scenario != "hopper1000" &&
+      scenario != "floor1" && scenario != "hopper1" && scenario != "diagonal2") {
+    usage(argv[0]); return 2;
+  }
+  if (grid != "nogrid" && grid != "regular" &&
+      grid != "adaptive" && grid != "reluctant") { usage(argv[0]); return 2; }
+
+  delta::core::ContactParams cp;
+  cp.spring = spring;
+  cp.dashpot = 0.5;
+  cp.friction = (scenario == "diagonal2") ? 0.0 : friction;
+  delta::contact::forces::setParams(cp);
+
+  Shapes shapes;
+  std::vector<Object> bodies;
+  std::array<iREAL, 6> boundary = {{-0.6, -0.5, -0.6, 0.6, 1.5, 0.6}};
+  std::array<iREAL, 3> gravity = {{0.0, -9.81, 0.0}};
+  std::string title;
+
+  const iREAL radius = 0.02;
+  auto addCubeLattice = [&](int side, iREAL spacing, iREAL baseY,
+                            unsigned seedBase, iREAL rad) {
+    int id = 1;
+    const iREAL base = -0.5 * (side - 1) * spacing;
+    for (int ix = 0; ix < side; ++ix)
+      for (int iz = 0; iz < side; ++iz)
+        for (int iy = 0; iy < side; ++iy) {
+          const std::array<iREAL, 3> c = {{
+              base + ix * spacing, baseY + iy * spacing, base + iz * spacing}};
+          bodies.push_back(makeGranulate(shapes, id, rad, c, seedBase + (unsigned)id));
+          ++id;
+        }
+  };
+
+  if (scenario == "floor1000") {
+    bodies.push_back(makeFloor(shapes, 0.5, 0.0));
+    addCubeLattice(10, 0.048, 0.03, 1000u, radius);
+    boundary = {{-0.6, -0.5, -0.6, 0.6, 1.5, 0.6}};
+    if (steps < 0) steps = 8000;
+    title = "1000 same-size granulates falling on a flat floor";
+  } else if (scenario == "hopper1000") {
+    const iREAL topY = 0.30, bottomY = 0.08;
+    bodies.push_back(makeFloor(shapes, 0.6, 0.0));
+    /* Throat half-width 0.25 clears the 0.432-wide lattice so grains can drop
+     * straight through without corner-on-slanted-wall double contacts. */
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.30, 0.25, 0.25));
+    addCubeLattice(10, 0.044, topY + 0.04, 2000u, 0.018);
+    boundary = {{-0.65, -0.5, -0.65, 0.65, 1.5, 0.65}};
+    if (steps < 0) steps = 15000;
+    title = "1000 same-size granulates passing through a hopper onto a flat floor";
+  } else if (scenario == "floor1") {
+    bodies.push_back(makeFloor(shapes, 0.12, 0.0));
+    bodies.push_back(makeGranulate(shapes, 1, radius, {{0.0, 0.18, 0.0}}, 3001u));
+    boundary = {{-0.15, -0.2, -0.15, 0.15, 1.0, 0.15}};
+    if (steps < 0) steps = 12000;
+    title = "single granulate falling on a flat floor";
+  } else if (scenario == "hopper1") {
+    const iREAL topY = 0.22, bottomY = 0.08;
+    bodies.push_back(makeFloor(shapes, 0.12, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.10, 0.04, 0.10));
+    bodies.push_back(makeGranulate(shapes, 1, radius, {{0.0, topY + 0.04, 0.0}}, 4001u));
+    boundary = {{-0.15, -0.2, -0.15, 0.15, 1.0, 0.15}};
+    if (steps < 0) steps = 14000;
+    title = "single granulate passing through a hopper onto a flat floor";
+  } else { /* diagonal2 */
+    /* Near-equal masses so the glancing collision sends both grains apart
+     * (mesh-triangle contacts are dashpot-only, so zero friction keeps the
+     * tangential separation instead of sticking). */
+    const iREAL rSmall = 0.015, rBig = 0.04;
+    const std::array<iREAL, 3> cSmall = {{0.15, 0.15, 0.15}};
+    const std::array<iREAL, 3> cBig   = {{0.85, 0.85, 0.88}};
+    Object small = makeGranulate(shapes, 1, rSmall, cSmall, 5001u);
+    small.setLinearVelocity({{1.5, 1.5, 1.5}});
+    Object big = makeGranulate(shapes, 2, rBig, cBig, 5002u,
+                               delta::geometry::material::MaterialType::GRAPHITE);
+    big.setLinearVelocity({{-1.5, -1.5, -1.5}});
+    bodies.push_back(small);
+    bodies.push_back(big);
+    boundary = {{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}};
+    gravity = {{0.0, 0.0, 0.0}};
+    if (steps < 0) steps = 16000;
+    title = "two granulates (small and big) colliding and moving apart diagonally";
+  }
+  if (frameEvery <= 0) frameEvery = std::max(1, steps / 80);
+
+  delta::core::data::Meta::Simulation meta;
+  meta.plotScheme = delta::core::data::Meta::Plot::Never;
+  meta.modelScheme = delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs;
+  meta.overlapPreCheck = false;
+  meta.dt = dt;
+  meta.gravity = (gravity[0] != 0.0 || gravity[1] != 0.0 || gravity[2] != 0.0);
+  meta.gravityVector = gravity;
+  meta.maxPrescribedRefinement = -1.0;
+  meta.resolveContacts = true;
+  if (grid == "regular") meta.gridMode = delta::core::data::Meta::GridRegular;
+  else if (grid == "adaptive") meta.gridMode = delta::core::data::Meta::GridAdaptive;
+  else if (grid == "reluctant") meta.gridMode = delta::core::data::Meta::GridReluctant;
+  else meta.gridMode = delta::core::data::Meta::GridNoGrid;
+
+  delta::core::Engine engine(bodies, boundary, meta);
+  std::vector<delta::core::data::ParticleRecord>& recs = engine.getParticleRecords();
+
+  mkdirp(out);
+  writeWalls(out + "/walls.csv", recs);
+  writeShapes(out + "/shapes.csv", recs);
+  writeMeta(out + "/meta.txt", scenario, grid, dt, spring, boundary, title);
+
+  std::FILE* pf = std::fopen((out + "/particles.csv").c_str(), "w");
+  if (!pf) { std::fprintf(stderr, "cannot write particles.csv\n"); return 1; }
+  std::fprintf(pf, "frame,time,id,x,y,z,o0,o1,o2,o3,o4,o5,o6,o7,o8,speed\n");
+
+  int frame = 0;
+  writeFrame(pf, frame, 0.0, recs);
+  for (int step = 1; step <= steps; ++step) {
+    engine.iterate();
+    if (step % frameEvery == 0 || step == steps) {
+      int bad = -1;
+      if (!allFinite(recs, bad)) {
+        std::fprintf(stderr, "non-finite particle %d at frame step %d\n", bad, step);
+        std::fclose(pf);
+        return 3;
+      }
+      ++frame;
+      writeFrame(pf, frame, step * dt, recs);
+    }
+    if (step % 1000 == 0 || step == steps) {
+      int bad = -1;
+      if (!allFinite(recs, bad)) {
+        std::fprintf(stderr, "non-finite particle %d at step %d\n", bad, step);
+        std::fclose(pf);
+        return 3;
+      }
+      std::printf("scenario=%s grid=%s step=%d/%d contacts=%zu\n",
+                  scenario.c_str(), grid.c_str(), step, steps,
+                  engine.getContactPairs().size());
+      std::fflush(stdout);
+    }
+  }
+  std::fclose(pf);
+  std::printf("wrote %d frames to %s\n", frame + 1, out.c_str());
+  return 0;
+}

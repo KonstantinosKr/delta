@@ -51,6 +51,18 @@ namespace delta {
 					Track
 				};
 
+				/* Broadphase grid used by the serial engine (thesis 6.3 morphologies).
+				 * GridBinned is the historical uniform-cell grid with a Verlet pair cache;
+				 * the other four mirror the AMReX --mode names. */
+				enum GridMode
+				{
+					GridBinned,
+					GridNoGrid,
+					GridRegular,
+					GridAdaptive,
+					GridReluctant
+				};
+
 				struct Simulation {
 					CollisionModel		modelScheme;
 					bool				overlapPreCheck;
@@ -65,6 +77,7 @@ namespace delta {
 					// default so a normal multi-step run resolves contacts; set false
 					// for kinematics-only passes.
 					bool				resolveContacts = true;
+					GridMode			gridMode = GridBinned;
 				};
 			}
 		} /* namespace data */
