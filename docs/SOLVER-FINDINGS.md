@@ -34,7 +34,7 @@ triangles of A.
 
 ## 1. The solvers, their geometry regimes, and the single-core story
 
-![Dense parallel stack geometry](../benchmarks/setup_dense_stack.png)
+![Dense parallel stack geometry](benchmarks/setup_dense_stack.png)
 
 
 ### 1.1 What each solver actually computes
@@ -364,3 +364,24 @@ One canonical name per solver across CLI, enum, benchmarks and docs:
 hybrid), `hybrid-batch` (duplicate,
 labelled as such in outputs), `convex`. Deprecated CLI aliases:
 `hybridbatches`, `penaltyboundaryaware`.
+
+---
+
+## 8. Results publication note (former RESULTS.md)
+
+No benchmark numbers are currently published. The earlier tables in this file
+were produced by experiment binaries and a `tools/verify.sh` that no longer
+exist; they were marked stale and removed rather than kept next to the current
+tree.
+
+Current reproducible baseline:
+
+- Serial build (`CMAKE_BUILD_TYPE=Release`, `DELTA_USE_AMREX=OFF`, OpenMP on):
+  **15/15 ctest pass** (historical; the current tree passes 18/18).
+- Benchmarks were intentionally not run in the development container. To
+  run `tools/bench/run_all.sh` on a dedicated benchmark machine and record
+  ms/step, candidate pairs, narrowphase fallback rates and wall time per
+  collision model/mode. The old `verify.sh`/`bench.py` harnesses were removed.
+- [HISTORY.md](HISTORY.md) keeps the historical OpenMP measurements and
+  other archived notes (they predate the Verlet broadphase cache and convex/BVH
+  additions).

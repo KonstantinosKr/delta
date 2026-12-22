@@ -597,4 +597,4 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
   Keep benchmarks off dev containers; run on a benchmark machine.
 
 See also `docs/SPEC.md` (contract), `docs/THESIS-MAPPING.md` (thesis coverage),
-`docs/PARALLEL-PLAN.md` (OpenMP baseline), `docs/ROADMAP.md` (open work).
+`docs/HISTORY.md` (historical OpenMP baseline), `docs/ROADMAP.md` (open work).

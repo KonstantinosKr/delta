@@ -53,11 +53,11 @@
 - 2026-11-15: OpenMP threading and `omp simd` vectorization added to serial
   narrowphase/particle loops; `parallel_test` enforces 1-vs-N bit-identical
   results and `parallel_bench` measures model/kernel scaling. See
-  `docs/PARALLEL-PLAN.md`.
+  `docs/HISTORY.md`.
 - 2026-11-14: AMReX backend integrated and default when AMReX is found —
   `delta --backend serial|amrex`, grid modes `nogrid`/`regular`/`adaptive`/
   `reluctant`, `--dt-source grid` chapter-7 controller, and vendored AMReX
-  bootstrap. See `docs/REPORT-amrex-backend.md` and
+  bootstrap. See `docs/HISTORY.md` and
   `docs/ARCHITECTURE.md`.
 - 2026-11-14: Project restructured into `src/{core,dim2,dim3}`, `apps/`,
   `tests/`, `tools/`, `docs/`; added `delta2d` and CMake build, removed

@@ -2,6 +2,7 @@
 """Maintain docs/VERSIONS.md: one versioned entry per commit on master.
 
 Run after committing to master to append only commits not already recorded.
+See docs/README.md § Versioning for the policy.
 Existing entries and their vNNNN IDs are preserved; new commits get the next
 sequential IDs. Version IDs are chronological by addition to master
 (oldest = v0001). Generated deterministically from git log.
