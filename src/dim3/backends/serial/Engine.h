@@ -93,6 +93,8 @@ class delta::core::Engine
 		int 		getBroadphaseRebuildCount();
 		/* GridHierarchy built by the last contact pass (null for binned). */
 		const delta::core::parallel::GridHierarchy* gridHierarchy() const;
+		/* Rebuild the hierarchy for the current particle positions (video grid snapshots). */
+		void refreshGridHierarchy();
 		/* Force the obstacle BVH to rebuild on the next contact pass. Required
 		 * after mutating the vertices of an obstacle mesh in place (moving or
 		 * resizing an obstacle through getParticleRecords()); obstacle count and
@@ -101,6 +103,17 @@ class delta::core::Engine
 
 		CollisionModel	_collisionModel;
 		
+		/* Accumulated wall-clock seconds per simulation section. */
+		struct SectionTimes
+		{
+			double broadphase = 0.0;
+			double narrowphase = 0.0;
+			double forces = 0.0;
+			double position = 0.0;
+			double state = 0.0;
+		};
+		const SectionTimes& sectionTimes() const { return _sectionTimes; }
+
 		/* Getter/Setters */
 		int 											getNumberOfCollisions();
 		std::vector<delta::core::data::ParticleRecord>& getParticleRecords();
@@ -120,6 +133,24 @@ class delta::core::Engine
 		void bruteForceCandidates(std::vector<std::pair<int,int> >& candidates);
 		int _gridMode;
 		std::unique_ptr<delta::core::parallel::GridHierarchy> _gridHierarchy;
+		SectionTimes _sectionTimes;
+
+		/* Verlet-style cache for GridHierarchy candidate pairs. Relative
+		 * positions to a reference free body are checked against skin/2; while
+		 * they stay inside the skin the hierarchy is not rebuilt and the cached
+		 * pairs are filtered against the current halo reach. */
+		struct GridCandidateCache
+		{
+			bool valid = false;
+			int particleCount = 0;
+			int obstacleCount = 0;
+			int referenceIndex = -1;
+			iREAL skin = 0.0;
+			std::vector<int> freeParticles;
+			std::vector<std::array<iREAL, 3> > buildOffsets;
+			std::vector<std::pair<int,int> > pairs;
+		};
+		GridCandidateCache _gridCandidateCache;
 		void evaluateCandidates(std::vector<std::pair<int,int> >& candidates);
 
 		/* Verlet-style broad-phase cache: pairs built with an extra skin around

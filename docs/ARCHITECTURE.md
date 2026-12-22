@@ -253,6 +253,15 @@ scenario remain. The app's default scenario loads `input/dim3/hopper.mbfcp` if p
 | `none` | none | no contacts |
 | `PenaltyStat`, `Hybrid*Stat`, `GJK` | legacy/unwired in serial switch; report unsupported | listed in `Meta.h` for reference software |
 
+### Hybrid kernel scratch and input prechecks
+
+`hybridImpl` reuses thread-local scratch buffers (`Scratch.aabbB` and
+`Scratch.perTriangle`) instead of allocating them per body pair; per-A-triangle
+compaction and the 4-iteration penalty block are unchanged, so contacts stay
+bit-identical to brute force. Whole-body mesh AABBs cached per pass and obstacle
+triangle filtering (via `ObstacleBvh`) reduce the pairs entering the triangle
+kernel.
+
 ### Hybrid duplicates (2026-12 benchmark finding)
 
 `hybridWithPerTriangleFallBack()` and `hybridWithPerBatchFallBack()` are the
@@ -377,7 +386,28 @@ filters cached pairs.
   slots (dynamic schedule grain 16 pairs), then serial replay through
   `addCollision()`. Each collision entry stores a lightweight partner snapshot
   (the force-relevant kinematics/material fields) instead of copying the whole
-  `ParticleRecord`.
+  `ParticleRecord`. Per-pass whole-body mesh AABBs are cached once
+  (`stepMeshBounds`); `hybrid` uses `aabbsSeparatedBeyond()` to skip separated
+  mesh pairs before triangle work.
+- **Adaptive/reluctant `gridCandidates` cache (2026-12-22)**: `GridBody.reach`
+  is `0.5*halo + 0.5*skin`, so GridHierarchy pair/node reach matches the
+  half-halo `haloOverlap` predicate. A `GridCandidateCache` stores free-free
+  pairs, particle/obstacle counts, skin and offsets relative to a reference free
+  body; while every relative offset moves at most `skin/2`, the hierarchy is not
+  rebuilt and cached pairs are filtered by current halo reach. Obstacles remain
+  outside the hierarchy and are paired each step with an obstacle-AABB + halo
+  cull. `refreshGridHierarchy()` rebuilds the retained hierarchy for video grid
+  snapshots without invalidating cached pairs.
+- **Obstacle BVH**: `ensureObstacleBvh()` is called whenever any obstacle mesh
+  exists, independent of the collision model. `ObstacleBvh` wraps one `TriBvh`
+  over all obstacle meshes' concatenated triangles plus per-triangle
+  `(meshId, localTriangle)` maps; `Sphere`/`Convex` sphere-mesh use it through
+  `sphereMeshContacts()`, and `hybrid` uses it for sphere-mesh and mesh-obstacle
+  triangle filtering (`filterObstacleTriangles()` preserves ascending triangle
+  order and skips the hybrid call when no obstacle triangles overlap).
+- **Section profiling**: `Engine::sectionTimes()` accumulates wall seconds for
+  broadphase, narrowphase, forces, position update and state; the scenario runner
+  prints a `sections:` line and `granulate_scenarios --no-dump` benchmarks use it.
 
 ### AMReX backend
 
@@ -457,6 +487,9 @@ Dynamics (`dynamics.cpp`):
   (column-major; degenerate columns reset to identity). `properties.cpp`
   computes kinetic energy `0.5·m·v²` and full-tensor rotational energy
   `0.5 ωᵀIω`.
+- Analytic spheres with no mesh vertices and zero angular velocity skip the
+  rotation-matrix update and vertex loop in `updatePosition()`; mesh granulates
+  still update orientation and vertices.
 - AABB walls in `Engine::updatePosition()`:
   - clamp position to `[lo+rr, hi−rr]`, clamp `rr <= 0.5·(hi−lo)`, skip obstacles;
   - per-axis rest speed `max(1e-3, 2·|gravity[axis]|·dt)`: slower/holding
@@ -585,6 +618,9 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
    fresh reads in `unique_ptr` until handed to `Object`.
 9. **Cache invalidation**: `Engine::getParticleRecords()` returns mutable
    records; after editing obstacle vertices call `invalidateObstacleBvh()`.
+   The adaptive `GridCandidateCache` rebuilds on particle/free-list or obstacle
+   count changes and relative-reference motion beyond `skin/2`; external flag
+   or halo edits outside those checks require recreating the engine.
    Convex cache detects geometry hashes/pose changes but not all external
    metadata changes.
 10. **TBB/ISPC removed**: OpenMP + scalar fallback are the only shared-memory

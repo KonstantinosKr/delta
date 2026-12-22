@@ -234,6 +234,7 @@ bool allFinite(std::vector<delta::core::data::ParticleRecord>& recs, int& bad) {
 
 void writeGridFrame(std::FILE* gf, int frame, delta::core::Engine& engine) {
   if (!gf) return;
+  engine.refreshGridHierarchy();
   const delta::core::parallel::GridHierarchy* h = engine.gridHierarchy();
   if (!h) return;
   const std::vector<delta::core::parallel::GridHierarchy::OccupiedCell> cells =
@@ -243,6 +244,12 @@ void writeGridFrame(std::FILE* gf, int frame, delta::core::Engine& engine) {
                  cells[i].center[0], cells[i].center[1], cells[i].center[2],
                  cells[i].edge);
   }
+}
+
+inline double nowSec()
+{
+  return std::chrono::duration<double>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 void usage(const char* prog) {
@@ -295,6 +302,7 @@ int main(int argc, char** argv) {
     if (steps < 0) steps = 6000;
   }
 
+  const double tSetup0 = nowSec();
   delta::core::ContactParams cp;
   cp.spring = spring;
   cp.dashpot = 0.5;
@@ -404,6 +412,7 @@ int main(int argc, char** argv) {
     frameEvery = std::max(1, steps / (hopperVideo ? 496 : 120));
   }
 
+  const double tSetup1 = nowSec();
   delta::core::data::Meta::Simulation meta;
   meta.plotScheme = delta::core::data::Meta::Plot::Never;
   meta.modelScheme = delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs;
@@ -418,7 +427,9 @@ int main(int argc, char** argv) {
   else if (grid == "reluctant") meta.gridMode = delta::core::data::Meta::GridReluctant;
   else meta.gridMode = delta::core::data::Meta::GridNoGrid;
 
+  const double tEngine0 = nowSec();
   delta::core::Engine engine(bodies, boundary, meta);
+  const double tEngine1 = nowSec();
   std::vector<delta::core::data::ParticleRecord>& recs = engine.getParticleRecords();
 
   std::FILE* pf = nullptr;
@@ -480,6 +491,11 @@ int main(int argc, char** argv) {
   std::printf("runtime: scenario=%s grid=%s particles=%zu steps=%d total=%.3fs ms_per_step=%.3f\n",
               scenario.c_str(), grid.c_str(), recs.size(), steps, totalSec,
               1000.0 * totalSec / (steps > 0 ? steps : 1));
+  const delta::core::Engine::SectionTimes& st = engine.sectionTimes();
+  std::printf("sections: scenario=%s grid=%s setup_s=%.6f engine_s=%.6f broadphase_s=%.6f narrowphase_s=%.6f forces_s=%.6f position_s=%.6f state_s=%.6f sim_total_s=%.6f\n",
+              scenario.c_str(), grid.c_str(), tSetup1 - tSetup0, tEngine1 - tEngine0,
+              st.broadphase, st.narrowphase, st.forces, st.position, st.state,
+              totalSec);
   if (!noDump) std::printf("wrote %d frames to %s\n", frame + 1, out.c_str());
   return 0;
 }

@@ -64,7 +64,11 @@ Outputs:
 - `output/` and `*.mp4` are git-ignored
 
 Runner flags: `--scenario`, `--grid`, `--out`, `--steps N`, `--frame-every N`,
-`--dt S`, `--spring K`. Defaults for the videos: `dt=2e-5`,
+`--dt S`, `--spring K`, `--friction MU`, `--no-dump`. The runner prints
+`runtime:` and a `sections:` line (setup, engine build, broadphase, narrowphase,
+forces, position, state); `plot_hopper_sections.py` renders the hopper section
+charts from `docs/benchmarks/hopper_sections.csv`, and `plot_improvements.py`
+renders the improvement explainer visuals. Defaults for the videos: `dt=2e-5`,
 `spring=1e4`, `dashpot=0.5`, `friction=0.5` (per-scenario overrides above;
 `spring=2e5` was too stiff for explicit-Euler piles).
 

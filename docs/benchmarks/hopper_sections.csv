@@ -1,0 +1,15 @@
+scenario,section,seconds,total_seconds
+hopper_sph10000,Setup + engine build,0.021977,34.814437
+hopper_sph10000,Broadphase (grid + candidates),14.956643,34.814437
+hopper_sph10000,Narrowphase (contact kernels),15.479176,34.814437
+hopper_sph10000,Forces,1.708377,34.814437
+hopper_sph10000,Position / rotation update,2.537770,34.814437
+hopper_sph10000,State / logging,0.104237,34.814437
+hopper_sph10000,Loop overhead,0.006257,34.814437
+hopper_gran1000,Setup + engine build,0.026514,60.082138
+hopper_gran1000,Broadphase (grid + candidates),2.200636,60.082138
+hopper_gran1000,Narrowphase (contact kernels),51.852541,60.082138
+hopper_gran1000,Forces,2.512452,60.082138
+hopper_gran1000,Position / rotation update,3.376303,60.082138
+hopper_gran1000,State / logging,0.107964,60.082138
+hopper_gran1000,Loop overhead,0.005728,60.082138

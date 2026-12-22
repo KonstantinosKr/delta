@@ -39,8 +39,15 @@ static int 		_numberOfBatchFails;
 static int 		_batchSize;
 static iREAL		_batchError;
 
+/* Sound AABB precheck for hybrid's fallback: if the triangle bounding boxes
+ * are farther apart than the contact margin, no point of the two triangles can
+ * be within the margin, so bfSolver would emit nothing and is skipped. */
+struct AABB { iREAL mn[3], mx[3]; };
+
 /* Reused per-thread scratch for the outer-triangle loops; see penalty.cpp. */
 struct Scratch {
+  std::vector<AABB> aabbB;
+  std::vector<std::vector<delta::contact::contactpoint> > perTriangle;
   std::vector<iREAL> xPA, yPA, zPA, xPB, yPB, zPB, d;
   std::unique_ptr<bool[]> failed;
   int failedCapacity = 0;
@@ -94,11 +101,6 @@ struct Scratch {
   }
 };
 thread_local Scratch threadScratch;
-
-/* Sound AABB precheck for hybrid's fallback: if the triangle bounding boxes
- * are farther apart than the contact margin, no point of the two triangles can
- * be within the margin, so bfSolver would emit nothing and is skipped. */
-struct AABB { iREAL mn[3], mx[3]; };
 
 inline void triAABB(const iREAL* x, const iREAL* y, const iREAL* z, AABB& b) {
   b.mn[0] = std::min(x[0], std::min(x[1], x[2]));
@@ -185,7 +187,8 @@ std::vector<contactpoint> hybridImpl(
   int numberOfTrianglesA = numberOfPointsOfGeometryA * 3;
   int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
 
-  std::vector<AABB> aabbB(numberOfTrianglesB / 3);
+  std::vector<AABB>& aabbB = threadScratch.aabbB;
+  aabbB.resize(numberOfTrianglesB / 3);
   for (int t = 0; t < numberOfTrianglesB / 3; ++t)
     triAABB(xCoordinatesOfPointsOfGeometryB + 3*t,
             yCoordinatesOfPointsOfGeometryB + 3*t,
@@ -195,7 +198,9 @@ std::vector<contactpoint> hybridImpl(
    * triangle counts). Each iA writes only its own slot, so the loop needs no
    * lock and the sweep at the end keeps the order of the serial run - which
    * is what fixes the floating-point accumulation order downstream. */
-  std::vector<std::vector<contactpoint>> perTriangle(numberOfTrianglesA / 3);
+  std::vector<std::vector<contactpoint> >& perTriangle = threadScratch.perTriangle;
+  perTriangle.resize(numberOfTrianglesA / 3);
+  for (std::size_t t = 0; t < perTriangle.size(); ++t) perTriangle[t].clear();
 
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)

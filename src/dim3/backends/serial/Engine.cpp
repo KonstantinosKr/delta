@@ -32,6 +32,7 @@
 #include "dim3/backends/amrex/GridHierarchy.h"
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -85,6 +86,12 @@ inline size_t hashCell(const std::array<int,3>& cell)
  * nested inside it (the detection kernels keep their own pragmas) would fork
  * again and oversubscribe. One active level makes those inner regions run with
  * a single thread. */
+inline double nowSeconds()
+{
+  return std::chrono::duration<double>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 void limitActiveLevelsToDriverLevel()
 {
 #if DELTA_OMP
@@ -578,14 +585,24 @@ delta::core::Engine::gridHierarchy() const
 void delta::core::Engine::iterate()
 {
   delta::core::Engine::plot("../output/");
+  double t0 = nowSeconds();
   if(_resolveContacts)
   {
 	delta::core::Engine::contactDetection();
+  }
+  double tMid = nowSeconds();
+  if(_resolveContacts)
+  {
 	delta::core::Engine::deriveForces();
   }
+  double t1 = nowSeconds();
   delta::core::Engine::updatePosition();
-	
+  double t2 = nowSeconds();
   _state.update();
+  double t3 = nowSeconds();
+  _sectionTimes.forces += t1 - tMid;
+  _sectionTimes.position += t2 - t1;
+  _sectionTimes.state += t3 - t2;
 }
 
 namespace {
@@ -926,6 +943,20 @@ void delta::core::Engine::evaluateCandidates(
   const unsigned numberOfCandidates = candidates.size();
   std::vector<ResolvedPair> resolved(numberOfCandidates);
 
+  /* Cache whole-body mesh AABBs once per pass for whole-body separation skips. */
+  const int totalParticles = _data.getNumberOfParticles();
+  std::vector<delta::contact::detection::BvhAabb> stepMeshBounds(totalParticles);
+  std::vector<unsigned char> stepMeshBoundsValid(totalParticles, 0);
+  for (int i = 0; i < totalParticles; ++i)
+  {
+    delta::core::data::ParticleRecord& p = _data.getParticle(i);
+    if (p.getIsMesh() && p.getNumberOfTriangles() > 0)
+    {
+      stepMeshBounds[i] = meshBounds(p);
+      stepMeshBoundsValid[i] = 1;
+    }
+  }
+
   /* Obstacle BVH depends only on obstacle meshes existing, not on the solver;
    * every model can then query it lazily for candidate obstacle triangles. */
   {
@@ -1121,9 +1152,17 @@ void delta::core::Engine::evaluateCandidates(
 			{
 				const bool aMesh = particleA.getIsMesh() && particleA.getNumberOfTriangles() > 0;
 				const bool bMesh = particleB.getIsMesh() && particleB.getNumberOfTriangles() > 0;
+				const iREAL epsTotal = particleA.getEpsilon() + particleB.getEpsilon();
 				if (aMesh && bMesh)
 				{
-					const iREAL epsTotal = particleA.getEpsilon() + particleB.getEpsilon();
+					bool wholeSeparated = false;
+					if (stepMeshBoundsValid[indexA] && stepMeshBoundsValid[indexB])
+					{
+						wholeSeparated = aabbsSeparatedBeyond(
+							stepMeshBounds[indexA], stepMeshBounds[indexB], epsTotal);
+					}
+					if (!wholeSeparated)
+					{
 					const int aMeshId =
 						(particleA.getIsObstacle() && (int)_obstacleMeshOfParticle.size() > indexA)
 						? _obstacleMeshOfParticle[indexA] : -1;
@@ -1164,6 +1203,7 @@ void delta::core::Engine::evaluateCandidates(
 							particleB.getEpsilon(),
 							particleB.getIsFriction(),
 							particleB.getGlobalParticleID());
+					}
 					}
 				}
 				else if (aMesh && !bMesh)
@@ -1785,6 +1825,7 @@ void delta::core::Engine::bruteForceCandidates(
 /* Uniform-cell broad phase (see binnedCandidates). */
 void delta::core::Engine::contactDetection()
 {
+  const double t0 = nowSeconds();
   std::vector<std::pair<int,int> > candidates;
   if (_gridMode == (int)delta::core::data::Meta::GridRegular ||
       _gridMode == (int)delta::core::data::Meta::GridAdaptive ||
@@ -1798,7 +1839,11 @@ void delta::core::Engine::contactDetection()
      * thesis name for the original uniform tiling that the AMReX --mode uses. */
     binnedCandidates(candidates);
   }
+  const double t1 = nowSeconds();
   evaluateCandidates(candidates);
+  const double t2 = nowSeconds();
+  _sectionTimes.broadphase += t1 - t0;
+  _sectionTimes.narrowphase += t2 - t1;
 }
 
 /* Candidate pairs for the GridHierarchy morphologies (Regular/Adaptive/
@@ -1813,78 +1858,131 @@ void delta::core::Engine::gridCandidates(
   const int n = _data.getNumberOfParticles();
   std::vector<int> freeParticles;
   std::vector<int> obstacleParticles;
-  std::vector<delta::core::parallel::GridBody> bodies;
-  iREAL maxReach = 0.0;
+  iREAL haloSum = 0.0;
   for (int i = 0; i < n; ++i)
   {
     delta::core::data::ParticleRecord& p = _data.getParticle(i);
     if (p.getIsObstacle()) { obstacleParticles.push_back(i); continue; }
     freeParticles.push_back(i);
-    delta::core::parallel::GridBody b;
-    b.pos = p._centre;
-    b.vel = p._linearVelocity;
-    b.diameter = p.getDiameter();
-    b.reach = p.getHaloDiameter();
-    if (b.reach > maxReach) { maxReach = b.reach; }
-    bodies.push_back(b);
+    haloSum += p.getHaloDiameter();
   }
 
-  std::array<iREAL, 3> lo, hi;
-  bool validBounds = true;
-  for (int d = 0; d < 3; ++d)
+  GridCandidateCache& cache = _gridCandidateCache;
+  const int freeCount = static_cast<int>(freeParticles.size());
+  const int obstacleCount = static_cast<int>(obstacleParticles.size());
+  bool rebuild = !cache.valid || cache.particleCount != n ||
+                 cache.obstacleCount != obstacleCount ||
+                 cache.freeParticles != freeParticles;
+  if (!rebuild && freeCount > 0)
   {
-    lo[d] = _boundary[d];
-    hi[d] = _boundary[3 + d];
-    if (!(hi[d] > lo[d])) { validBounds = false; }
-  }
-  if (!validBounds)
-  {
-    for (int d = 0; d < 3; ++d) { lo[d] = 1e30; hi[d] = -1e30; }
-    for (int i = 0; i < n; ++i)
+    const iREAL halfSkin = 0.5 * cache.skin;
+    const iREAL limit2 = halfSkin * halfSkin;
+    const int ref = cache.referenceIndex;
+    const std::array<iREAL, 3>& refPos = _data.getParticle(ref)._centre;
+    for (int k = 0; k < freeCount; ++k)
     {
-      delta::core::data::ParticleRecord& p = _data.getParticle(i);
+      const std::array<iREAL, 3>& pos = _data.getParticle(freeParticles[k])._centre;
+      const iREAL ex = (pos[0] - refPos[0]) - cache.buildOffsets[k][0];
+      const iREAL ey = (pos[1] - refPos[1]) - cache.buildOffsets[k][1];
+      const iREAL ez = (pos[2] - refPos[2]) - cache.buildOffsets[k][2];
+      if (ex*ex + ey*ey + ez*ez > limit2) { rebuild = true; break; }
+    }
+  }
+
+  if (rebuild)
+  {
+    cache.valid = true;
+    cache.particleCount = n;
+    cache.obstacleCount = obstacleCount;
+    cache.freeParticles = freeParticles;
+    cache.pairs.clear();
+    cache.skin = (freeCount > 0) ? 0.25 * (haloSum / static_cast<iREAL>(freeCount)) : 0.0;
+    if (!(cache.skin >= 0.0) || !std::isfinite(cache.skin)) { cache.skin = 0.0; }
+    cache.referenceIndex = (freeCount > 0) ? freeParticles[0] : -1;
+    cache.buildOffsets.resize(freeCount);
+
+    if (freeCount > 0)
+    {
+      const int ref = cache.referenceIndex;
+      const std::array<iREAL, 3>& refPos = _data.getParticle(ref)._centre;
+      std::vector<delta::core::parallel::GridBody> bodies;
+      bodies.reserve(freeCount);
+      iREAL maxReach = 0.0;
+      for (int k = 0; k < freeCount; ++k)
+      {
+        const int idx = freeParticles[k];
+        delta::core::data::ParticleRecord& p = _data.getParticle(idx);
+        delta::core::parallel::GridBody b;
+        b.pos = p._centre;
+        b.vel = p._linearVelocity;
+        b.diameter = p.getDiameter();
+        b.reach = 0.5 * p.getHaloDiameter() + 0.5 * cache.skin;
+        if (b.reach > maxReach) { maxReach = b.reach; }
+        bodies.push_back(b);
+        for (int d = 0; d < 3; ++d)
+          cache.buildOffsets[k][d] = p._centre[d] - refPos[d];
+      }
+
+      std::array<iREAL, 3> lo, hi;
+      bool validBounds = true;
       for (int d = 0; d < 3; ++d)
       {
-        lo[d] = std::min(lo[d], p._centre[d] - p.getRad());
-        hi[d] = std::max(hi[d], p._centre[d] + p.getRad());
+        lo[d] = _boundary[d];
+        hi[d] = _boundary[3 + d];
+        if (!(hi[d] > lo[d])) { validBounds = false; }
       }
-    }
-  }
-
-  delta::core::parallel::GridParams params;
-  if (_gridMode == (int)delta::core::data::Meta::GridRegular)
-    params.mode = delta::core::parallel::HierarchyMode::Regular;
-  else if (_gridMode == (int)delta::core::data::Meta::GridReluctant)
-    params.mode = delta::core::parallel::HierarchyMode::Reluctant;
-  else
-    params.mode = delta::core::parallel::HierarchyMode::Adaptive;
-
-  if (!_gridHierarchy) {
-    _gridHierarchy.reset(new delta::core::parallel::GridHierarchy(params));
-  }
-
-  if (!bodies.empty())
-  {
-    _gridHierarchy->build(bodies, lo, hi, 2.0 * maxReach);
-    const std::vector<std::pair<int,int> >& hp = _gridHierarchy->candidatePairs();
-    for (std::size_t k = 0; k < hp.size(); ++k)
-    {
-      const int ia = freeParticles[hp[k].first];
-      const int ib = freeParticles[hp[k].second];
-      if (haloOverlap(_data.getParticle(ia), _data.getParticle(ib), 0.0))
+      if (!validBounds)
       {
-        candidates.push_back(std::pair<int,int>(std::min(ia, ib), std::max(ia, ib)));
+        for (int d = 0; d < 3; ++d) { lo[d] = 1e30; hi[d] = -1e30; }
+        for (int k = 0; k < freeCount; ++k)
+        {
+          delta::core::data::ParticleRecord& p = _data.getParticle(freeParticles[k]);
+          for (int d = 0; d < 3; ++d)
+          {
+            lo[d] = std::min(lo[d], p._centre[d] - p.getRad());
+            hi[d] = std::max(hi[d], p._centre[d] + p.getRad());
+          }
+        }
       }
+
+      delta::core::parallel::GridParams params;
+      if (_gridMode == (int)delta::core::data::Meta::GridRegular)
+        params.mode = delta::core::parallel::HierarchyMode::Regular;
+      else if (_gridMode == (int)delta::core::data::Meta::GridReluctant)
+        params.mode = delta::core::parallel::HierarchyMode::Reluctant;
+      else
+        params.mode = delta::core::parallel::HierarchyMode::Adaptive;
+      if (!_gridHierarchy) {
+        _gridHierarchy.reset(new delta::core::parallel::GridHierarchy(params));
+      }
+
+      _gridHierarchy->build(bodies, lo, hi, 2.0 * maxReach);
+      const std::vector<std::pair<int,int> >& hp = _gridHierarchy->candidatePairs();
+      cache.pairs.reserve(hp.size());
+      for (std::size_t k = 0; k < hp.size(); ++k)
+        cache.pairs.push_back(std::pair<int,int>(freeParticles[hp[k].first],
+                                                freeParticles[hp[k].second]));
     }
+  }
+
+  const std::size_t m = cache.pairs.size();
+  if (m > 0)
+  {
+    std::vector<unsigned char> keep(m, 0);
+    DELTA_OMP_PARALLEL_FOR_IF(m >= delta::core::parallel::kForkJoinGrain)
+    for (std::size_t p = 0; p < m; ++p)
+    {
+      keep[p] = haloOverlap(_data.getParticle(cache.pairs[p].first),
+                            _data.getParticle(cache.pairs[p].second), 0.0) ? 1 : 0;
+    }
+    for (std::size_t p = 0; p < m; ++p)
+      if (keep[p]) { candidates.push_back(cache.pairs[p]); }
   }
 
   for (std::size_t oi = 0; oi < obstacleParticles.size(); ++oi)
   {
     const int obstacleIndex = obstacleParticles[oi];
     delta::core::data::ParticleRecord& obstacle = _data.getParticle(obstacleIndex);
-    /* Mesh obstacles: cull by the actual obstacle AABB expanded by the free
-     * body's conservative reach. The old halo-sphere predicate used the whole
-     * mesh diameter, so a floor/hopper matched every free particle every step. */
     bool hasAabb = obstacle.getIsMesh() && obstacle.getNumberOfTriangles() > 0 &&
                    !obstacle._xCoordinates.empty();
     iREAL blo[3] = {0, 0, 0}, bhi[3] = {0, 0, 0};
@@ -1918,13 +2016,64 @@ void delta::core::Engine::gridCandidates(
         if (dx*dx + dy*dy + dz*dz > reach*reach) continue;
       }
       if (haloOverlap(obstacle, freeBody, 0.0))
-      {
         candidates.push_back(std::pair<int,int>(obstacleIndex, j));
+    }
+  }
+  std::sort(candidates.begin(), candidates.end());
+}
+
+void delta::core::Engine::refreshGridHierarchy()
+{
+  const int n = _data.getNumberOfParticles();
+  std::vector<int> freeParticles;
+  for (int i = 0; i < n; ++i)
+  {
+    delta::core::data::ParticleRecord& p = _data.getParticle(i);
+    if (!p.getIsObstacle()) freeParticles.push_back(i);
+  }
+  if (freeParticles.empty()) return;
+  std::vector<delta::core::parallel::GridBody> bodies;
+  bodies.reserve(freeParticles.size());
+  iREAL maxReach = 0.0;
+  std::array<iREAL, 3> lo, hi;
+  bool validBounds = true;
+  for (int d = 0; d < 3; ++d)
+  {
+    lo[d] = _boundary[d];
+    hi[d] = _boundary[3 + d];
+    if (!(hi[d] > lo[d])) { validBounds = false; }
+  }
+  if (!validBounds)
+    for (int d = 0; d < 3; ++d) { lo[d] = 1e30; hi[d] = -1e30; }
+  for (std::size_t k = 0; k < freeParticles.size(); ++k)
+  {
+    delta::core::data::ParticleRecord& p = _data.getParticle(freeParticles[k]);
+    delta::core::parallel::GridBody b;
+    b.pos = p._centre;
+    b.vel = p._linearVelocity;
+    b.diameter = p.getDiameter();
+    b.reach = 0.5 * p.getHaloDiameter();
+    if (b.reach > maxReach) { maxReach = b.reach; }
+    bodies.push_back(b);
+    if (!validBounds)
+    {
+      for (int d = 0; d < 3; ++d)
+      {
+        lo[d] = std::min(lo[d], p._centre[d] - p.getRad());
+        hi[d] = std::max(hi[d], p._centre[d] + p.getRad());
       }
     }
   }
-
-  std::sort(candidates.begin(), candidates.end());
+  delta::core::parallel::GridParams params;
+  if (_gridMode == (int)delta::core::data::Meta::GridRegular)
+    params.mode = delta::core::parallel::HierarchyMode::Regular;
+  else if (_gridMode == (int)delta::core::data::Meta::GridReluctant)
+    params.mode = delta::core::parallel::HierarchyMode::Reluctant;
+  else
+    params.mode = delta::core::parallel::HierarchyMode::Adaptive;
+  if (!_gridHierarchy)
+    _gridHierarchy.reset(new delta::core::parallel::GridHierarchy(params));
+  _gridHierarchy->build(bodies, lo, hi, 2.0 * maxReach);
 }
 
 /* Reference all-pairs broad phase. */
@@ -2155,34 +2304,38 @@ void delta::core::Engine::updatePosition()
 		  }
 		}
 
-		delta::dynamics::updateRotationMatrix(
-			particle._angularVelocity.data(),
-			particle._refAngularVelocity.data(),
-			particle._orientation.data(), 
-			_state.getStepSize()
-		);
-
-		// Hoisted so the OpenMP loop condition is loop-invariant.
 		const int numberOfVertices = particle.getNumberOfTriangles()*3;
-		#if DELTA_OMP
-		// A region per particle only pays for itself on meshes: forking one for the
-		// empty vertex loop of every sphere cost 350 ms/step on the hopper, more
-		// than the whole rest of the step.
-		#pragma omp parallel for if(numberOfVertices > 1024)
-		#endif
-		for(int j=0; j<numberOfVertices; j++)
+		const bool hasAngular = particle._refAngularVelocity[0] != 0.0 ||
+		                        particle._refAngularVelocity[1] != 0.0 ||
+		                        particle._refAngularVelocity[2] != 0.0;
+		if (numberOfVertices > 0 || hasAngular)
 		{
-			delta::dynamics::updateVertices(
-				&particle._xCoordinates.data()[j],
-				&particle._yCoordinates.data()[j],
-				&particle._zCoordinates.data()[j],
-				&particle._refxCoordinates.data()[j],
-				&particle._refyCoordinates.data()[j],
-				&particle._refzCoordinates.data()[j],
-				particle._orientation.data(),
-				particle._centreOfMass.data(),
-				particle._refCentreOfMass.data()
+			delta::dynamics::updateRotationMatrix(
+				particle._angularVelocity.data(),
+				particle._refAngularVelocity.data(),
+				particle._orientation.data(), 
+				_state.getStepSize()
 			);
+		}
+		if (numberOfVertices > 0)
+		{
+			#if DELTA_OMP
+			#pragma omp parallel for if(numberOfVertices > 1024)
+			#endif
+			for(int j=0; j<numberOfVertices; j++)
+			{
+				delta::dynamics::updateVertices(
+					&particle._xCoordinates.data()[j],
+					&particle._yCoordinates.data()[j],
+					&particle._zCoordinates.data()[j],
+					&particle._refxCoordinates.data()[j],
+					&particle._refyCoordinates.data()[j],
+					&particle._refzCoordinates.data()[j],
+					particle._orientation.data(),
+					particle._centreOfMass.data(),
+					particle._refCentreOfMass.data()
+				);
+			}
 		}
   }
 }

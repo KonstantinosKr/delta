@@ -2,7 +2,13 @@
 
 ## Major updates
 
-- 2026-12-22: Hopper video refresh — smaller compact hopper mouths, tighter
+- 2026-12-22: Hopper benchmark speedups — adaptive grid shortlist cache,
+  half-halo reach fix, solver-independent ObstacleBvh filtering, hybrid
+  scratch/whole-body prechecks and skipped sphere updates. `hopper_sph10000`
+  total 219.4 s → 34.8 s (6.3×), `hopper_gran1000` 85.9 s → 60.1 s (1.4×).
+  See the "Hopper benchmark improvements" section below and
+  `docs/benchmarks/improvement_*.png`.
+Hopper video refresh — smaller compact hopper mouths, tighter
   zoom framing, domain floor boundary clamped at y=0 so the pile rests on the
   floor, and ~4× longer videos (~500 frames, ~33 s). Re-rendered all adaptive
   scenarios including `hopper_sph10000.mp4` and `hopper_gran1000.mp4`. See
@@ -240,6 +246,96 @@ The hopper benchmark runs are `hopper_sph10000` and `hopper_gran1000`; legacy
 outputs remain git-ignored under `output/`.
 
 See `tools/scenarios/README.md` for the runner flags and renderer details.
+
+### Hopper benchmark improvements — before/after
+
+Speed benchmark of the two hopper setups (`hopper_sph10000`: 10 000 spheres,
+3 600 steps, `dt=2e-4`; `hopper_gran1000`: 1 000 granulates, 6 000 steps,
+`dt=1e-4`, `spring=2e3`), both adaptive grid, 12 threads, `--no-dump`. The
+runner now prints per-section timings
+
+```sh
+OMP_NUM_THREADS=12 builds/build_main/granulate_scenarios \
+  --scenario hopper_sph10000 --grid adaptive --out /tmp/bench --no-dump
+OMP_NUM_THREADS=12 builds/build_main/granulate_scenarios \
+  --scenario hopper_gran1000 --grid adaptive --out /tmp/bench --no-dump
+# look for the "sections:" line; then regenerate charts:
+python3 tools/scenarios/plot_hopper_sections.py
+python3 tools/scenarios/plot_improvements.py
+```
+
+`hopper_sph10000` total wall time **219.4 s → 34.8 s (6.3×)**;
+`hopper_gran1000` **85.9 s → 60.1 s (1.4×)**.
+
+![Before/after hopper wall time](docs/benchmarks/improvement_speedup.png)
+
+Section breakdown after the improvements (also see the full bar charts):
+
+![Hopper section times — 10k spheres](docs/benchmarks/hopper_sections_hopper_sph10000.png)
+![Hopper section times — 1k granulates](docs/benchmarks/hopper_sections_hopper_gran1000.png)
+
+#### 1. Adaptive grid shortlist cache (biggest win)
+
+![Broadphase cache visual](docs/benchmarks/improvement_broadphase_cache.png)
+
+**Simple terms.** The adaptive grid used to rebuild a fresh map of cells and
+neighbours for every body on every step — even while all grains were simply
+falling together. Now it keeps a *shortlist* of neighbour pairs with a small
+safety margin (`skin`). While the grains move together (relative motion stays
+within `skin/2`), the shortlist is reused and only filtered against the current
+contact reach. The grid is rebuilt only when the shortlist expires. Also fixed
+the grid reach to half-halo (the old value was 2× too wide).
+
+```sh
+# profiled command; compare broadphase_s in the "sections:" output
+OMP_NUM_THREADS=12 builds/build_main/granulate_scenarios \
+  --scenario hopper_sph10000 --grid adaptive --out /tmp/bench --no-dump
+```
+
+Broadphase: 190.0 s → 15.0 s (spheres), 25.9 s → 2.2 s (granulates).
+
+#### 2. Mesh narrowphase: whole-body precheck, scratch reuse, obstacle BVH
+
+![Hybrid/obstacle narrowphase visual](docs/benchmarks/improvement_hybrid_scratch.png)
+
+**Simple terms.** Before comparing hundreds of small triangles, the engine now
+checks the whole-grain bounding boxes first and skips obviously distant pairs.
+It reuses per-thread work arrays instead of allocating fresh `vector`s for every
+body pair. Obstacle meshes (floor + hopper) are in one flat triangle list and one
+`TriBvh` (`ObstacleBvh`); a grain’s AABB query returns only nearby obstacle
+triangles for any solver — including `hybrid`. Contact order stays
+bit-identical.
+
+Granulate narrowphase: 53.5 s → 51.9 s; obstacle filtering now runs for hybrid
+too.
+
+#### 3. Skip pointless analytic-sphere updates
+
+![Sphere update visual](docs/benchmarks/improvement_sphere_update.png)
+
+**Simple terms.** A sphere is not a mesh — it has no triangles/vertices. The
+integrator no longer rotates an identity matrix or runs an empty vertex loop for
+10 000 spheres each step; mesh granulates still update orientation/vertices as
+before.
+
+Sphere position/rotation section: 12.0 s → 2.5 s (4.7×); total sphere run
+219.4 s → 34.8 s.
+
+#### 4. One `ObstacleBvh` independent of the solver
+
+![Obstacle BVH visual](docs/benchmarks/improvement_obstacle_bvh.png)
+
+**Simple terms.** `ObstacleBvh` is a library index for all wall/floor triangles:
+it is now built whenever obstacle meshes exist, not only for `Sphere`/`Convex`.
+Its single `TriBvh` tree stores triangles from all obstacle meshes; a query by a
+grain’s expanded AABB returns the obstacle triangle ids near that grain, and the
+mesh-id map says which obstacle they came from.
+
+```sh
+# already active by default for adaptive hybrid hopper runs
+OMP_NUM_THREADS=12 builds/build_main/granulate_scenarios \
+  --scenario hopper_gran1000 --grid adaptive --out /tmp/bench --no-dump
+```
 
 ### December 2026 campaign — how to read the numbers
 
