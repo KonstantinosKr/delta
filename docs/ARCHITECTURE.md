@@ -521,7 +521,7 @@ Tools:
   were removed.
 - `tools/scenarios/run_all.sh` + `granulate_scenarios`: five triangulated
   granulate scenarios (floor/hopper, 1/100 particles, two-body diagonal) run
-  over adaptive/reluctant grids with the hybrid solver, dumping CSV frames and
+  over the adaptive grid with the hybrid solver, dumping CSV frames and
   `grid.csv` cell snapshots (`GridHierarchy::occupiedCells()`) that
   `tools/scenarios/render_scenarios.py` encodes to mp4 with the refinement
   cells drawn per frame.

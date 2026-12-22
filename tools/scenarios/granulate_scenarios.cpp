@@ -2,7 +2,7 @@
  * triangle solver, and dump per-frame CSVs for tools/scenarios/render_scenarios.py.
  *
  * Usage:
- *   granulate_scenarios --scenario <floor100|hopper100|floor1|hopper1|diagonal2>
+ *   granulate_scenarios --scenario <floor100|hopper100|hopper1|floor1|diagonal2|hopper_sph10000|hopper_gran1000>
  *                       --grid <nogrid|regular|adaptive|reluctant>
  *                       --out <dir> [--steps N] [--frame-every N]
  */
@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -77,6 +78,17 @@ Object makeGranulate(Shapes& keep, int id, iREAL radius,
   Object o("granulate", id, m, centre, material,
            false, true, true, kEps,
            {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+  return o;
+}
+
+Object makeSphere(int id, iREAL radius, std::array<iREAL, 3> centre) {
+  Object o("sphere", radius, id, centre,
+           delta::geometry::material::MaterialType::WOOD,
+           false, true, true, kEps,
+           {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+  const iREAL density = 20000.0;
+  o.setMass(density * (4.0 / 3.0) * 3.14159265358979323846 *
+            radius * radius * radius);
   return o;
 }
 
@@ -223,21 +235,23 @@ void writeGridFrame(std::FILE* gf, int frame, delta::core::Engine& engine) {
 
 void usage(const char* prog) {
   std::fprintf(stderr,
-      "usage: %s --scenario <floor100|hopper100|floor1|hopper1|diagonal2>\n"
-      "       --grid <nogrid|regular|adaptive|reluctant> --out <dir>\n"
-      "       [--steps N] [--frame-every N]\n", prog);
+      "usage: %s --scenario <floor100|hopper100|hopper1|floor1|diagonal2|hopper_sph10000|hopper_gran1000>\n"
+      "       --grid <adaptive|reluctant|nogrid|regular> --out <dir>\n"
+      "       [--steps N] [--frame-every N] [--dt S] [--spring K] [--friction MU] [--no-dump]\n", prog);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string scenario, grid = "nogrid", out = "output/scenarios";
+  std::string scenario, grid = "adaptive", out = "output/scenarios";
   int steps = -1, frameEvery = -1;
+  bool noDump = false;
   iREAL dt = 2e-5;
   iREAL spring = 1e4;
   iREAL friction = 0.5;
   for (int a = 1; a < argc; ++a) {
     const std::string flag = argv[a];
+    if (flag == "--no-dump") { noDump = true; continue; }
     if (a + 1 >= argc) { usage(argv[0]); return 2; }
     const std::string val = argv[++a];
     if (flag == "--scenario") scenario = val;
@@ -251,7 +265,8 @@ int main(int argc, char** argv) {
     else { usage(argv[0]); return 2; }
   }
   if (scenario != "floor100" && scenario != "hopper100" &&
-      scenario != "floor1" && scenario != "hopper1" && scenario != "diagonal2") {
+      scenario != "floor1" && scenario != "hopper1" && scenario != "diagonal2" &&
+      scenario != "hopper_sph10000" && scenario != "hopper_gran1000") {
     usage(argv[0]); return 2;
   }
   if (grid != "nogrid" && grid != "regular" &&
@@ -315,6 +330,36 @@ int main(int argc, char** argv) {
     boundary = {{-0.15, -0.2, -0.15, 0.15, 1.0, 0.15}};
     if (steps < 0) steps = 20000;
     title = "single granulate passing through a hopper onto a flat floor";
+  } else if (scenario == "hopper_sph10000") {
+    const iREAL topY = 0.50, bottomY = 0.28;
+    bodies.push_back(makeFloor(shapes, 0.6, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.30, 0.25, 0.25));
+    /* 10000 analytic spheres in a 20 x 25 x 20 lattice (r=0.008); spacing
+     * 0.022 clears the 2r + 2*eps contact margin (0.020). */
+    const iREAL srad = 0.008, sspacing = 0.022;
+    const int nx = 20, ny = 25, nz = 20;
+    const iREAL bx = -0.5 * (nx - 1) * sspacing;
+    const iREAL bz = -0.5 * (nz - 1) * sspacing;
+    const iREAL by = topY + 0.04;
+    int sid = 5000;
+    for (int ix = 0; ix < nx; ++ix)
+      for (int iz = 0; iz < nz; ++iz)
+        for (int iy = 0; iy < ny; ++iy) {
+          const std::array<iREAL, 3> c = {{
+              bx + ix * sspacing, by + iy * sspacing, bz + iz * sspacing}};
+          bodies.push_back(makeSphere(sid++, srad, c));
+        }
+    boundary = {{-0.65, -0.5, -0.65, 0.65, 2.0, 0.65}};
+    if (steps < 0) steps = 22000;
+    title = "hopper: 10000 spheres";
+  } else if (scenario == "hopper_gran1000") {
+    const iREAL topY = 0.50, bottomY = 0.28;
+    bodies.push_back(makeFloor(shapes, 0.6, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.30, 0.25, 0.25));
+    addLattice(10, 10, 10, 0.044, topY + 0.04, 2000u, 0.018);
+    boundary = {{-0.65, -0.5, -0.65, 0.65, 2.0, 0.65}};
+    if (steps < 0) steps = 22000;
+    title = "hopper: 1000 granulates";
   } else { /* diagonal2 */
     /* Near-equal masses so the glancing collision sends both grains apart
      * (mesh-triangle contacts are dashpot-only, so zero friction keeps the
@@ -353,33 +398,34 @@ int main(int argc, char** argv) {
   delta::core::Engine engine(bodies, boundary, meta);
   std::vector<delta::core::data::ParticleRecord>& recs = engine.getParticleRecords();
 
-  mkdirp(out);
-  writeWalls(out + "/walls.csv", recs);
-  writeShapes(out + "/shapes.csv", recs);
-  writeMeta(out + "/meta.txt", scenario, grid, dt, spring, boundary, title);
-
-  std::FILE* pf = std::fopen((out + "/particles.csv").c_str(), "w");
-  if (!pf) { std::fprintf(stderr, "cannot write particles.csv\n"); return 1; }
-  std::fprintf(pf, "frame,time,id,x,y,z,o0,o1,o2,o3,o4,o5,o6,o7,o8,speed\n");
-
+  std::FILE* pf = nullptr;
   std::FILE* gf = nullptr;
-  if (grid == "adaptive" || grid == "reluctant") {
-    gf = std::fopen((out + "/grid.csv").c_str(), "w");
-    if (!gf) { std::fprintf(stderr, "cannot write grid.csv\n"); return 1; }
-    std::fprintf(gf, "frame,level,x,y,z,edge\n");
-  }
-
   int frame = 0;
-  if (gf) engine.contactDetection();  /* build the frame-0 hierarchy only */
-  writeFrame(pf, frame, 0.0, recs);
-  writeGridFrame(gf, frame, engine);
+  if (!noDump) {
+    mkdirp(out);
+    writeWalls(out + "/walls.csv", recs);
+    writeShapes(out + "/shapes.csv", recs);
+    writeMeta(out + "/meta.txt", scenario, grid, dt, spring, boundary, title);
+    pf = std::fopen((out + "/particles.csv").c_str(), "w");
+    if (!pf) { std::fprintf(stderr, "cannot write particles.csv\n"); return 1; }
+    std::fprintf(pf, "frame,time,id,x,y,z,o0,o1,o2,o3,o4,o5,o6,o7,o8,speed\n");
+    if (grid == "adaptive" || grid == "reluctant") {
+      gf = std::fopen((out + "/grid.csv").c_str(), "w");
+      if (!gf) { std::fprintf(stderr, "cannot write grid.csv\n"); return 1; }
+      std::fprintf(gf, "frame,level,x,y,z,edge\n");
+    }
+    if (gf) engine.contactDetection();  /* build the frame-0 hierarchy only */
+    writeFrame(pf, frame, 0.0, recs);
+    writeGridFrame(gf, frame, engine);
+  }
+  const auto runStart = std::chrono::steady_clock::now();
   for (int step = 1; step <= steps; ++step) {
     engine.iterate();
-    if (step % frameEvery == 0 || step == steps) {
+    if (!noDump && (step % frameEvery == 0 || step == steps)) {
       int bad = -1;
       if (!allFinite(recs, bad)) {
         std::fprintf(stderr, "non-finite particle %d at frame step %d\n", bad, step);
-        std::fclose(pf);
+        if (pf) std::fclose(pf);
         if (gf) std::fclose(gf);
         return 3;
       }
@@ -391,18 +437,25 @@ int main(int argc, char** argv) {
       int bad = -1;
       if (!allFinite(recs, bad)) {
         std::fprintf(stderr, "non-finite particle %d at step %d\n", bad, step);
-        std::fclose(pf);
+        if (pf) std::fclose(pf);
         if (gf) std::fclose(gf);
         return 3;
       }
-      std::printf("scenario=%s grid=%s step=%d/%d contacts=%zu\n",
+      const double sec = std::chrono::duration<double>(
+          std::chrono::steady_clock::now() - runStart).count();
+      std::printf("scenario=%s grid=%s step=%d/%d contacts=%zu elapsed=%.3fs ms_per_step=%.3f\n",
                   scenario.c_str(), grid.c_str(), step, steps,
-                  engine.getContactPairs().size());
+                  engine.getContactPairs().size(), sec, 1000.0 * sec / step);
       std::fflush(stdout);
     }
   }
-  std::fclose(pf);
+  const double totalSec = std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - runStart).count();
+  if (pf) std::fclose(pf);
   if (gf) std::fclose(gf);
-  std::printf("wrote %d frames to %s\n", frame + 1, out.c_str());
+  std::printf("runtime: scenario=%s grid=%s particles=%zu steps=%d total=%.3fs ms_per_step=%.3f\n",
+              scenario.c_str(), grid.c_str(), recs.size(), steps, totalSec,
+              1000.0 * totalSec / (steps > 0 ? steps : 1));
+  if (!noDump) std::printf("wrote %d frames to %s\n", frame + 1, out.c_str());
   return 0;
 }

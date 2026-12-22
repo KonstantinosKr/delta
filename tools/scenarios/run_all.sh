@@ -9,7 +9,7 @@ BIN="${BIN:-$ROOT/builds/build_main/granulate_scenarios}"
 OUT="${OUT:-$ROOT/output/scenarios}"
 JOBS="${JOBS:-8}"
 SCENARIOS=${SCENARIOS:-"floor100 hopper100 floor1 hopper1 diagonal2"}
-GRIDS=${GRIDS:-"adaptive reluctant"}
+GRIDS=${GRIDS:-"adaptive"}
 export BIN OUT ROOT
 
 run_pair() {

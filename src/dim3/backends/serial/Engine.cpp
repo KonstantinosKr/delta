@@ -1057,8 +1057,12 @@ void delta::core::Engine::evaluateCandidates(
 
 			break;
 			case CollisionModel::HybridOnTrianglePairs:
-
-			newContactPoints = delta::contact::detection::hybridWithPerTriangleFallBack(
+			{
+				const bool aMesh = particleA.getIsMesh() && particleA.getNumberOfTriangles() > 0;
+				const bool bMesh = particleB.getIsMesh() && particleB.getNumberOfTriangles() > 0;
+				if (aMesh && bMesh)
+				{
+					newContactPoints = delta::contact::detection::hybridWithPerTriangleFallBack(
 						particleA._xCoordinates.data(),
 						particleA._yCoordinates.data(),
 						particleA._zCoordinates.data(),
@@ -1074,7 +1078,26 @@ void delta::core::Engine::evaluateCandidates(
 						particleB.getEpsilon(),
 						particleB.getIsFriction(),
 						particleB.getGlobalParticleID());
-
+				}
+				else if (aMesh && !bMesh)
+				{
+					newContactPoints = sphereMeshContacts(particleB, particleA, false, nullptr, -1);
+				}
+				else if (!aMesh && bMesh)
+				{
+					newContactPoints = sphereMeshContacts(particleA, particleB, true, nullptr, -1);
+				}
+				else
+				{
+					newContactPoints = delta::contact::detection::sphere(
+						particleA._centre[0], particleA._centre[1], particleA._centre[2],
+						particleA.getDiameter(), particleA.getEpsilon(),
+						particleA.getIsFriction(), particleA.getGlobalParticleID(),
+						particleB._centre[0], particleB._centre[1], particleB._centre[2],
+						particleB.getDiameter(), particleB.getEpsilon(),
+						particleB.getIsFriction(), particleB.getGlobalParticleID());
+				}
+			}
 			break;
 			case CollisionModel::Hybrid2d:
 

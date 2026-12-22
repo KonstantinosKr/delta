@@ -2,16 +2,21 @@
 
 ## Major updates
 
+- 2026-12-22: `hybrid` now routes non-mesh sphere pairs (sphere–sphere and
+  sphere–mesh) through the analytic sphere kernels while keeping mesh–mesh on
+  the triangle hybrid path; adaptive-only scenario videos (reluctant outputs
+  removed) and timing-only hopper scenarios (`hopper_sph10000`,
+  `hopper_gran1000`) added. See `tools/scenarios/README.md`.
 - 2026-12-22: Scenario videos v2 — reran the five granulate scenarios on the
-  adaptive and reluctant grids only, with the grid-cell refinement (occupied
+  adaptive grid only, with the grid-cell refinement (occupied
   cells coloured by level) drawn in every frame, longer runs (20 000–24 000
   steps) and the hopper lifted higher above the floor. See
   `tools/scenarios/README.md` and `output/scenarios/`.
 - 2026-12-22: Granulate scenario videos — five scenarios (100 same-size
   granulates on a flat floor / through a hopper, a single granulate on a floor /
   through a hopper, and a small+big diagonal collision) run with
-  `--collision-model hybrid`; adaptive and reluctant grids are the published
-  runs, and `nogrid`/`regular` remain available via `GRIDS`. New
+  `--collision-model hybrid`; the adaptive grid is the published run, and
+  `reluctant`/`nogrid`/`regular` remain available via `GRIDS`. New
   `granulate_scenarios` runner and
   `tools/scenarios/{render_scenarios.py,run_all.sh}`; the serial backend now
   accepts `--mode` (GridHierarchy for regular/adaptive/reluctant). See
@@ -201,10 +206,10 @@ output file columns.
 ### Granulate scenario videos
 
 `tools/scenarios/run_all.sh` runs five triangulated-granulate scenarios with
-`--collision-model hybrid` on the adaptive and reluctant fine grids and renders
+`--collision-model hybrid` on the adaptive grid and renders
 one mp4 per run (`output/scenarios/<scenario>/<grid>/*.csv` →
 `<scenario>_<grid>.mp4`), with the canonical `adaptive` copies in
-`output/videos/<scenario>.mp4`. Every adaptive/reluctant frame overlays the
+`output/videos/<scenario>.mp4`. Every adaptive frame overlays the
 grid refinement cells coloured by level; the hopper is lifted above the floor
 and the runs are longer (20 000–24 000 steps):
 
