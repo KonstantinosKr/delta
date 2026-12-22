@@ -50,11 +50,13 @@
 #include "dim3/world/World.h"
 
 #include <map>
+#include <memory>
 
 namespace delta {
   namespace core {
 		class Engine;
 		using namespace delta::core::data::Meta;
+		namespace parallel { class GridHierarchy; }
 
   } /* namespace core */
 } /* namespace delta */
@@ -89,6 +91,8 @@ class delta::core::Engine
 		iREAL 	getMaxForceMagnitude();
 		/* Number of broad-phase candidate cache builds so far. */
 		int 		getBroadphaseRebuildCount();
+		/* GridHierarchy built by the last contact pass (null for binned). */
+		const delta::core::parallel::GridHierarchy* gridHierarchy() const;
 		/* Force the obstacle BVH to rebuild on the next contact pass. Required
 		 * after mutating the vertices of an obstacle mesh in place (moving or
 		 * resizing an obstacle through getParticleRecords()); obstacle count and
@@ -112,7 +116,10 @@ class delta::core::Engine
 		
 		/* Candidate enumeration (uniform-cell broad phase and reference scan). */
 		void binnedCandidates(std::vector<std::pair<int,int> >& candidates);
+		void gridCandidates(std::vector<std::pair<int,int> >& candidates);
 		void bruteForceCandidates(std::vector<std::pair<int,int> >& candidates);
+		int _gridMode;
+		std::unique_ptr<delta::core::parallel::GridHierarchy> _gridHierarchy;
 		void evaluateCandidates(std::vector<std::pair<int,int> >& candidates);
 
 		/* Verlet-style broad-phase cache: pairs built with an extra skin around

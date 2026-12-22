@@ -29,6 +29,7 @@
 #include "dim3/contact/detection/convexity.h"
 #include "dim3/contact/detection/hardennormal.h"
 #include "dim3/contact/detection/penalty_boundary_aware.h"
+#include "dim3/backends/amrex/GridHierarchy.h"
 
 #include <algorithm>
 #include <array>
@@ -431,6 +432,7 @@ std::vector<delta::contact::contactpoint> sphereMeshContacts(
 
 	delta::core::Engine::Engine()
 {
+  _gridMode          = (int)delta::core::data::Meta::GridBinned;
   _overlapCheck      = false;
   _resolveContacts   = false;
   _maxForceMagnitude = 0.0;
@@ -447,6 +449,7 @@ delta::core::Engine::Engine(
 	delta::world::World	world,
 	delta::core::data::Meta::Simulation	meta)
 {
+  _gridMode         = (int)meta.gridMode;
   _overlapCheck		= meta.overlapPreCheck;
   _collisionModel	= meta.modelScheme;
   _plot				= meta.plotScheme;
@@ -473,6 +476,7 @@ delta::core::Engine::Engine(
 	std::array<iREAL, 6>								boundary,
 	delta::core::data::Meta::Simulation					meta)
 {
+  _gridMode         = (int)meta.gridMode;
   _overlapCheck     = meta.overlapPreCheck;
   _collisionModel   = meta.modelScheme;
   _plot             = meta.plotScheme;
@@ -507,6 +511,12 @@ delta::core::Engine::Engine(
 delta::core::Engine::~Engine()
 {
 
+}
+
+const delta::core::parallel::GridHierarchy*
+delta::core::Engine::gridHierarchy() const
+{
+  return _gridHierarchy.get();
 }
 
 void delta::core::Engine::iterate()
@@ -1068,8 +1078,12 @@ void delta::core::Engine::evaluateCandidates(
 
 			break;
 			case CollisionModel::HybridOnTrianglePairs:
-
-			newContactPoints = delta::contact::detection::hybridWithPerTriangleFallBack(
+			{
+				const bool aMesh = particleA.getIsMesh() && particleA.getNumberOfTriangles() > 0;
+				const bool bMesh = particleB.getIsMesh() && particleB.getNumberOfTriangles() > 0;
+				if (aMesh && bMesh)
+				{
+					newContactPoints = delta::contact::detection::hybridWithPerTriangleFallBack(
 						particleA._xCoordinates.data(),
 						particleA._yCoordinates.data(),
 						particleA._zCoordinates.data(),
@@ -1085,7 +1099,26 @@ void delta::core::Engine::evaluateCandidates(
 						particleB.getEpsilon(),
 						particleB.getIsFriction(),
 						particleB.getGlobalParticleID());
-
+				}
+				else if (aMesh && !bMesh)
+				{
+					newContactPoints = sphereMeshContacts(particleB, particleA, false, nullptr, -1);
+				}
+				else if (!aMesh && bMesh)
+				{
+					newContactPoints = sphereMeshContacts(particleA, particleB, true, nullptr, -1);
+				}
+				else
+				{
+					newContactPoints = delta::contact::detection::sphere(
+						particleA._centre[0], particleA._centre[1], particleA._centre[2],
+						particleA.getDiameter(), particleA.getEpsilon(),
+						particleA.getIsFriction(), particleA.getGlobalParticleID(),
+						particleB._centre[0], particleB._centre[1], particleB._centre[2],
+						particleB.getDiameter(), particleB.getEpsilon(),
+						particleB.getIsFriction(), particleB.getGlobalParticleID());
+				}
+			}
 			break;
 			case CollisionModel::Hybrid2d:
 
@@ -1679,8 +1712,145 @@ void delta::core::Engine::bruteForceCandidates(
 void delta::core::Engine::contactDetection()
 {
   std::vector<std::pair<int,int> > candidates;
-  binnedCandidates(candidates);
+  if (_gridMode == (int)delta::core::data::Meta::GridRegular ||
+      _gridMode == (int)delta::core::data::Meta::GridAdaptive ||
+      _gridMode == (int)delta::core::data::Meta::GridReluctant)
+  {
+    gridCandidates(candidates);
+  }
+  else
+  {
+    /* GridBinned and GridNoGrid both use the uniform-cell grid: NoGrid is the
+     * thesis name for the original uniform tiling that the AMReX --mode uses. */
+    binnedCandidates(candidates);
+  }
   evaluateCandidates(candidates);
+}
+
+/* Candidate pairs for the GridHierarchy morphologies (Regular/Adaptive/
+ * Reluctant). Obstacles are kept out of the hierarchy -- a single large floor
+ * mesh would inflate maxReach and turn the finest stencil into a full scan --
+ * and paired separately against every free body, exactly as the AMReX backend
+ * does. Results are filtered with the same halo predicate as binnedCandidates
+ * so every grid tests the same contact set. */
+void delta::core::Engine::gridCandidates(
+    std::vector<std::pair<int,int> >& candidates)
+{
+  const int n = _data.getNumberOfParticles();
+  std::vector<int> freeParticles;
+  std::vector<int> obstacleParticles;
+  std::vector<delta::core::parallel::GridBody> bodies;
+  iREAL maxReach = 0.0;
+  for (int i = 0; i < n; ++i)
+  {
+    delta::core::data::ParticleRecord& p = _data.getParticle(i);
+    if (p.getIsObstacle()) { obstacleParticles.push_back(i); continue; }
+    freeParticles.push_back(i);
+    delta::core::parallel::GridBody b;
+    b.pos = p._centre;
+    b.vel = p._linearVelocity;
+    b.diameter = p.getDiameter();
+    b.reach = p.getHaloDiameter();
+    if (b.reach > maxReach) { maxReach = b.reach; }
+    bodies.push_back(b);
+  }
+
+  std::array<iREAL, 3> lo, hi;
+  bool validBounds = true;
+  for (int d = 0; d < 3; ++d)
+  {
+    lo[d] = _boundary[d];
+    hi[d] = _boundary[3 + d];
+    if (!(hi[d] > lo[d])) { validBounds = false; }
+  }
+  if (!validBounds)
+  {
+    for (int d = 0; d < 3; ++d) { lo[d] = 1e30; hi[d] = -1e30; }
+    for (int i = 0; i < n; ++i)
+    {
+      delta::core::data::ParticleRecord& p = _data.getParticle(i);
+      for (int d = 0; d < 3; ++d)
+      {
+        lo[d] = std::min(lo[d], p._centre[d] - p.getRad());
+        hi[d] = std::max(hi[d], p._centre[d] + p.getRad());
+      }
+    }
+  }
+
+  delta::core::parallel::GridParams params;
+  if (_gridMode == (int)delta::core::data::Meta::GridRegular)
+    params.mode = delta::core::parallel::HierarchyMode::Regular;
+  else if (_gridMode == (int)delta::core::data::Meta::GridReluctant)
+    params.mode = delta::core::parallel::HierarchyMode::Reluctant;
+  else
+    params.mode = delta::core::parallel::HierarchyMode::Adaptive;
+
+  if (!_gridHierarchy) {
+    _gridHierarchy.reset(new delta::core::parallel::GridHierarchy(params));
+  }
+
+  if (!bodies.empty())
+  {
+    _gridHierarchy->build(bodies, lo, hi, 2.0 * maxReach);
+    const std::vector<std::pair<int,int> >& hp = _gridHierarchy->candidatePairs();
+    for (std::size_t k = 0; k < hp.size(); ++k)
+    {
+      const int ia = freeParticles[hp[k].first];
+      const int ib = freeParticles[hp[k].second];
+      if (haloOverlap(_data.getParticle(ia), _data.getParticle(ib), 0.0))
+      {
+        candidates.push_back(std::pair<int,int>(std::min(ia, ib), std::max(ia, ib)));
+      }
+    }
+  }
+
+  for (std::size_t oi = 0; oi < obstacleParticles.size(); ++oi)
+  {
+    const int obstacleIndex = obstacleParticles[oi];
+    delta::core::data::ParticleRecord& obstacle = _data.getParticle(obstacleIndex);
+    /* Mesh obstacles: cull by the actual obstacle AABB expanded by the free
+     * body's conservative reach. The old halo-sphere predicate used the whole
+     * mesh diameter, so a floor/hopper matched every free particle every step. */
+    bool hasAabb = obstacle.getIsMesh() && obstacle.getNumberOfTriangles() > 0 &&
+                   !obstacle._xCoordinates.empty();
+    iREAL blo[3] = {0, 0, 0}, bhi[3] = {0, 0, 0};
+    if (hasAabb)
+    {
+      const int nv = (int)obstacle._xCoordinates.size();
+      blo[0] = bhi[0] = obstacle._xCoordinates[0];
+      blo[1] = bhi[1] = obstacle._yCoordinates[0];
+      blo[2] = bhi[2] = obstacle._zCoordinates[0];
+      for (int i = 1; i < nv; ++i)
+      {
+        const iREAL x = obstacle._xCoordinates[i];
+        const iREAL y = obstacle._yCoordinates[i];
+        const iREAL z = obstacle._zCoordinates[i];
+        if (x < blo[0]) blo[0] = x; if (x > bhi[0]) bhi[0] = x;
+        if (y < blo[1]) blo[1] = y; if (y > bhi[1]) bhi[1] = y;
+        if (z < blo[2]) blo[2] = z; if (z > bhi[2]) bhi[2] = z;
+      }
+    }
+    const iREAL obsEps = obstacle.getEpsilon();
+    for (std::size_t f = 0; f < freeParticles.size(); ++f)
+    {
+      const int j = freeParticles[f];
+      delta::core::data::ParticleRecord& freeBody = _data.getParticle(j);
+      if (hasAabb)
+      {
+        const iREAL reach = freeBody.getHaloDiameter() + obsEps;
+        const iREAL dx = std::max((iREAL)0, std::max(blo[0] - freeBody._centre[0], freeBody._centre[0] - bhi[0]));
+        const iREAL dy = std::max((iREAL)0, std::max(blo[1] - freeBody._centre[1], freeBody._centre[1] - bhi[1]));
+        const iREAL dz = std::max((iREAL)0, std::max(blo[2] - freeBody._centre[2], freeBody._centre[2] - bhi[2]));
+        if (dx*dx + dy*dy + dz*dz > reach*reach) continue;
+      }
+      if (haloOverlap(obstacle, freeBody, 0.0))
+      {
+        candidates.push_back(std::pair<int,int>(obstacleIndex, j));
+      }
+    }
+  }
+
+  std::sort(candidates.begin(), candidates.end());
 }
 
 /* Reference all-pairs broad phase. */

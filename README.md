@@ -2,12 +2,40 @@
 
 ## Major updates
 
+- 2026-12-22: Hopper video refresh — smaller compact hopper mouths, tighter
+  zoom framing, domain floor boundary clamped at y=0 so the pile rests on the
+  floor, and ~4× longer videos (~500 frames, ~33 s). Re-rendered all adaptive
+  scenarios including `hopper_sph10000.mp4` and `hopper_gran1000.mp4`. See
+  `tools/scenarios/README.md` and `output/videos/`.
 - 2026-12-22: Serial broadphase reach fix (half-halo sum + skin instead of
   full halo diameters; 2.2× over-reach removed) and lightweight collision
   partner snapshot (no full `ParticleRecord` copy per contact pair). Hopper
   probe: ~2.4× faster at 1 thread (~197 → ~83 ms/step), ~1.6× at 16 threads
   (~106 → ~66 ms); candidates 739k → 87k, identical contacts, 18/18 ctest.
   See `docs/SOLVER-FINDINGS.md` §5 and `docs/ARCHITECTURE.md` §6.
+- 2026-12-22: Added full hopper videos `hopper_sph10000.mp4` (10 000 spheres)
+  and `hopper_gran1000.mp4` (1 000 granulates) on the adaptive grid; mesh
+  obstacle broadphase now culls by obstacle AABB, and the renderer draws
+  analytic spheres. See `tools/scenarios/README.md` and `output/videos/`.
+- 2026-12-22: `hybrid` now routes non-mesh sphere pairs (sphere–sphere and
+  sphere–mesh) through the analytic sphere kernels while keeping mesh–mesh on
+  the triangle hybrid path; adaptive-only scenario videos (reluctant outputs
+  removed) and timing-only hopper scenarios (`hopper_sph10000`,
+  `hopper_gran1000`) added. See `tools/scenarios/README.md`.
+- 2026-12-22: Scenario videos v2 — reran the five granulate scenarios on the
+  adaptive grid only, with the grid-cell refinement (occupied
+  cells coloured by level) drawn in every frame, longer runs (20 000–24 000
+  steps) and the hopper lifted higher above the floor. See
+  `tools/scenarios/README.md` and `output/scenarios/`.
+- 2026-12-22: Granulate scenario videos — five scenarios (100 same-size
+  granulates on a flat floor / through a hopper, a single granulate on a floor /
+  through a hopper, and a small+big diagonal collision) run with
+  `--collision-model hybrid`; the adaptive grid is the published run, and
+  `reluctant`/`nogrid`/`regular` remain available via `GRIDS`. New
+  `granulate_scenarios` runner and
+  `tools/scenarios/{render_scenarios.py,run_all.sh}`; the serial backend now
+  accepts `--mode` (GridHierarchy for regular/adaptive/reluctant). See
+  `tools/scenarios/README.md` and `output/scenarios/`.
 - 2026-12-22: Full campaign rerun (`20261222-120623`) with hybrid2d added
   to the pair/pile benchmarks and every plot: the penalty family is fastest
   on the walls kernel (hybrid2d 23.9 / hybrid 24.5 vs gated bf 25.4 ms),
@@ -124,6 +152,8 @@ the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penal
 ./builds/build_main/delta --backend serial              # default
 ./builds/build_main/delta --backend serial --collision-model convex
 ./builds/build_main/delta --backend serial --collision-model penalty-boundary-aware
+./builds/build_main/delta --backend serial --mode adaptive --collision-model hybrid
+./builds/build_main/delta --backend serial --mode reluctant --collision-model hybrid
 ./builds/build_main/delta --backend amrex               # parallel, uniform grid
 ./builds/build_main/delta --backend amrex --mode regular  # parallel, refined to smallest body
 ./builds/build_main/delta --backend amrex --mode adaptive   # levels by body size
@@ -131,7 +161,9 @@ the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penal
 ./builds/build_main/delta --backend amrex --mode reluctant --dt-source grid  # ch.7 step bound
 ```
 
-`--mode` applies to the amrex backend only:
+`--mode` selects the broadphase grid for both backends (`--backend serial`
+implements `regular`/`adaptive`/`reluctant` with `GridHierarchy` and keeps
+`nogrid` as the uniform-cell grid; obstacles are paired outside the hierarchy):
 
 | mode | grid |
 |---|---|
@@ -141,8 +173,9 @@ the thesis 7.3 two-body setup; `--collision-model sphere|convex|bruteforce|penal
 | `reluctant` | ch. 7, everything starts on the mono-cell and a cell is refined only when it holds >= 2 approaching bodies |
 
 All four must produce the same contact set - that is what `tests/grid_modes_test.cpp`
-asserts. `adaptive`/`reluctant` are single-rank only: they replace AMReX's
-neighbour list with the hierarchy, so there is no cross-rank ghost exchange.
+(AMReX) and the serial grid-mode check in `tests/broadphase_test.cpp` assert.
+`adaptive`/`reluctant` are single-rank only: they replace AMReX's neighbour list
+with the hierarchy, so there is no cross-rank ghost exchange.
 
 `--dt-source grid` hands the step to the chapter-7 controller
 (`tests/dt_controller_test.cpp`). It is supported for `adaptive` and `reluctant`
@@ -184,6 +217,25 @@ penalty-boundary-aware, wrappers, convex GJK/EPA, CSV output) and
 `tools/bench/results/<UTC timestamp>/`. See `tools/bench/README.md` for the
 descriptions of every test and benchmark table, environment overrides, and
 output file columns.
+
+### Granulate scenario videos
+
+`tools/scenarios/run_all.sh` runs five triangulated-granulate scenarios with
+`--collision-model hybrid` on the adaptive grid and renders one mp4 per
+scenario (`output/scenarios/<scenario>/adaptive/*.csv` →
+`output/videos/<scenario>.mp4`). Every adaptive frame overlays the
+grid refinement cells coloured by level; the hopper is lifted above the floor
+and the runs are longer (20 000–24 000 steps):
+
+| scenario | what it shows |
+|---|---|
+| `floor100` | 100 same-size granulates falling on a flat floor |
+| `hopper100` | 100 same-size granulates passing through a funnel hopper onto a floor |
+| `floor1` | one granulate falling on a flat floor |
+| `hopper1` | one granulate passing through a funnel hopper onto a floor |
+| `diagonal2` | small + big granulate colliding and moving apart diagonally across the box |
+
+See `tools/scenarios/README.md` for the runner flags and renderer details.
 
 ### December 2026 campaign — how to read the numbers
 

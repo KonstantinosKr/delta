@@ -59,6 +59,26 @@ iREAL GridHierarchy::cellEdge(int level) const
   return _h0 / static_cast<iREAL>(powInt(_params.refineFactor, level));
 }
 
+std::vector<GridHierarchy::OccupiedCell> GridHierarchy::occupiedCells() const
+{
+  std::vector<OccupiedCell> out;
+  for (std::size_t li = 0; li < _levels.size(); ++li)
+  {
+    const Level& level = _levels[li];
+    for (std::map<Cell, std::vector<int> >::const_iterator it = level.occupied.begin();
+         it != level.occupied.end(); ++it)
+    {
+      OccupiedCell c;
+      c.level = level.level;
+      c.edge = level.h;
+      for (int d = 0; d < 3; ++d)
+        c.center[d] = _lo[d] + (static_cast<iREAL>(it->first[d]) + 0.5) * level.h;
+      out.push_back(c);
+    }
+  }
+  return out;
+}
+
 int GridHierarchy::naturalLevel(iREAL diameter) const
 {
   /* Deepest level whose cell still resolves the body (thesis 6.3). */

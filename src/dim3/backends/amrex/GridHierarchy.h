@@ -108,6 +108,15 @@ public:
   /* Level a body of this diameter belongs on. */
   int naturalLevel(iREAL diameter) const;
 
+  /* Occupied real cells (one per level/cell pair), for grid visualisation. */
+  struct OccupiedCell
+  {
+    int level;
+    std::array<iREAL, 3> center;
+    iREAL edge;
+  };
+  std::vector<OccupiedCell> occupiedCells() const;
+
   const GridStats& stats() const { return _stats; }
   iREAL cellEdge(int level) const;
 

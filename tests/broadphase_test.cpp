@@ -318,6 +318,45 @@ void testContactEmergesDuringReuse()
   std::printf("broadphase: contact emerging during cache reuse found\n");
 }
 
+/* ---- 7. serial GridHierarchy modes agree with the all-pairs oracle --- */
+void testSerialGridModesAgree()
+{
+  const iREAL eps = 0.01;
+  const iREAL radii[3] = {0.01, 0.02, 0.04};
+  const iREAL spacing = 0.05;
+  std::vector<Object> bodies;
+  bodies.push_back(Object("floor", 0, makeFloorQuad(2.0), {{0.0, 0.0, -0.12}},
+                          delta::geometry::material::MaterialType::WOOD,
+                          true, false, true, eps,
+                          {{0, 0, 0}}, {{0, 0, 0}}));
+  int id = 1;
+  for (int x = 0; x < 4; ++x)
+    for (int y = 0; y < 4; ++y)
+      for (int z = 0; z < 4; ++z)
+        bodies.push_back(sphere(id++, {{0.1 + x * spacing,
+                                        0.1 + y * spacing,
+                                        0.1 + z * spacing}},
+                                radii[(x + y + z) % 3], eps));
+
+  const delta::core::data::Meta::GridMode modes[4] = {
+      delta::core::data::Meta::GridNoGrid,
+      delta::core::data::Meta::GridRegular,
+      delta::core::data::Meta::GridAdaptive,
+      delta::core::data::Meta::GridReluctant};
+  const char* names[4] = {"nogrid", "regular", "adaptive", "reluctant"};
+  for (int m = 0; m < 4; ++m)
+  {
+    delta::core::data::Meta::Simulation meta = metaFor(false);
+    meta.gridMode = modes[m];
+    delta::core::Engine engine(bodies, {{-1, -1, -1, 1, 1, 1}}, meta);
+    engine.contactDetection();
+    const PairSet got = pairSet(engine.getContactPairs());
+    CHECK(!got.empty());
+    checkAgreesWithBruteForce(engine, names[m]);
+  }
+  std::printf("broadphase: serial grid modes agree with all-pairs oracle\n");
+}
+
 }  // namespace
 
 int main()
@@ -329,6 +368,7 @@ int main()
   testRebuildCounter();
   testObstacleCountChange();
   testContactEmergesDuringReuse();
+  testSerialGridModesAgree();
   std::printf("broadphase_test OK\n");
   return 0;
 }

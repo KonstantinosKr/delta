@@ -420,6 +420,14 @@ filters cached pairs.
   `adaptive`/`reluctant` in `apps/dem3d/backend.h`, and `NoGrid`/`Regular`
   use the AMReX neighbour-list path (documented contract mismatch).
 
+The serial `Engine` accepts the same four `--mode` names through
+`Meta::Simulation::gridMode`: `nogrid` uses the uniform-cell broadphase and
+`regular`/`adaptive`/`reluctant` run free particles through the retained
+`GridHierarchy`; obstacles stay outside the hierarchy (a large floor mesh would
+inflate `maxReach`) and are paired against free bodies separately with the halo
+predicate. Every mode filters with the same halo test, so contact sets agree
+across grids (`tests/broadphase_test.cpp` checks this in serial).
+
 Limits: adaptive/reluctant hierarchy is single-rank only; vendored AMReX is
 built with `AMReX_MPI=OFF`; `--collision-model` non-sphere is rejected for
 `--backend amrex`.
@@ -498,9 +506,10 @@ Dynamics (`dynamics.cpp`):
 
 `apps/dem3d/main.cpp`:
 - parses `--backend serial|amrex`, `--mode
-  nogrid|regular|adaptive|reluctant`, `--collision-model
-  sphere|convex|bruteforce|penalty|hybrid|hybridbatches`, `--dt-source
-  fixed|grid`, `--scenario auto|diagonal|two-particles-crash-diagonal`,
+  nogrid|regular|adaptive|reluctant` (serial: `nogrid` uniform-cell,
+  `regular`/`adaptive`/`reluctant` GridHierarchy), `--collision-model
+  sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybrid2d|hybridbatches`,
+  `--dt-source fixed|grid`, `--scenario auto|diagonal|two-particles-crash-diagonal`,
   `--apply-scenario-contact`, `-h/--help`; unknown/missing flags exit 2.
 - loads `input/dim3/hopper.mbfcp` if present, else 10³ sphere pile; diagonal
   scenario builds the thesis 7.3 two-body setup with zero gravity.
@@ -514,6 +523,12 @@ Dynamics (`dynamics.cpp`):
 Tools:
 - `tools/bench/run_all.sh`: master benchmark runner; old `bench.py`/`verify.sh`
   were removed.
+- `tools/scenarios/run_all.sh` + `granulate_scenarios`: five triangulated
+  granulate scenarios (floor/hopper, 1/100 particles, two-body diagonal) run
+  over the adaptive grid with the hybrid solver, dumping CSV frames and
+  `grid.csv` cell snapshots (`GridHierarchy::occupiedCells()`) that
+  `tools/scenarios/render_scenarios.py` encodes to mp4 with the refinement
+  cells drawn per frame.
 - `tools/report/*`: regenerate bug-report figures/videos; `hf_big`,
   `hf_video` drivers; `make_penalty_boundary_pdf.py` builds the math PDF.
 
