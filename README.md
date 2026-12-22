@@ -5,7 +5,7 @@
 - 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
   verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
   identified. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261221-213205/`.
+  `tools/bench/results/20261222-005727/`.
 - 2026-12-21: Layout change — all build trees now live under `builds/`
   (`builds/build_main` for daily work); `tools/bench/make_report.py`
   generates plots/setup diagrams and `report.pdf` from a benchmark run.
@@ -151,7 +151,7 @@ output file columns.
 
 ### December 2026 campaign — how to read the numbers
 
-Latest full run: `tools/bench/results/20261221-213205` (all 18 ctest tests
+Latest full run: `tools/bench/results/20261222-005727` (all 18 ctest tests
 pass on the AVX2 build). This section builds the picture in three steps, from
 one solver call to the whole simulation. Full analysis with tables:
 `docs/SOLVER-FINDINGS.md`.
@@ -225,22 +225,25 @@ not in production.
 **Step 3 — many threads.** The final question: what happens at 16 threads?
 Three regimes, one per plot:
 
-- The **kernel call** on 16.4 M pairs scales 8.0–8.6× — there is enough work per
-  fork/join. (`kernel_speedup.png`)
-- The **36-box pile** — the same models inside the engine — scales 5.6–7.2×; the
+- The **kernel call**, now per geometry, shows bruteforce's benefit is
+  purely a fallback-toll story: hybrid pays +7 % on coplanar walls, **+57 %
+  on the beyond-margin soup** — where it reruns the exact bruteforce
+  fallback for every pair even though *zero contacts are possible* — and
+  +36 % on near-parallel stacks. (`kernel_speedup.png`)
+- The **36-box pile** (mixed geometry) scales 5.6–7.2×; the
   driver eats part of the win. (`thread_scaling.png`)
 - The **hopper** (15 651 bodies: 15 625 spheres + 26 obstacles) caps at
-  ~1.8×: the serial
-  driver/broadphase dominates, so parallelizing solvers further won't help —
-  the broadphase is the next target. (`hopper.png`)
+  ~1.8×: the serial driver/broadphase dominates — the broadphase is the
+  next target. (`hopper.png`)
+
+The soup exposes a concrete fix: **gate the fallback on distance**. Hybrid
+reruns bruteforce for every failed pair, including pairs provably beyond
+the 4 mm margin; skipping those (a conservative per-triangle bound keeps
+the test sound) would cut the soup toll to roughly the block cost alone
+(~40 % below bruteforce) without changing any output.
 
 ![Kernel parallel speedup](docs/benchmarks/kernel_speedup.png)
 ![36-box pile scaling](docs/benchmarks/thread_scaling.png)
-
-The left panel asks the SIMD question at **one thread**: which model is
-fastest before any threading. The right panel shows how the SIMD models
-(penalty, hybrid) then scale with threads.
-
 ![Hopper scaling](docs/benchmarks/hopper.png)
 
 **Which model to use and when.**

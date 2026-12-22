@@ -146,9 +146,14 @@ about $13.5\times$ wrapper cost (4.35\,s vs 0.32\,s) and 1.00$\times$ scaling. \
 \bottomrule
 \end{longtable}
 
-Thread scaling (1 to 16 threads, AVX2): kernels reach 8--8.6$\times$ on the
-16.4M-pair wall workload; engine models 5.6--7.2$\times$ on the 36-box pile;
-the hopper (15\,651 bodies) caps near 1.8$\times$ because the serial
-driver/broadphase dominates. Detailed numbers and raw logs are in
+Thread scaling (1 to 16 threads, AVX2), per geometry: on coplanar walls
+the kernels reach 8.1--8.6$\times$ and hybrid sits +7\% over brute force;
+on a random soup beyond the 4\,mm contact margin (2.25M pairs, zero
+possible contacts) hybrid pays +57\% --- the entire gap is rerunning the
+exact fallback for pairs that cannot produce a contact, which a
+conservative distance gate would remove; on near-parallel stacks +36\%.
+Engine models 5.6--7.2$\times$ on the 36-box pile; the hopper (15\,651
+bodies) caps near 1.8$\times$ because the serial driver/broadphase
+dominates. Detailed numbers and raw logs are in
 \code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}
 currently publishes no measured tables (stale numbers were removed).

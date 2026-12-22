@@ -14,6 +14,7 @@
  *
  * Not a test: run it by hand.  ./build/parallel_bench
  */
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -146,14 +147,16 @@ double pileStep(delta::core::data::Meta::CollisionModel model, int threads)
   return 1000.0 * (now() - t0) / steps;
 }
 
-/* ---- section 3: one kernel call on two big walls -------------------------- */
+/* ---- section 3: one kernel call on two random soups ----------------------- */
 struct Wall
 {
   std::vector<iREAL> x, y, z;
   int triangles = 0;
 };
 
-/* A flat n x n grid of triangles in the plane z = `zc`, with a gap in x. */
+/* A flat n x n grid of triangles in the plane z = `zc`, with a gap in x.
+ * (Kept for reference; the thread-scaling section uses random soups, which
+ * do not hand the degenerate coplanar regime to bruteforce for free.) */
 Wall makeGrid(int n, iREAL x0, iREAL zc)
 {
   Wall w;
@@ -177,12 +180,36 @@ Wall makeGrid(int n, iREAL x0, iREAL zc)
   return w;
 }
 
-double kernelCall(const char* which, int threads)
+/* Random oriented soup: n triangles in random positions/orientations inside
+ * a ~2 mm box, fixed seed for reproducibility (same construction as the
+ * all_solvers_bench random-pairs workload). On this geometry Newton fails
+ * on ~100 % of pairs after burning its iterations, so the kernel comparison
+ * no longer hands bruteforce a free win on coplanar degeneracy. */
+Wall makeSoup(int n, uint64_t seed)
 {
-  const int n = 45;                       /* 45*45*2 = 4050 triangles */
-  const Wall a = makeGrid(n, 0.0, 0.0);
-  const Wall b = makeGrid(n, 0.0015, 0.0); /* 1.5 mm apart, inside epsilon */
+  Wall w;
+  auto rnd = [&]() -> iREAL {
+    seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<iREAL>((seed >> 11) & 0xffffffffULL) / 4294967296.0;
+  };
+  w.triangles = n;
+  for (int t = 0; t < n; ++t)
+  {
+    const iREAL ox = (rnd() - 0.5) * 0.008;
+    const iREAL oy = (rnd() - 0.5) * 0.008;
+    const iREAL oz = (rnd() - 0.5) * 0.008;
+    for (int v = 0; v < 3; ++v)
+    {
+      w.x.push_back(rnd() * 0.002 + ox);
+      w.y.push_back(rnd() * 0.002 + oy);
+      w.z.push_back(rnd() * 0.002 + oz);
+    }
+  }
+  return w;
+}
 
+double kernelCall(const char* which, int threads, const Wall& a, const Wall& b)
+{
   setThreads(threads);
   const int reps = 5;
   const double t0 = now();
@@ -289,12 +316,66 @@ int main()
   }
 
   const int maxT = counts.empty() ? 1 : counts.back();
-  std::printf("\n3. single kernel call, two 4050-triangle walls, 1 vs %d threads\n", maxT);
-  for (const char* which : {"bruteforce", "penalty", "penalty-boundary-aware", "hybrid", "hybrid-batch"})
+  /* Random soup translated beyond the 4 mm contact margin: the general,
+   * near-zero-contact regime a broadphase would hand the narrowphase —
+   * pure solver arithmetic, no contactpoint-construction confound. */
+  const int nSoup = 1500;                 /* 1500 x 1500 = 2.25M pairs */
+  Wall soupA = makeSoup(nSoup, 0x9e3779b97f4a7c15ULL);
+  Wall soupB = makeSoup(nSoup, 0x243f6a8885a308d3ULL);
+  std::for_each(soupB.z.begin(), soupB.z.end(), [](iREAL& z) { z += 0.016; });
+  const Wall copA = makeGrid(45, 0.0, 0.0);
+  const Wall copB = makeGrid(45, 0.0015, 0.0);
+  /* Converging geometry = the pair-bench parallelPairs construction at
+   * scale: every B triangle sits 0.5-3.5 mm above the A plane with a tiny
+   * rotation and offset, so Newton converges on every pair (no fallback). */
+  Wall parA = makeGrid(45, 0.0, 0.0);
+  Wall parB = makeGrid(45, 0.0, 0.0);
   {
-    const double one = kernelCall(which, 1);
-    const double many = kernelCall(which, maxT);
-    std::printf("    %-24s speedup %.2fx\n", which, one / many);
+    uint64_t seed = 0x243f6a8885a308d3ULL;
+    auto rnd = [&]() -> iREAL {
+      seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+      return static_cast<iREAL>((seed >> 11) & 0xffffffffULL) / 4294967296.0;
+    };
+    for (int t = 0; t < parB.triangles; ++t)
+    {
+      const int base = t * 3;
+      iREAL cx = 0, cy = 0;
+      for (int v = 0; v < 3; ++v) { cx += parB.x[base + v]; cy += parB.y[base + v]; }
+      cx /= 3.0; cy /= 3.0;
+      const iREAL gap = 0.0005 + rnd() * 0.003;
+      const iREAL ang = (rnd() - 0.5) * 0.02;
+      const iREAL ca = std::cos(ang), sa = std::sin(ang);
+      const iREAL off = (rnd() - 0.5) * 0.0002;
+      for (int v = 0; v < 3; ++v)
+      {
+        const iREAL dx = parB.x[base + v] - cx;
+        const iREAL dy = parB.y[base + v] - cy;
+        parB.x[base + v] = cx + ca * dx - sa * dy + off;
+        parB.y[base + v] = cy + sa * dx + ca * dy + off;
+        parB.z[base + v] = gap;
+      }
+    }
+  }
+
+  const struct Geom { const char* name; const Wall* a; const Wall* b; } geoms[] = {
+      {"coplanar walls (degenerate)", &copA, &copB},
+      {"random soup (general, beyond margin)", &soupA, &soupB},
+      {"parallel overlap (converging)", &parA, &parB},
+  };
+
+  std::printf("\n3. single kernel call per geometry, 1 vs %d threads\n", maxT);
+  for (const auto& g : geoms)
+  {
+    const Wall& a = *g.a;
+    const Wall& b = *g.b;
+    std::printf("  geometry: %s\n", g.name);
+    for (const char* which :
+         {"bruteforce", "penalty", "penalty-boundary-aware", "hybrid", "hybrid-batch"})
+    {
+      const double one = kernelCall(which, 1, a, b);
+      const double many = kernelCall(which, maxT, a, b);
+      std::printf("    %-24s speedup %.2fx\n", which, one / many);
+    }
   }
   return 0;
 }

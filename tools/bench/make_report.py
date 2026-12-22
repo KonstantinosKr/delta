@@ -29,10 +29,11 @@ def load_csv(path: Path):
 def load_parallel(path: Path):
     hopper = {}
     pile = defaultdict(list)
-    kernel = defaultdict(dict)
+    kernel = defaultdict(dict)   # geometry -> kernel -> {"ms": [1T, maxT], "speedup": x}
     text = path.read_text()
     section = None
     model = None
+    geometry = None
     for line in text.splitlines():
         if line.startswith("1. hopper"):
             section, model = 1, "hopper"
@@ -42,19 +43,25 @@ def load_parallel(path: Path):
             section, model = 3, None
         elif section == 2 and line.startswith("  ") and not line.startswith("    "):
             model = line.strip()
+        elif section == 3 and line.startswith("  geometry: "):
+            geometry = line[len("  geometry: "):].strip()
+            kernel[geometry] = {}
         m = re.search(r"threads=(\d+)\s+([\d.]+) ms/step\s+speedup ([\d.]+)x", line)
         if m and section == 1:
             hopper[int(m.group(1))] = (float(m.group(2)), float(m.group(3)))
         elif m and section == 2 and model:
             pile[model].append((int(m.group(1)), float(m.group(2)), float(m.group(3))))
         m = re.match(r"^\s{4}([a-z-]+)\s+speedup ([\d.]+)x", line)
-        if m and section == 3:
-            kernel[m.group(1)]["speedup"] = float(m.group(2))
+        if m and section == 3 and geometry:
+            kernel[geometry][m.group(1)]["speedup"] = float(m.group(2))
         m = re.match(
-            r"^\s{4}([a-z-]+)\s+4050 triangles\s+([\d.]+) ms\s+\(\d+ contacts\)", line
+            r"^\s{4}([a-z-]+)\s+\d+ triangles\s+([\d.]+) ms\s+\((\d+) contacts\)",
+            line,
         )
-        if m and section == 3:
-            kernel[m.group(1)].setdefault("ms", []).append(float(m.group(2)))
+        if m and section == 3 and geometry:
+            kn = kernel[geometry].setdefault(m.group(1), {})
+            kn.setdefault("ms", []).append(float(m.group(2)))
+            kn["contacts"] = int(m.group(3))
     return hopper, pile, kernel
 
 
@@ -240,11 +247,12 @@ def make_setup_figures():
 
     # 7. parallel_bench: kernel call
     fig, ax = _setup_ax(
-        "Setup 7: Full kernel call, 1 vs max threads (4050-triangle walls)",
-        "The same full narrowphase path as setup 8, but calling the detection "
-        "kernels directly on two same-plane 1.5 mm-shifted 4050-triangle walls "
-        "(16.4M coplanar pairs per call) at 1 thread vs the max thread count. "
-        "Isolates fork/join and partitioning speedup.")
+        "Setup 7: Full kernel call per geometry, 1 vs max threads",
+        "Three geometries through the full detection path: coplanar walls "
+        "(4050x4050, degenerate), a random soup beyond the 4 mm contact "
+        "margin (1500x1500, zero contacts — pure solver arithmetic), and "
+        "near-parallel converging stacks. Shows where bruteforce's "
+        "simplicity wins and where the fallback toll eats it.")
     _grid_wall(ax, 1.2, 2.6, 2.8, 1.6, n=7)
     _grid_wall(ax, 5.0, 2.6, 2.8, 1.6, n=7)
     ax.text(4.5, 1.95, "same wall pair, 1 thread vs N threads", ha="center",
@@ -419,28 +427,24 @@ def main():
                  fontsize=10)
     ax.grid(axis="y", alpha=0.3)
 
-    # right panel: multithread side of the same story (wall workload kernel)
+    # right panel: multithread side of the same story on the random soup
+    # (the general, beyond-margin regime a broadphase would hand over)
     ax2 = axes[1]
     xs, labels2 = [], []
     kx = 0
+    geo = "random soup (general, beyond margin)"
     kernels = list(OrderedDict.fromkeys(
-        k for lab in par for k in par[lab][2]))
+        k for lab in par for k in par[lab][2].get(geo, {})))
     for kn in kernels:
-        vals, hues = [], []
         for lab in par:
-            ms = par[lab][2].get(kn, {}).get("ms")
+            ms = par[lab][2].get(geo, {}).get(kn, {}).get("ms")
             if ms and len(ms) >= 2:
-                vals.append((ms[0], ms[1]))
-                hues.append(lab)
-        if not vals:
-            continue
-        for (t1, t16), hue in zip(vals, hues):
-            ax2.bar(kx - 0.19, t1, 0.36, color=mcolor(kn, 0), alpha=0.55)
-            b = ax2.bar(kx + 0.19, t16, 0.36, color=mcolor(kn, 0))
-            ax2.annotate(f"{t1:.0f}", (kx - 0.19, t1),
-                         ha="center", va="bottom", fontsize=6)
-            ax2.annotate(f"{t16:.0f}", (kx + 0.19, t16),
-                         ha="center", va="bottom", fontsize=6)
+                ax2.bar(kx - 0.19, ms[0], 0.36, color=mcolor(kn, 0), alpha=0.55)
+                b = ax2.bar(kx + 0.19, ms[1], 0.36, color=mcolor(kn, 0))
+                ax2.annotate(f"{ms[0]:.0f}", (kx - 0.19, ms[0]),
+                             ha="center", va="bottom", fontsize=6)
+                ax2.annotate(f"{ms[1]:.0f}", (kx + 0.19, ms[1]),
+                             ha="center", va="bottom", fontsize=6)
         labels2.append(kn)
         kx += 1
     ax2.set_xticks(range(len(labels2)))
@@ -451,7 +455,7 @@ def main():
     ax2.set_yscale("log")
     ax2.set_ylabel("ms per kernel call (log)")
     ax2.set_title("More threads cannot rescue a slow kernel:\n"
-                  "wall-workload kernel, light=1T solid=maxT", fontsize=10)
+                  "random-soup kernel, light=1T solid=maxT", fontsize=10)
     ax2.grid(axis="y", alpha=0.3)
     fig.suptitle("Scalar vs SIMD across geometries (left) and 1 vs 16 "
                  "threads (right)", fontsize=11)
@@ -602,28 +606,55 @@ def main():
         ax.legend(fontsize=7)
         figures.append(("hopper.png", fig))
 
-    # 5. kernel parallel speedup
-    if par:
-        fig, ax = plt.subplots(figsize=(8, 4.2))
+    # 5. kernel parallel speedup per geometry: bruteforce's benefit over the
+    # fallback-carrying models, and where it shrinks/reverses.
+    fig, axes = plt.subplots(1, 3, figsize=(14.5, 4.6))
+    geo_names = [g for g in
+                 ("coplanar walls (degenerate)",
+                  "random soup (general, beyond margin)",
+                  "parallel overlap (converging)")
+                 if any(g in par[lab][2] for lab in par)]
+    for ax, geo in zip(axes, geo_names):
         kernels = list(OrderedDict.fromkeys(
-            k for lab in par for k in par[lab][2]))
-        w = 0.8 / len(par)
-        for j, (lab, (_, _, kernel)) in enumerate(par.items()):
-            vals = [kernel.get(sname, {}).get("speedup", 0) for sname in kernels]
-            x = [i - 0.4 + (j + 0.5) * w for i in range(len(kernels))]
-            bars = ax.bar(x, vals, w, label=lab,
-                          color=[mcolor(kn, i) for i, kn in enumerate(kernels)])
-            bar_labels(ax, bars, "{:.1f}")
-        short = {"penalty-boundary-aware": "penalty-b-aware",
-                 "hybrid-batch": "hybrid-batch (dup)",
-                 "hybrid-batch (duplicate)": "hybrid-batch (dup)"}
+            k for lab in par for k in par[lab][2].get(geo, {})))
+        kernels = [k for k in kernels if k != "hybrid-batch"]
+        w = 0.8 / len(kernels)
+        for j, kn in enumerate(kernels):
+            for i, lab in enumerate(par):
+                ms = par[lab][2][geo].get(kn, {}).get("ms")
+                if not ms or len(ms) < 2:
+                    continue
+                x = j - 0.4 + (i + 0.5) * w
+                b = ax.bar(x, ms[1], w, color=mcolor(kn, j))
+                ax.annotate(f"{ms[1]:.0f}",
+                            (b[0].get_x() + b[0].get_width() / 2, ms[1]),
+                            ha="center", va="bottom", fontsize=6.5)
         ax.set_xticks(range(len(kernels)))
-        ax.set_xticklabels([short.get(k, k) for k in kernels])
-        ax.set_ylabel("speedup (1 -> max threads)")
-        ax.set_title("Full kernel call on two 4050-triangle walls:\n"
-                     "speedup 1 -> max threads", fontsize=10)
+        ax.set_xticklabels([{"penalty-boundary-aware": "penalty-b-aware"}
+                            .get(k, k) for k in kernels],
+                           rotation=20, ha="right", fontsize=7.5)
+        # the headline: hybrid vs bruteforce at max threads
+        if "bruteforce" in kernels and "hybrid" in kernels:
+            for lab in par:
+                msb = par[lab][2][geo].get("bruteforce", {}).get("ms")
+                msh = par[lab][2][geo].get("hybrid", {}).get("ms")
+                if msb and msh and len(msb) >= 2 and len(msh) >= 2:
+                    ratio = (msh[1] - msb[1]) / msb[1] * 100.0
+                    ax.set_title(f"{geo.split(' (')[0]}\n"
+                                 f"hybrid vs bruteforce @maxT: "
+                                 f"{'+' if ratio >= 0 else ''}{ratio:.0f}%",
+                                 fontsize=9.5)
+        ax.set_ylabel("ms per kernel call at max threads (log)")
         ax.grid(axis="y", alpha=0.3)
-        figures.append(("kernel_speedup.png", fig))
+        ax.set_yscale("log")
+    fig.suptitle("Kernel call per geometry: bruteforce's benefit is a "
+                 "fallback-toll story — it grows with failing pairs and\n"
+                 "reverses only where Newton converges (pair-level, see "
+                 "pair_solvers.png)", fontsize=10)
+    handles, names = axes[0].get_legend_handles_labels()
+    fig.legend(handles, names, loc="lower center", ncol=5, fontsize=7)
+    fig.tight_layout(rect=(0, 0.09, 1, 0.88))
+    figures.append(("kernel_speedup.png", fig))
 
     # 6. convex GJK/EPA (measured but previously never plotted)
     fig, ax = plt.subplots(figsize=(7, 3.6))
