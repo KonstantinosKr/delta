@@ -132,11 +132,11 @@ General triangle meshes & \code{hybrid} + AVX2 & Bit-identical to brute force
 by fallback; brute-force cost on degenerate pairs (the toll plain penalty
 dropped). \\
 Degenerate/coplanar-heavy & \code{bruteforce} or \code{hybrid} & Brute force is
-the fastest *accurate* kernel (348\,ms/call walls); plain penalty is 7.9$\times$
+the fastest \emph{accurate} kernel (348\,ms wrapper call; 355\,ms kernel); plain penalty is 7.9$\times$
 faster but returns 0 contacts on coplanar walls (no fallback); hybrid stays
 bruteforce-accurate (404\,ms). \\
-Converging meshes & \code{hybrid}, never plain \code{penalty} & Plain penalty
-loses about 62\% contacts on walls without the fallback. \\
+Converging meshes & \code{hybrid}, never plain \code{penalty} & Under the no-fallback contract plain penalty loses about 62\% contacts on
+walls at kernel level (2374 vs 6196) and 100\% at wrapper level (0 of 205\,194). \\
 Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
 (0.9\,ms/step); scaling saturates at about 1.1$\times$. \\
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than

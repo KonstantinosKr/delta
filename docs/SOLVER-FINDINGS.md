@@ -103,7 +103,8 @@ converging potential is only fully realizable after pair filtering
 
 **The soup quantifies what the fallback used to cost.** On the beyond-margin
 soup (2.25 M pairs, zero possible contacts) the *old* fallback-carrying
-penalty cost 95 ms vs bruteforce's 60 ms at 16 threads. With the fallback
+penalty cost 85 ms vs bruteforce's 60 ms at 16 threads (run 20261222-005727;
+hybrid measured 95 ms). With the fallback
 removed, plain penalty is **30 ms — 2.2× faster than bruteforce** — and the
 same toll now shows up only where it belongs, in `hybrid` (73 vs 66 ms,
 +10 %): the exact rerun for pairs that cannot produce a contact. Gating
