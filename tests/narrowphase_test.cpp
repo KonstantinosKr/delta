@@ -32,6 +32,7 @@ using delta::contact::contactpoint;
 using delta::contact::detection::bf;
 using delta::contact::detection::penalty;
 using delta::contact::detection::hybridWithPerTriangleFallBack;
+using delta::contact::detection::hybrid2dWithPerTriangleFallBack;
 using delta::contact::detection::hybridWithPerBatchFallBack;
 using delta::contact::detection::cleanHybridStatistics;
 using delta::contact::detection::getPenaltyFails;
@@ -93,6 +94,13 @@ static Contacts runHybrid(const Soup& A, const Soup& B, iREAL epsA, iREAL epsB)
 static Contacts runHybridBatch(const Soup& A, const Soup& B, iREAL epsA, iREAL epsB)
 {
   return hybridWithPerBatchFallBack(
+      A.x.data(), A.y.data(), A.z.data(), A.triangles(), epsA, true, 1,
+      B.x.data(), B.y.data(), B.z.data(), B.triangles(), epsB, true, 2);
+}
+
+static Contacts runHybrid2d(const Soup& A, const Soup& B, iREAL epsA, iREAL epsB)
+{
+  return hybrid2dWithPerTriangleFallBack(
       A.x.data(), A.y.data(), A.z.data(), A.triangles(), epsA, true, 1,
       B.x.data(), B.y.data(), B.z.data(), B.triangles(), epsB, true, 2);
 }
@@ -446,9 +454,10 @@ static void testCoplanarFastPath()
     CHECK(penC.empty());
   }
 
-  /* Far coplanar pair: Newton fails (coplanar), but the AABB separation is
-   * beyond the 2*eps margin so hybrid's gate skips the bf rerun and emits
-   * nothing — same result as bf (no contact within margin). */
+  /* Far coplanar pair: the AABB separation is beyond the 2*eps margin. Since
+   * the gate is hoisted before the penalty attempt, the pair is never
+   * attempted at all (and never falls back to bf) — same result as bf (no
+   * contact within margin), and no penalty fail is counted for it. */
   {
     Soup A, B;
     addTri(A, 0, 0, 0, 2, 0, 0, 0, 2, 0);
@@ -459,7 +468,44 @@ static void testCoplanarFastPath()
     Contacts hyC = runHybrid(A, B, eps, eps);
     CHECK(bfC.empty());
     CHECK(hyC.empty());
-    CHECK(getPenaltyFails() >= 1);        /* penalty attempted, gate skipped bf */
+    CHECK(getPenaltyFails() == 0);        /* gate hoisted: never attempted */
+
+    /* hybrid2d behaves the same on far pairs. */
+    cleanHybridStatistics();
+    Contacts h2d = runHybrid2d(A, B, eps, eps);
+    CHECK(h2d.empty());
+    CHECK(getPenaltyFails() == 0);
+  }
+
+  /* hybrid2d: coplanar separated pair is solved by the 2D projection solver
+   * instead of bf — same distance within tolerance, not bit-identical. */
+  {
+    Soup A, B;
+    addTri(A, 0, 0, 0, 2, 0, 0, 0, 2, 0);
+    addTri(B, 2.02, 0, 0, 4.02, 0, 0, 2.02, 2, 0);
+    const iREAL eps = 0.03;
+    cleanHybridStatistics();
+    Contacts bfC = runBF(A, B, eps, eps);
+    Contacts h2d = runHybrid2d(A, B, eps, eps);
+    CHECK(bfC.size() == 1u);
+    if (bfC.size() == 1u && h2d.size() == 1u)
+    {
+      CHECK_NEAR(bfC[0].getDistance(), h2d[0].getDistance(), 1e-12);
+      CHECK_NEAR(bfC[0].getDistance(), 0.02, 1e-12);
+      checkUnitNormal(h2d[0]);
+    }
+    else
+    {
+      std::printf("FAIL hybrid2d coplanar separated: bf %zu, hybrid2d %zu\n",
+                  bfC.size(), h2d.size());
+      ++failures;
+    }
+    /* A non-coplanar pair must still match bf bit-for-bit. */
+    Soup C;
+    addTri(C, 0.5, 0.5, 0.05, 0.5, 0.5, 0.5, 0.8, 0.8, 0.5);
+    Contacts bfC2 = runBF(C, B, eps, eps);
+    Contacts h2d2 = runHybrid2d(C, B, eps, eps);
+    checkSameFull(bfC2, h2d2, "hybrid2d non-coplanar bit-identical");
   }
 }
 

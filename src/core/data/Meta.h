@@ -32,6 +32,7 @@ namespace delta {
 					PenaltyTune,
 					HybridOnTrianglePairs,
 					HybridOnBatches,
+					Hybrid2d,
 					HybridTriangleStat,
 					HybridBatchStat,
 					GJK,

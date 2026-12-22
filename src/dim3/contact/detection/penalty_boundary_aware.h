@@ -60,6 +60,31 @@ namespace delta {
 		iREAL&          yPB,
 		iREAL&          zPB);
 
+	  /**
+	   * Exact closest points for coplanar / parallel triangle pairs: both
+	   * triangles are projected into a 2D orthonormal frame on A's plane, the
+	   * 2D closest-feature solve runs there and the witnesses are lifted back
+	   * to the 3D planes. Returns false when either triangle is degenerate or
+	   * the normals are not parallel within tolerance - the caller should use
+	   * bfSolver in that case. This is the 2D fast path used by hybrid2d's
+	   * fallback (no Newton, no bf 15-case evaluation).
+	   */
+	  bool coplanarParallelSolver(
+		const iREAL*    xCoordinatesOfTriangleA,
+		const iREAL*    yCoordinatesOfTriangleA,
+		const iREAL*    zCoordinatesOfTriangleA,
+
+		const iREAL*    xCoordinatesOfTriangleB,
+		const iREAL*    yCoordinatesOfTriangleB,
+		const iREAL*    zCoordinatesOfTriangleB,
+
+		iREAL&          xPA,
+		iREAL&          yPA,
+		iREAL&          zPA,
+		iREAL&          xPB,
+		iREAL&          yPB,
+		iREAL&          zPB);
+
 	  // Same parameter/result shape as penalty(): SoA triangle meshes,
 	  // triangle counts, epsilons, friction flags and particle ids.
 	  std::vector<contactpoint> penaltyBoundaryAware(

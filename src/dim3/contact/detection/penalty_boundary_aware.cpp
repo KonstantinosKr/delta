@@ -629,6 +629,63 @@ bool interiorBarycentric(const iREAL V0[3], const iREAL V1[3],
 
 } /* namespace */
 
+bool delta::contact::detection::coplanarParallelSolver(
+  const iREAL*    xCoordinatesOfTriangleA,
+  const iREAL*    yCoordinatesOfTriangleA,
+  const iREAL*    zCoordinatesOfTriangleA,
+  const iREAL*    xCoordinatesOfTriangleB,
+  const iREAL*    yCoordinatesOfTriangleB,
+  const iREAL*    zCoordinatesOfTriangleB,
+  iREAL&          xPA,
+  iREAL&          yPA,
+  iREAL&          zPA,
+  iREAL&          xPB,
+  iREAL&          yPB,
+  iREAL&          zPB)
+{
+  iREAL A[3][3], B[3][3];
+  for (int i = 0; i < 3; ++i)
+  {
+    A[i][0] = xCoordinatesOfTriangleA[i];
+    A[i][1] = yCoordinatesOfTriangleA[i];
+    A[i][2] = zCoordinatesOfTriangleA[i];
+    B[i][0] = xCoordinatesOfTriangleB[i];
+    B[i][1] = yCoordinatesOfTriangleB[i];
+    B[i][2] = zCoordinatesOfTriangleB[i];
+  }
+
+  iREAL BA[3], CA[3], ED[3], FD[3], BC[3], FG[3];
+  sub3(A[1], A[0], BA);
+  sub3(A[2], A[0], CA);
+  sub3(B[1], B[0], ED);
+  sub3(B[2], B[0], FD);
+  sub3(CA, BA, BC);
+  sub3(FD, ED, FG);
+  const iREAL s2 = (dot3(BA,BA) + dot3(CA,CA) + dot3(BC,BC) +
+                    dot3(ED,ED) + dot3(FD,FD) + dot3(FG,FG)) / 6.0;
+
+  if (isDegenerateTriangle(A) || isDegenerateTriangle(B) || !(s2 > 0.0) ||
+      !(s2 == s2))
+    return false;
+
+  iREAL nA[3], nB[3];
+  cross3(BA, CA, nA);
+  cross3(ED, FD, nB);
+  const iREAL lenA = length3(nA);
+  const iREAL lenB = length3(nB);
+  if (!(lenA > 0.0) || !(lenB > 0.0)) return false;
+  for (int k = 0; k < 3; ++k) { nA[k] /= lenA; nB[k] /= lenB; }
+  iREAL nC[3];
+  cross3(nA, nB, nC);
+  if (dot3(nC, nC) > kParallelNormalTol * kParallelNormalTol) return false;
+
+  ClosestPair res;
+  parallelFaceSolver(A, B, nA, nB, res);
+  xPA = res.pa[0]; yPA = res.pa[1]; zPA = res.pa[2];
+  xPB = res.pb[0]; yPB = res.pb[1]; zPB = res.pb[2];
+  return true;
+}
+
 bool delta::contact::detection::penaltyBoundaryAwareSolver(
   const iREAL*    xCoordinatesOfTriangleA,
   const iREAL*    yCoordinatesOfTriangleA,

@@ -1066,6 +1066,26 @@ void delta::core::Engine::evaluateCandidates(
 						particleB.getGlobalParticleID());
 
 			break;
+			case CollisionModel::Hybrid2d:
+
+			newContactPoints = delta::contact::detection::hybrid2dWithPerTriangleFallBack(
+						particleA._xCoordinates.data(),
+						particleA._yCoordinates.data(),
+						particleA._zCoordinates.data(),
+						particleA.getNumberOfTriangles(),
+						particleA.getEpsilon(),
+						particleA.getIsFriction(),
+						particleA.getGlobalParticleID(),
+
+						particleB._xCoordinates.data(),
+						particleB._yCoordinates.data(),
+						particleB._zCoordinates.data(),
+						particleB.getNumberOfTriangles(),
+						particleB.getEpsilon(),
+						particleB.getIsFriction(),
+						particleB.getGlobalParticleID());
+
+			break;
 			case CollisionModel::Convex:
 			{
 				const bool aMesh = particleA.getIsMesh() && particleA.getNumberOfTriangles() > 0;

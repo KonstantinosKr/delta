@@ -234,6 +234,10 @@ double kernelCall(const char* which, int threads, const Wall& a, const Wall& b)
       cps = delta::contact::detection::hybridWithPerBatchFallBack(
               a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
               b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
+    else if (std::string(which) == "hybrid2d")
+      cps = delta::contact::detection::hybrid2dWithPerTriangleFallBack(
+              a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
+              b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
     contacts = cps.size();
   }
   const double ms = 1000.0 * (now() - t0) / reps;
@@ -399,7 +403,8 @@ int main()
     const Wall& b = *g.b;
     std::printf("  geometry: %s\n", g.name);
     for (const char* which :
-         {"bruteforce", "penalty", "penalty-boundary-aware", "hybrid", "hybrid-batch"})
+         {"bruteforce", "penalty", "penalty-boundary-aware", "hybrid", "hybrid-batch",
+          "hybrid2d"})
     {
       const double one = kernelCall(which, 1, a, b);
       const double many = kernelCall(which, maxT, a, b);

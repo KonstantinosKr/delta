@@ -66,6 +66,31 @@ namespace delta {
 		const bool      frictionB,
 		const int 	    particleB);
 
+	  /**
+	   * hybrid-2d: the per-triangle hybrid with (a) the AABB gate hoisted
+	   * before the penalty-block attempt and (b) coplanar/parallel failed
+	   * pairs solved by the exact 2D projection solver instead of scalar
+	   * bfSolver. Non-coplanar failed pairs still rerun bfSolver, so they stay
+	   * bit-identical to brute force; the 2D-solved coplanar/parallel pairs
+	   * agree with bf in distance to FP tolerance but not bit-for-bit.
+	   */
+	  std::vector<contactpoint> hybrid2dWithPerTriangleFallBack(
+		const iREAL*    xCoordinatesOfPointsOfGeometryA,
+		const iREAL*    yCoordinatesOfPointsOfGeometryA,
+		const iREAL*    zCoordinatesOfPointsOfGeometryA,
+		const int       numberOfPointsOfGeometryA,
+		const iREAL     epsilonA,
+		const bool      frictionA,
+		const int 	    particleA,
+
+		const iREAL*    xCoordinatesOfPointsOfGeometryB,
+		const iREAL*    yCoordinatesOfPointsOfGeometryB,
+		const iREAL*    zCoordinatesOfPointsOfGeometryB,
+		const int       numberOfPointsOfGeometryB,
+		const iREAL     epsilonB,
+		const bool      frictionB,
+		const int	    particleB);
+
 	  std::vector<contactpoint> hybridWithPerBatchFallBack(
 		const iREAL*    xCoordinatesOfPointsOfGeometryA,
 		const iREAL*    yCoordinatesOfPointsOfGeometryA,

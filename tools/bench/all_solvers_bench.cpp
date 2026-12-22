@@ -429,6 +429,10 @@ WrapperRow timeWrapper(const Wall& a, const Wall& b, const std::string& solver, 
       cps = delta::contact::detection::hybridWithPerTriangleFallBack(
           a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
           b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
+    else if (solver == "hybrid2d")
+      cps = delta::contact::detection::hybrid2dWithPerTriangleFallBack(
+          a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
+          b.x.data(), b.y.data(), b.z.data(), b.triangles, 0.002, true, 2);
     else
       cps = delta::contact::detection::hybridWithPerBatchFallBack(
           a.x.data(), a.y.data(), a.z.data(), a.triangles, 0.002, true, 1,
@@ -562,7 +566,7 @@ int main(int argc, char** argv)
               wallA.triangles,
               static_cast<long>(wallA.triangles) * wallB.triangles, wrapperReps);
   const char* wrappers[] = {"bruteforce", "penalty", "penalty-boundary-aware",
-                            "hybrid", "hybrid-batch"};
+                            "hybrid", "hybrid-batch", "hybrid2d"};
   /* The detection wrappers parallelize internally when the mesh clears the
    * fork/join grain, so these are max-thread numbers — record them as such. */
   const int wrapperThreads = delta::core::parallel::threads();

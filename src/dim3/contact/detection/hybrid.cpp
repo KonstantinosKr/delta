@@ -28,6 +28,7 @@
 #include <memory>
 #include "core/Parallel.h"
 #include "dim3/contact/detection/hardennormal.h"
+#include "dim3/contact/detection/penalty_boundary_aware.h"
 
 namespace {
 
@@ -41,6 +42,12 @@ struct Scratch {
   std::vector<iREAL> xPA, yPA, zPA, xPB, yPB, zPB, d;
   std::unique_ptr<bool[]> failed;
   int failedCapacity = 0;
+  /* hoisted-gate compaction (see hybridImpl): per-A-triangle list of B
+   * triangles whose AABBs overlap the contact margin, with gathered coords */
+  std::vector<int> idx;
+  std::vector<iREAL> gx, gy, gz, gPAx, gPAy, gPAz, gPBx, gPBy, gPBz;
+  std::unique_ptr<bool[]> gfailed;
+  int gCapacity = 0;
   void ensure(int n) {
     if (static_cast<int>(xPA.size()) < n) {
       xPA.resize(n); yPA.resize(n); zPA.resize(n);
@@ -49,6 +56,20 @@ struct Scratch {
     if (n > failedCapacity) {
       failed.reset(new bool[n]);
       failedCapacity = n;
+    }
+  }
+  void ensureGathered(int count) {
+    if (static_cast<int>(idx.size()) < count) {
+      idx.resize(count);
+      gx.resize(3*count); gy.resize(3*count); gz.resize(3*count);
+      gPAx.resize(3*count); gPAy.resize(3*count); gPAz.resize(3*count);
+      gPBx.resize(3*count); gPBy.resize(3*count); gPBz.resize(3*count);
+    }
+    /* penaltySolverBlock indexes failed[] by vertex offset (slot*3), so the
+     * flag array must be vertex-sized like the pre-gather one. */
+    if (3*count + 3 > gCapacity) {
+      gfailed.reset(new bool[3*count + 3]);
+      gCapacity = 3*count + 3;
     }
   }
 };
@@ -101,38 +122,45 @@ iREAL delta::contact::detection::getBatchError() {
   return _batchError;
 }
 
-std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithPerTriangleFallBack(
+/*
+ * Shared body of hybrid and hybrid2d. Gate hoisted before the penalty-block
+ * attempt (2026-12-22): each A triangle first compacts the list of B
+ * triangles whose AABBs overlap the contact margin, and penaltySolverBlock
+ * runs only on those pairs. The AABB test is a sound lower bound on the true
+ * triangle distance, so a gated-out pair can never emit a contact (bf's
+ * wrapper skips the very same pairs); the block solver is lane-independent,
+ * so the surviving pairs keep bit-identical penalty results.
+ *
+ * use2dFallback: hybrid2d replaces the scalar bf fallback for coplanar /
+ * parallel pairs with the 2D projection solver (coplanarParallelSolver) -
+ * faster but not bit-identical to bf on those pairs; non-coplanar failed
+ * pairs still rerun bfSolver and stay bit-identical.
+ */
+namespace {
+using delta::contact::detection::penaltySolverBlock;
+using delta::contact::detection::bfSolver;
+using delta::contact::detection::coplanarParallelSolver;
+using delta::contact::contactpoint;
+std::vector<contactpoint> hybridImpl(
   const iREAL*    xCoordinatesOfPointsOfGeometryA,
   const iREAL*    yCoordinatesOfPointsOfGeometryA,
   const iREAL*    zCoordinatesOfPointsOfGeometryA,
   const int       numberOfPointsOfGeometryA,
   const iREAL     epsilonA,
   const bool      frictionA,
-  const int 		  particleA,
-
+  const int       particleA,
   const iREAL*    xCoordinatesOfPointsOfGeometryB,
   const iREAL*    yCoordinatesOfPointsOfGeometryB,
   const iREAL*    zCoordinatesOfPointsOfGeometryB,
   const int       numberOfPointsOfGeometryB,
   const iREAL     epsilonB,
   const bool      frictionB,
-  const int	      particleB)
+  const int       particleB,
+  const bool      use2dFallback)
 {
-
   __attribute__ ((aligned(byteAlignment))) iREAL MaxErrorOfPenalty = (epsilonA+epsilonB)/16;
   __attribute__ ((aligned(byteAlignment))) iREAL epsilonMargin = (epsilonA+epsilonB);
 
-  #if defined(__INTEL_COMPILER)
-  __assume_aligned(xCoordinatesOfPointsOfGeometryA, byteAlignment);
-  __assume_aligned(yCoordinatesOfPointsOfGeometryA, byteAlignment);
-  __assume_aligned(zCoordinatesOfPointsOfGeometryA, byteAlignment);
-
-  __assume_aligned(xCoordinatesOfPointsOfGeometryB, byteAlignment);
-  __assume_aligned(yCoordinatesOfPointsOfGeometryB, byteAlignment);
-  __assume_aligned(zCoordinatesOfPointsOfGeometryB, byteAlignment);
-  #endif
-
-  //convert to number of points
   int numberOfTrianglesA = numberOfPointsOfGeometryA * 3;
   int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
 
@@ -144,65 +172,100 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
 
   /* One slot per triangle of A (never B: the two meshes may have different
    * triangle counts). Each iA writes only its own slot, so the loop needs no
-   * lock and the sweep at the end keeps the serial order - which is what fixes
-   * the floating-point accumulation order downstream. */
+   * lock and the sweep at the end keeps the order of the serial run - which
+   * is what fixes the floating-point accumulation order downstream. */
   std::vector<std::vector<contactpoint>> perTriangle(numberOfTrianglesA / 3);
 
   DELTA_OMP_PARALLEL_FOR_IF(numberOfTrianglesA >= delta::core::parallel::kForkJoinGrain)
   for(int iA=0; iA<numberOfTrianglesA; iA+=3)
   {
-    const int scratchSize = numberOfTrianglesB + 3;
-    threadScratch.ensure(scratchSize);
-    iREAL* xPA = threadScratch.xPA.data();
-    iREAL* yPA = threadScratch.yPA.data();
-    iREAL* zPA = threadScratch.zPA.data();
-    iREAL* xPB = threadScratch.xPB.data();
-    iREAL* yPB = threadScratch.yPB.data();
-    iREAL* zPB = threadScratch.zPB.data();
-    iREAL* d = threadScratch.d.data();
-    bool* failed = threadScratch.failed.get();
+    const int nearCapacity = numberOfTrianglesB / 3;
+    threadScratch.ensureGathered(nearCapacity);
+    int* nearIdx = threadScratch.idx.data();
+    iREAL* gx = threadScratch.gx.data();
+    iREAL* gy = threadScratch.gy.data();
+    iREAL* gz = threadScratch.gz.data();
+    iREAL* gPAx = threadScratch.gPAx.data();
+    iREAL* gPAy = threadScratch.gPAy.data();
+    iREAL* gPAz = threadScratch.gPAz.data();
+    iREAL* gPBx = threadScratch.gPBx.data();
+    iREAL* gPBy = threadScratch.gPBy.data();
+    iREAL* gPBz = threadScratch.gPBz.data();
+    bool* gfailed = threadScratch.gfailed.get();
     AABB aabbA;
     triAABB(xCoordinatesOfPointsOfGeometryA+iA, yCoordinatesOfPointsOfGeometryA+iA,
             zCoordinatesOfPointsOfGeometryA+iA, aabbA);
 
-    penaltySolverBlock(xCoordinatesOfPointsOfGeometryA+(iA),
-                       yCoordinatesOfPointsOfGeometryA+(iA),
-                       zCoordinatesOfPointsOfGeometryA+(iA),
-                       xCoordinatesOfPointsOfGeometryB,
-                       yCoordinatesOfPointsOfGeometryB,
-                       zCoordinatesOfPointsOfGeometryB,
-                       numberOfTrianglesB / 3,
-                       xPA, yPA, zPA, xPB, yPB, zPB, failed,
-                       4 /* bail to bf after 4 Newton iterations */);
+    /* Hoisted AABB gate + compaction. */
+    int nearCount = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
+      if (aabbFartherThan(aabbA, aabbB[iB / 3], epsilonMargin)) continue;
+      const int g = nearCount * 3;
+      nearIdx[nearCount] = iB / 3;   /* triangle index; scaled back on read */
+      gx[g]   = xCoordinatesOfPointsOfGeometryB[iB];
+      gx[g+1] = xCoordinatesOfPointsOfGeometryB[iB+1];
+      gx[g+2] = xCoordinatesOfPointsOfGeometryB[iB+2];
+      gy[g]   = yCoordinatesOfPointsOfGeometryB[iB];
+      gy[g+1] = yCoordinatesOfPointsOfGeometryB[iB+1];
+      gy[g+2] = yCoordinatesOfPointsOfGeometryB[iB+2];
+      gz[g]   = zCoordinatesOfPointsOfGeometryB[iB];
+      gz[g+1] = zCoordinatesOfPointsOfGeometryB[iB+1];
+      gz[g+2] = zCoordinatesOfPointsOfGeometryB[iB+2];
+      ++nearCount;
     }
 
-    // Per triangle pair fallback: only failed pairs rerun with bf, so a
-    // fallback pair is bit-identical to brute force and successful penalty
-    // pairs keep the iterative path.
-    int failedCount = 0;
-    for (int iB=0; iB<numberOfTrianglesB; iB+=3)
+    if (nearCount > 0)
     {
-      if (failed[iB])
+      penaltySolverBlock(xCoordinatesOfPointsOfGeometryA+(iA),
+                         yCoordinatesOfPointsOfGeometryA+(iA),
+                         zCoordinatesOfPointsOfGeometryA+(iA),
+                         gx, gy, gz, nearCount,
+                         gPAx, gPAy, gPAz, gPBx, gPBy, gPBz, gfailed,
+                         4 /* bail to bf after 4 Newton iterations */);
+    }
+    threadScratch.ensure(nearCount + 3);
+    iREAL* d = threadScratch.d.data();
+    for (int j=0; j<nearCount; ++j)
+    {
+      const int i = j * 3;
+      d[j] = std::sqrt(((gPBx[i]-gPAx[i])*(gPBx[i]-gPAx[i]))+((gPBy[i]-gPAy[i])*(gPBy[i]-gPAy[i]))+((gPBz[i]-gPAz[i])*(gPBz[i]-gPAz[i])));
+    }
+
+    // Per gathered pair fallback: only failed pairs rerun the exact solvers,
+    // so a fallback pair is bit-identical to brute force (hybrid) or solved
+    // by the 2D projection solver (hybrid2d, coplanar/parallel only).
+    int failedCount = 0;
+    for (int j=0; j<nearCount; ++j)
+    {
+      if (gfailed[j * 3])   /* block flags are stored per vertex offset */
       {
         failedCount++;
-        if (aabbFartherThan(aabbA, aabbB[iB / 3], epsilonMargin)) {
-          /* AABB separation > contact margin: bf would emit no contact.
-           * Failed-lane points may lie outside the triangle, so force the
-           * stored distance out of the margin as well. */
-          d[iB] = 1e99;
-          continue;
+        const int i = j * 3;
+        const int iB = nearIdx[j] * 3;
+        bool solved2d = false;
+        if (use2dFallback)
+        {
+          solved2d = delta::contact::detection::coplanarParallelSolver(
+              xCoordinatesOfPointsOfGeometryA+(iA),
+              yCoordinatesOfPointsOfGeometryA+(iA),
+              zCoordinatesOfPointsOfGeometryA+(iA),
+              xCoordinatesOfPointsOfGeometryB+(iB),
+              yCoordinatesOfPointsOfGeometryB+(iB),
+              zCoordinatesOfPointsOfGeometryB+(iB),
+              gPAx[i], gPAy[i], gPAz[i], gPBx[i], gPBy[i], gPBz[i]);
         }
-        bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
-        				yCoordinatesOfPointsOfGeometryA+(iA),
-					zCoordinatesOfPointsOfGeometryA+(iA),
-					xCoordinatesOfPointsOfGeometryB+(iB),
-					yCoordinatesOfPointsOfGeometryB+(iB),
-					zCoordinatesOfPointsOfGeometryB+(iB),
-					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
-        d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
+        if (!solved2d)
+        {
+          bfSolver(xCoordinatesOfPointsOfGeometryA+(iA),
+                   yCoordinatesOfPointsOfGeometryA+(iA),
+                   zCoordinatesOfPointsOfGeometryA+(iA),
+                   xCoordinatesOfPointsOfGeometryB+(iB),
+                   yCoordinatesOfPointsOfGeometryB+(iB),
+                   zCoordinatesOfPointsOfGeometryB+(iB),
+                   gPAx[i], gPAy[i], gPAz[i], gPBx[i], gPBy[i], gPBz[i]);
+        }
+        d[j] = std::sqrt(((gPBx[i]-gPAx[i])*(gPBx[i]-gPAx[i]))+((gPBy[i]-gPAy[i])*(gPBy[i]-gPAy[i]))+((gPBz[i]-gPAz[i])*(gPBz[i]-gPAz[i])));
       }
     }
 
@@ -219,25 +282,28 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
       }
     }
 
-    // Grab the contacts and insert them into the result
+    // Grab the contacts and insert them into the result (gathered order is
+    // ascending iB, so the contact order matches the ungated run).
     std::vector<contactpoint>& nearestContactPoint = perTriangle[iA / 3];
     int hits = 0;
-    for (int iB=0; iB<numberOfTrianglesB; iB+=3)
+    for (int j=0; j<nearCount; ++j)
     {
-      hits += (d[iB] <= epsilonMargin);
+      hits += (d[j] <= epsilonMargin);
     }
     nearestContactPoint.resize(hits);
 
-    for (int iB=0, next=0; iB<numberOfTrianglesB; iB+=3)
+    for (int j=0, next=0; j<nearCount; ++j)
     {
-      if (d[iB] <= epsilonMargin)
+      if (d[j] <= epsilonMargin)
       {
-        contactpoint cp(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
+        const int i = j * 3;
+        const int iB = nearIdx[j] * 3;
+        contactpoint cp(gPAx[i], gPAy[i], gPAz[i], epsilonA, particleA, gPBx[i], gPBy[i], gPBz[i], epsilonB, particleB, frictionA && frictionB);
 
         hardenNormal(cp,
                      xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
                      xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
-                     d[iB]);
+                     d[j]);
 
         nearestContactPoint[next++] = cp;
       }
@@ -248,6 +314,55 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
   for (std::size_t t = 0; t < perTriangle.size(); t++)
     result.insert(result.end(), perTriangle[t].begin(), perTriangle[t].end());
   return result;
+}
+}  // namespace
+
+std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithPerTriangleFallBack(
+  const iREAL*    xCoordinatesOfPointsOfGeometryA,
+  const iREAL*    yCoordinatesOfPointsOfGeometryA,
+  const iREAL*    zCoordinatesOfPointsOfGeometryA,
+  const int       numberOfPointsOfGeometryA,
+  const iREAL     epsilonA,
+  const bool      frictionA,
+  const int       particleA,
+  const iREAL*    xCoordinatesOfPointsOfGeometryB,
+  const iREAL*    yCoordinatesOfPointsOfGeometryB,
+  const iREAL*    zCoordinatesOfPointsOfGeometryB,
+  const int       numberOfPointsOfGeometryB,
+  const iREAL     epsilonB,
+  const bool      frictionB,
+  const int       particleB)
+{
+  return hybridImpl(xCoordinatesOfPointsOfGeometryA, yCoordinatesOfPointsOfGeometryA,
+                    zCoordinatesOfPointsOfGeometryA, numberOfPointsOfGeometryA,
+                    epsilonA, frictionA, particleA,
+                    xCoordinatesOfPointsOfGeometryB, yCoordinatesOfPointsOfGeometryB,
+                    zCoordinatesOfPointsOfGeometryB, numberOfPointsOfGeometryB,
+                    epsilonB, frictionB, particleB, false /* bf fallback */);
+}
+
+std::vector<delta::contact::contactpoint> delta::contact::detection::hybrid2dWithPerTriangleFallBack(
+  const iREAL*    xCoordinatesOfPointsOfGeometryA,
+  const iREAL*    yCoordinatesOfPointsOfGeometryA,
+  const iREAL*    zCoordinatesOfPointsOfGeometryA,
+  const int       numberOfPointsOfGeometryA,
+  const iREAL     epsilonA,
+  const bool      frictionA,
+  const int       particleA,
+  const iREAL*    xCoordinatesOfPointsOfGeometryB,
+  const iREAL*    yCoordinatesOfPointsOfGeometryB,
+  const iREAL*    zCoordinatesOfPointsOfGeometryB,
+  const int       numberOfPointsOfGeometryB,
+  const iREAL     epsilonB,
+  const bool      frictionB,
+  const int       particleB)
+{
+  return hybridImpl(xCoordinatesOfPointsOfGeometryA, yCoordinatesOfPointsOfGeometryA,
+                    zCoordinatesOfPointsOfGeometryA, numberOfPointsOfGeometryA,
+                    epsilonA, frictionA, particleA,
+                    xCoordinatesOfPointsOfGeometryB, yCoordinatesOfPointsOfGeometryB,
+                    zCoordinatesOfPointsOfGeometryB, numberOfPointsOfGeometryB,
+                    epsilonB, frictionB, particleB, true /* 2D fallback */);
 }
 
 std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTriangleStat(

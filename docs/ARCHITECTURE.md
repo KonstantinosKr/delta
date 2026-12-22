@@ -246,7 +246,8 @@ scenario remain. The app's default scenario loads `input/dim3/hopper.mbfcp` if p
 | `BruteForce` | `bf()` | 6 point-to-triangle + 9 segment-to-segment evaluations per triangle pair |
 | `Penalty` | `penalty()` | Algorithm 5 Newton penalty solver (SIMD block); **no fallback** — pairs where Newton fails (coplanar/degenerate) emit no contact; the exact fallback is hybrid's contract |
 | `PenaltyBoundaryAware` | `penalty_boundary_aware.*` | separate model: interior penalty only when certified/interior; otherwise exact 6 vertex-face + 9 edge-edge + 2D coplanar/parallel-face solver |
-| `HybridOnTrianglePairs` | `hybridWithPerTriangleFallBack()` | penalty first, per failing triangle pair falls back to `bfSolver` only when the triangle AABBs are within the contact margin (sound lower-bound gate); bit-identical to brute force |
+| `HybridOnTrianglePairs` | `hybridWithPerTriangleFallBack()` | penalty first, per failing triangle pair falls back to `bfSolver`; AABB gate hoisted *before* the penalty-block attempt (sound lower-bound gate, results bit-identical to brute force) |
+| `Hybrid2d` | `hybrid2dWithPerTriangleFallBack()` | same as `HybridOnTrianglePairs` with the hoisted gate, but coplanar/parallel failed pairs are solved by the exact 2D projection solver (`coplanarParallelSolver()` in `penalty_boundary_aware.*`) instead of scalar `bfSolver` — faster on coplanar walls, not bit-identical on those pairs (FP-tolerance agreement); non-coplanar pairs stay bit-identical |
 | `HybridOnBatches` | `hybridWithPerBatchFallBack()` | duplicate of `hybridWithPerTriangleFallBack()`: the two functions are identical apart from variable names (see “Hybrid duplicates” below) |
 | `Convex` | `convex_narrowphase.*`, `TriBvh`, `ObstacleBvh` | new convex/non-convex path (see below) |
 | `none` | none | no contacts |

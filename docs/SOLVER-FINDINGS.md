@@ -233,17 +233,28 @@ wrapper-level penalty skips the whole workload (40 vs 33 ms gated bf, 0 contacts
   ~1.6–2.4× bruteforce per pair, ~135× the gated bf wrapper per
   call (4506 vs 33 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
-- **`hybrid`** — bruteforce-accuracy (bit-identical by test contract) with
-  AABB-gated fallback; second-fastest exact model now that bf's wrapper is
-  also gated: walls 65 vs bf 33 ms, soup 20 vs 1.9 ms, stacks 162 vs 24 ms.
-  Its gate sits after the penalty-block attempt (so it still pays block over
-  all pairs); hoisting the gate before the block is the break-even change
-  (below). Pair-level `hybrid-pair` uses block+AABB gate: walls 27 vs 168 ns
-  bf (gate-dominated — only hybrid-pair pays the gate there), converging
-  overlap 84 vs 183 ns. Newton cap is 4 (see §5).
-- **`hybrid-batch`** — duplicate of `hybrid` (same code, cosmetic diff);
-  kept labelled as duplicate, CLI `hybridbatches` maps to `hybrid` with a
-  warning.
+- **`hybrid`** — bruteforce-accuracy (bit-identical by test contract); its
+  AABB gate is now **hoisted before the penalty-block attempt** (2026-12-22,
+  applied only to `hybrid`/`hybrid2d`, not the legacy batch variants): only
+  margin-resident pairs are attempted and the fallback reruns bf on the same
+  pairs as before, so results stay bit-identical while the wasted block work
+  on far pairs disappears — walls kernel 64.5 → ~33 ms (probe), at parity
+  with gated bf. Pair-level `hybrid-pair` uses block+AABB gate: walls 27 vs
+  168 ns bf (gate-dominated — only hybrid-pair pays the gate there),
+  converging overlap 84 vs 183 ns. Newton cap is 4 (see §5).
+- **`hybrid-batch`** — duplicate of `hybrid` (same code, cosmetic diff); kept
+  labelled as duplicate; **keeps the old gate-after-block structure** (the
+  hoist below applies only to `hybrid`/`hybrid2d`).
+- **`hybrid2d`** — hybrid with (a) the AABB gate hoisted *before* the
+  penalty-block attempt and (b) coplanar/parallel failed pairs solved by the
+  exact 2D projection solver (`coplanarParallelSolver`, shared with
+  penalty-boundary-aware) instead of scalar `bfSolver`. Non-coplanar failed
+  pairs still rerun bfSolver bit-identically; 2D-solved pairs agree with bf
+  in distance to FP tolerance but contact membership at an exact margin tie
+  can flip (same effect as pba's parallel-face solver). Walls kernel 16T:
+  hybrid2d 29 ms vs gated bf 32 ms vs hybrid 33 ms (probe on the walls
+  workload, 2026-12-22 — refresh with the next full run); hybrid's hoist
+  alone took it from 64.5 to ~33 ms with contacts bit-identical to bf.
 - **`convex` (GJK/EPA)** — 1231 ns per convex cube pair (199/200 pairs
   within 4 mm), the fastest engine model on the 36-box pile (0.9 ms/step),
   but scaling saturates at ~1.4× (per-pair serial work).
@@ -316,13 +327,16 @@ wrapper-level penalty skips the whole workload (40 vs 33 ms gated bf, 0 contacts
    (1.00×) and the Sphere driver pair-loop (loses speed at 16 threads).
 
 Not worth more effort: more cap tuning, bruteforce SIMD lanes, hoisting the
-coplanar check — all measured or bounded to noise by this campaign.
+plain-penalty coplanar check — all measured or bounded to noise by this
+campaign. (The hybrid gate hoist and the hybrid2d 2D fallback were worth it
+and are implemented — see §3.)
 
 ## 7. Naming (canonical set)
 
 One canonical name per solver across CLI, enum, benchmarks and docs:
 `sphere`, `bruteforce`, `penalty` (SIMD block, no fallback; kernel variants
 `penalty-scalar`/`penalty-block`), `penalty-boundary-aware`, `hybrid`,
-`hybrid-pair` (pair-level hybrid decision cost), `hybrid-batch` (duplicate,
+`hybrid-pair` (pair-level hybrid decision cost), `hybrid2d` (2D-fallback
+hybrid), `hybrid-batch` (duplicate,
 labelled as such in outputs), `convex`. Deprecated CLI aliases:
 `hybridbatches`, `penaltyboundaryaware`.
