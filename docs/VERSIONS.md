@@ -8,6 +8,34 @@ commits incrementally.
 
 ---
 
+## v1188 — 2026-12-22 — `0f779577`
+**Serial broadphase: fix 2.2x over-large halo reach/cell size and store lightweight collision partner snapshots instead of copying ParticleRecords (hopper ~2.4x 1T / ~1.6x 16T faster, same contacts)**
+
+- commit: `0f779577134bdd881d86ceb9818e478a68cacf00`
+- changed: 5 files changed, +82 / -24 lines
+- paths: `README.md`, `docs/ARCHITECTURE.md`, `docs/SOLVER-FINDINGS.md`, `src/core/data/Meta.h`, `src/dim3/backends/serial/Engine.cpp`
+
+## v1187 — 2026-12-22 — `ab016c90`
+**Merge branch 'master' of github.com:KonstantinosKr/delta**
+
+- commit: `ab016c9033ea33e955e7e3fe3f88f4a29ca4ef23`
+- changed: 0 files changed, +0 / -0 lines
+- paths: `(no files)`
+
+## v1186 — 2026-12-22 — `41f3fe1e`
+**Docs: sync README model-selection table and bottom line with run 20261222-120623, correct stale figures in solver findings and thesis chapters**
+
+- commit: `41f3fe1ec80077565cb6102d2fdde5370d7e2723`
+- changed: 4 files changed, +39 / -32 lines
+- paths: `README.md`, `docs/SOLVER-FINDINGS.md`, `docs/full_documentation/chapters/04_contact_detection.tex`, `docs/full_documentation/chapters/12_tests_bench.tex`
+
+## v1185 — 2026-12-22 — `c15e1a23`
+**Docs: record consolidation commit in version history**
+
+- commit: `c15e1a2317249d2684a594f4d04c1fe5f2c711c9`
+- changed: 1 file changed, +14 / -0 line
+- paths: `docs/VERSIONS.md`
+
 ## v1184 — 2026-12-22 — `5cb851e3`
 **Docs: consolidate related Markdown (HISTORY.md, THESIS-MAPPING §9, SOLVER-FINDINGS §8, Versioning in README); remove superseded files; fix image link**
 
