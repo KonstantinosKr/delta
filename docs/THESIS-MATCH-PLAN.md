@@ -1,7 +1,7 @@
 # Thesis match + performance plan (status)
 
 This started as the ordered plan after the P0 review passes. Most of P0 and
-the first implementation wave are done; the live open list is `TODO.md`.
+the first implementation wave are done; the live open list is `docs/ROADMAP.md`.
 
 ## Done
 

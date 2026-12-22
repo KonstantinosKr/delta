@@ -5,6 +5,10 @@ next benchmark run on a compute node can regenerate a correct, complete set.
 No plots were regenerated in this branch because `tools/bench/results/` is
 git-ignored and was not present.
 
+**Note (2026-12-22):** all numbers below predate the AABB gate added to the
+bruteforce wrapper and hybrid's fallback that day; they are superseded by
+`docs/SOLVER-FINDINGS.md` and run `tools/bench/results/20261222-095004/`.
+
 ## What is already correct (run 20261221-162707)
 
 - `docs/benchmarks/pair_solvers.png`: bar values match the findings table:
@@ -34,7 +38,7 @@ git-ignored and was not present.
    `pair_solvers.png` and `scalar_vs_simd.png` plot only `ns_per_pair`;
    `contacts` and `fallback` from the CSV are ignored. On coplanar walls
    penalty-block's 20 ns is a 100%-fallback rejection, not a solved contact.
-   Plain penalty's -62 % contact loss on walls is also invisible in
+   Plain penalty's missed degenerate contacts on walls are also invisible in
    `wrapper_calls.png`. Add annotations/panels for fallback % and/or contacts.
 
 3. **Hybrid is missing from pair-level plots.**

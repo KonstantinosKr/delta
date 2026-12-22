@@ -10,7 +10,7 @@ Contacts are soft: bodies are detected with tolerance `epsilon`, and overlap
 depth drives a linear spring–dashpot normal law plus Coulomb-limited friction.
 The build currently passes **18/18 ctest** on the serial build
 (`DELTA_USE_AMREX=OFF`, OpenMP enabled). Benchmarks are not published; see
-`TODO.md` for open work.
+`docs/ROADMAP.md` for open work.
 
 ---
 
@@ -591,9 +591,9 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
   mass/radius/spacing in `configuration.cpp`.
 - **New IO format**: `core/io/read.*` or `FrameStaging.*`; keep validation and
   failure throwing.
-- **Performance work**: profile first; see `TODO.md` (SIMD batching, manifolds,
+- **Performance work**: profile first; see `docs/ROADMAP.md` (SIMD batching, manifolds,
   persistent contacts, dynamic dt subcycling, GPU, AMReX multi-rank hierarchy).
   Keep benchmarks off dev containers; run on a benchmark machine.
 
 See also `docs/SPEC.md` (contract), `docs/THESIS-MAPPING.md` (thesis coverage),
-`docs/PARALLEL-PLAN.md` (OpenMP baseline), `TODO.md` (open work).
+`docs/PARALLEL-PLAN.md` (OpenMP baseline), `docs/ROADMAP.md` (open work).

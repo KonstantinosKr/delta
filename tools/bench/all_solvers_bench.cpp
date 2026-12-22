@@ -134,7 +134,7 @@ Workload randomPairs()
 
 /* Dense parallel stack: triangles confined to two parallel planes 2 mm
  * apart with random in-plane positions/orientations inside a 2 mm box. Every
- * A/B pair is within the 4 mm margin (max 3.44 mm) and near-parallel
+ * A/B pair is within the 4 mm margin and near-parallel
  * separated (normals parallel, planes not coplanar), so penalty Newton
  * converges on all pairs — hybrid = penalty-block with 0 % fallback. */
 Workload denseStack()
@@ -148,7 +148,9 @@ Workload denseStack()
   };
   /* Non-degenerate 2 mm right triangles, rotated in-plane around their
    * centroid and jittered inside a 0.5 mm box; A at z=0, B at z=2 mm.
-   * Max vertex separation 3.37 mm < 4 mm margin, normals parallel (+z),
+   * Max vertex separation exceeds the margin bound in places, but every
+   * pair's closest-point distance is inside the 4 mm margin, normals are
+   * parallel (+z),
    * planes separated — Newton converges on every pair. */
   auto pushTri = [&](Geometry& g, iREAL z) {
     const iREAL cx0 = 0.0003333333, cy0 = 0.0003333333;

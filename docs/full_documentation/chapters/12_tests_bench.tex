@@ -111,23 +111,28 @@ penalty block's coplanar pre-check exits immediately (20\,ns/pair); the 20\,ns i
 under the no-fallback contract plain penalty emits no contact there. On
 random oriented pairs Newton also fails on essentially every pair (100\%
 fallback), but only after burning its iterations: penalty-block still
-costs less than brute force (131 vs 364\,ns) while producing zero solved
+costs less than brute force (130 vs 368\,ns) while producing zero solved
 pairs. Only the parallel-overlap workload converges (2--3 iterations,
-0\% fallback), where penalty-block wins outright (84 vs 173\,ns). The
+0\% fallback), where penalty-block wins outright (84 vs 183\,ns). The
 per-pair \code{hybrid-pair} row (penalty first, brute force on fallback,
-no SIMD amortisation) confirms the arithmetic: 28 vs 166\,ns on walls,
-496 vs 373\,ns on random pairs, 85\,ns on converging pairs. At wrapper
+no SIMD amortisation) needs one caveat: on walls only \code{hybrid-pair}
+pays the AABB gate (the bruteforce row calls \code{bfSolver} directly), so
+its 27 vs 168\,ns reflects the gate, not cheaper arithmetic; on random
+pairs both are ungated and the toll is real (487 vs 368\,ns); on
+converging pairs it is just penalty (84\,ns). At wrapper
 level (run 20261222-095004) with the AABB precheck in BOTH the bruteforce
 wrapper and hybrid's fallback, gated bruteforce is the fastest exact model:
 33\,ms on the walls vs hybrid 65\,ms (both identical 205\,194 contacts),
-and 1.9 vs 20\,ms on the soup; plain penalty is 46\,ms but returns 0
-contacts; boundary-aware 4357\,ms per call at 16 threads. \code{bf} is
+and 1.9 vs 20\,ms on the soup; plain penalty is 40\,ms but returns 0
+contacts; boundary-aware 4506\,ms per call at 16 threads. \code{bf} is
 branch-heavy and does not benefit from SIMD lanes. Hybrid's remaining edge
 is the near-pair break-even (analysis): after gating only near pairs remain,
-bruteforce 172\,ns/pair vs penalty-block 84\,ns converging or 193\,ns
-(attempt + fallback) failing --- hybrid wins iff more than about 20\% of
-near pairs converge; hoisting hybrid's gate before the penalty attempt is
-that next step.
+bruteforce 183\,ns/pair (converging cost) vs penalty-block 84\,ns, or
+21\,ns attempt + 168\,ns fallback = 189\,ns for coplanar-type failures ---
+hybrid wins iff more than about 6\% of near pairs converge, and only when
+failures are fast: slow-failing pairs (about 315\,ns) can never beat gated
+bruteforce; hoisting hybrid's gate before the penalty attempt is that next
+step.
 
 \paragraph{Model selection (December 2026 verdicts).}
 \begin{longtable}{p{0.30\textwidth}p{0.26\textwidth}p{0.38\textwidth}}
@@ -136,19 +141,22 @@ Workload & Model & Why \\
 \midrule
 General triangle meshes & \code{bruteforce} (AABB-gated) or \code{hybrid} & Both bit-exact; gated
 bruteforce is fastest in current plots (33 vs 65\,ms wrapper walls), hybrid
-wins on near pairs that are $>20\%$ converging once its gate is hoisted
+wins on near sets that are majority converging once its gate is hoisted
 before the block. \\
 Degenerate/coplanar-heavy & \code{bruteforce} (AABB-gated) & 33\,ms wrapper
-walls vs hybrid 65\,ms (identical contacts); plain penalty 46\,ms but
+walls vs hybrid 65\,ms (identical contacts); plain penalty 40\,ms but
 returns 0 contacts. \\
-Converging meshes & \code{hybrid}, never plain \code{penalty} & Under the no-fallback contract plain penalty loses about 62\% contacts on
-walls at kernel level (2374 vs 6196) and 100\% at wrapper level (0 of 205\,194). \\
+Converging meshes & \code{hybrid}, never plain \code{penalty} & Under the no-fallback contract plain penalty emits no contact for pairs where
+Newton fails: 100\% at wrapper level (0 of 205\,194 on walls). The
+pair-level 2374 vs 6196 figure is a bench artefact (margin hits counted
+without the failed flag) and overstates what a real caller would see.
+\\
 Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
-(0.9\,ms/step); scaling saturates at about 1.2$\times$. \\
+(0.9\,ms/step); scaling saturates at about 1.1$\times$. \\
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
 solver-bound. \\
 Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
-about $13.7\times$ wrapper cost (4.42\,s vs 0.32\,s) and 1.00$\times$ scaling. \\
+about $135\times$ the gated bf wrapper cost (4.51\,s vs 33\,ms) and 1.00$\times$ scaling. \\
 \bottomrule
 \end{longtable}
 
@@ -156,9 +164,9 @@ Thread scaling (1 to 16 threads, AVX2), per geometry: with the AABB gate
 gated bruteforce is fastest exact everywhere --- 23 vs 65\,ms on coplanar
 walls (205\,194 contacts), 1.9 vs 20\,ms on the beyond-margin soup
 (0 contacts), 24 vs 162\,ms on near-parallel stacks (164\,025 contacts),
-scaling 4.8--9.4$\times$; plain penalty drops Newton failures (46\,ms
-walls, 0 contacts; 233\,ms stacks, 16\,154 contacts). Engine
-models 2.6--7.1$\times$ on the 36-box pile; the hopper (15\,651 bodies)
-caps near 1.85$\times$ because the serial driver/broadphase dominates. Detailed numbers and raw logs are in
+bf scaling 4.7--10.4$\times$; plain penalty drops Newton failures (41\,ms
+walls, 0 contacts; 247\,ms stacks, 16\,154 contacts). Engine
+models 2.7--7.0$\times$ on the 36-box pile; the hopper (15\,651 bodies)
+caps near 1.87$\times$ because the serial driver/broadphase dominates. Detailed numbers and raw logs are in
 \code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}
 currently publishes no measured tables (stale numbers were removed).

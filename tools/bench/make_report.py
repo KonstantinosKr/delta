@@ -637,8 +637,8 @@ def main():
         ax.legend(fontsize=7)
         figures.append(("hopper.png", fig))
 
-    # 5. kernel parallel speedup per geometry: bruteforce's benefit over the
-    # fallback-carrying models, and where it shrinks/reverses.
+    # 5. kernel parallel time per geometry at max threads: gated bruteforce
+    # vs the fallback-carrying models, and the one geometry where hybrid wins.
     fig, axes = plt.subplots(1, 3, figsize=(14.5, 4.6))
     geo_names = [g for g in
                  ("coplanar walls (degenerate)",
@@ -684,10 +684,10 @@ def main():
         ax.set_ylabel("ms per kernel call at max threads (log)")
         ax.grid(axis="y", alpha=0.3)
         ax.set_yscale("log")
-    fig.suptitle("Kernel call per geometry: bruteforce's benefit is a "
-                 "fallback-toll story — it grows with failing pairs and\n"
-                 "reverses only where Newton converges (pair-level, see "
-                 "pair_solvers.png)", fontsize=10)
+    fig.suptitle("Kernel call time per geometry at max threads (lower is "
+                 "better): gated bruteforce wins every geometry except the "
+                 "dense stack, where\nhybrid is faster at kernel level too "
+                 "(speedup ratios per model: thread_scaling.png)", fontsize=10)
     handles, names = axes[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="lower center", ncol=5, fontsize=7)
     fig.tight_layout(rect=(0, 0.09, 1, 0.88))

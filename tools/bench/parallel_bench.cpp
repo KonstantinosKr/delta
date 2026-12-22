@@ -326,7 +326,7 @@ int main()
   const Wall copB = makeGrid(45, 0.0015, 0.0);
   /* Dense parallel stack: random triangle soups confined to parallel planes
    * 2 mm apart inside a 2 mm box (800 triangles each >= grain). All pairs are
-   * within the 4 mm margin (max distance 3.44 mm) and near-parallel separated,
+   * within the 4 mm margin and near-parallel separated,
    * so Newton converges on every pair (no fallback). */
   auto makePlanarSoup = [](int n, iREAL z) -> Wall {
     Wall w;

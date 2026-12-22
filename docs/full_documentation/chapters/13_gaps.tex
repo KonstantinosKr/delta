@@ -5,7 +5,7 @@
 This chapter records where Delta deliberately differs from the thesis, which
 thesis parts are explicitly out of scope, and the open work tracked in
 \code{docs/THESIS-MAPPING.md}, \code{docs/THESIS-MATCH-PLAN.md},
-\code{docs/ROADMAP.md} and \code{TODO.md}.
+\code{docs/ROADMAP.md}.
 
 \section{Known discrepancies (D1--D5)}
 
@@ -17,7 +17,10 @@ Appendix A.4 (Algorithm 14) is a separate GJK simplex sub-distance. Delta
 implements Algorithm 5 in the plain penalty/hybrid kernels; the modern convex
 path is a separate GJK/EPA extension (\code{convex_narrowphase.*}), and the old
 dead GJK scaffolding was removed. The penalty solver is uncertified on essentially all random oriented
-pairs (Newton caps out); the hybrid fallback keeps those pairs exact.
+pairs (Newton caps out, measured in the \code{all\_solvers\_bench} pair
+section: 100\% fallback on that workload); the hybrid fallback keeps those
+pairs exact. The penalty \code{failed} flag also covers degenerate cases,
+not only the iteration cap.
 
 \paragraph{D2 --- \texttt{dtMax} uses $h_{\min}$.}
 Thesis \thesisref{7.1} writes $h_{\max}$ while \thesisref{7.2} writes
@@ -93,7 +96,7 @@ Halo $r = 1.001r$ & Halo $1.1r$ & Larger conservative pre-check radius only. \\
 
 \section{Open work (ordered by expected payoff)}
 
-From \code{docs/ROADMAP.md} and \code{TODO.md}:
+From \code{docs/ROADMAP.md}:
 \begin{enumerate}[nosep]
   \item \textbf{Broadphase for triangle models}: kernels currently receive all
   $A\times B$ pairs; \code{TriBvh}/\code{ObstacleBvh}/Verlet already exist but

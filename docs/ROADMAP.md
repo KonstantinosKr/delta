@@ -2,7 +2,7 @@
 
 Goal: someone who has never seen this repo can build it, run a scenario they care
 about, trust the numbers, and read a frame in ParaView — without reading `docs/`.
-Completed rows are removed; see `TODO.md` for the detailed open list and
+Completed rows are removed; see `docs/ARCHITECTURE.md` for the detailed open list and
 `docs/ARCHITECTURE.md` for how the code fits together.
 
 ## P0 — usability
@@ -33,8 +33,7 @@ Completed rows are removed; see `TODO.md` for the detailed open list and
 | 15 | GPU / partitioned contact (8.3) | Only after 7/13 give a correct parallel baseline. |
 
 Additional open items (persistent contacts, offline convex decomposition,
-dynamic-dt subcycling, threading/NUMA) are tracked in
-`TODO.md`.
+dynamic-dt subcycling, threading/NUMA) are tracked in `docs/ARCHITECTURE.md`.
 
 ## Explicitly not planned
 
