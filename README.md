@@ -206,10 +206,9 @@ output file columns.
 ### Granulate scenario videos
 
 `tools/scenarios/run_all.sh` runs five triangulated-granulate scenarios with
-`--collision-model hybrid` on the adaptive grid and renders
-one mp4 per run (`output/scenarios/<scenario>/<grid>/*.csv` →
-`<scenario>_<grid>.mp4`), with the canonical `adaptive` copies in
-`output/videos/<scenario>.mp4`. Every adaptive frame overlays the
+`--collision-model hybrid` on the adaptive grid and renders one mp4 per
+scenario (`output/scenarios/<scenario>/adaptive/*.csv` →
+`output/videos/<scenario>.mp4`). Every adaptive frame overlays the
 grid refinement cells coloured by level; the hopper is lifted above the floor
 and the runs are longer (20 000–24 000 steps):
 

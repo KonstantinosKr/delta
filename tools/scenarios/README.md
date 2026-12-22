@@ -55,8 +55,7 @@ python3 tools/scenarios/render_scenarios.py \
 Outputs:
 
 - `output/scenarios/<scenario>/<grid>/{walls,shapes,particles,grid}.csv` + `meta.txt`
-- `output/scenarios/<scenario>/<scenario>_<grid>.mp4`
-- `output/videos/<scenario>.mp4` (canonical `adaptive` copies)
+- `output/videos/<scenario>.mp4` (one adaptive-grid video per scenario)
 
 Runner flags: `--scenario`, `--grid`, `--out`, `--steps N`, `--frame-every N`,
 `--dt S`, `--spring K`. Defaults for the videos: `dt=2e-5`,
