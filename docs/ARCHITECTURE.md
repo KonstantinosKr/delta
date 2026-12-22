@@ -154,6 +154,10 @@ Object (world::structure) ──► ParticleRecord (core::data)
      - parallel over particles; each particle evaluates its stored contact
        points with `getContactsForces()` and updates velocity/angular velocity;
      - updates `_maxForceMagnitude`.
+   - Contact lists are flat `vector<vector<Collisions>>` indexed by local
+     particle index (no per-step map); alternating active/next buffers keep
+     their inner vector capacity. Candidate/resolved scratch vectors are reused
+     across steps while preserving replay order.
 3. `updatePosition()`:
    - gravity, semi-implicit position update, AABB walls, rotation matrix update,
      mesh vertex transform;
@@ -388,7 +392,11 @@ filters cached pairs.
   (the force-relevant kinematics/material fields) instead of copying the whole
   `ParticleRecord`. Per-pass whole-body mesh AABBs are cached once
   (`stepMeshBounds`); `hybrid` uses `aabbsSeparatedBeyond()` to skip separated
-  mesh pairs before triangle work.
+  mesh pairs before triangle work. `_activeCollisions` and
+  `_collisionsOfNextTraversal` are `vector<vector<Collisions>>` indexed by local
+  particle index; `_resolvedCandidates` and `_candidateScratch` are member
+  buffers reused across steps (cleared in `evaluateCandidates()` so the
+  brute-force path also resets them).
 - **Adaptive/reluctant `gridCandidates` cache (2026-12-22)**: `GridBody.reach`
   is `0.5*halo + 0.5*skin`, so GridHierarchy pair/node reach matches the
   half-halo `haloOverlap` predicate. A `GridCandidateCache` stores free-free

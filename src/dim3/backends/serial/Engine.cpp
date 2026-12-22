@@ -631,42 +631,32 @@ void delta::core::Engine::addCollision(
 	bool sphere
 ) {
 
-  //START initial insertion of collision vectors into _collisionsOfNextTraversal<id, collision> map for next move update of particle A and B
-  if( _collisionsOfNextTraversal.count(particleA.getGlobalParticleID())==0 ) {
-	  _collisionsOfNextTraversal.insert(
-		std::pair<int,std::vector<Collisions>>(particleA.getGlobalParticleID(), std::vector<Collisions>()));
+  const int localA = static_cast<int>(&particleA - _data.getAll().data());
+  const int localB = static_cast<int>(&particleB - _data.getAll().data());
+  if (localA < 0 || localB < 0 ||
+      localA >= (int)_collisionsOfNextTraversal.size() ||
+      localB >= (int)_collisionsOfNextTraversal.size())
+  {
+    newContactPoints.clear();
+    return;
   }
+  const int idA = particleA.getGlobalParticleID();
+  const int idB = particleB.getGlobalParticleID();
 
-  if( _collisionsOfNextTraversal.count(particleB.getGlobalParticleID())==0 ) {
-	  _collisionsOfNextTraversal.insert(
-		std::pair<int,std::vector<Collisions>>(particleB.getGlobalParticleID(), std::vector<Collisions>()));
-  }
-  //END
-
-  //START DATASET pointer
   Collisions* dataSetA = nullptr;
   Collisions* dataSetB = nullptr;
-  //END
-
-  //START if already exist | find and assign reference collision list to dataA or dataB particle
-  for (std::vector<delta::core::data::Meta::Collisions>::iterator p=_collisionsOfNextTraversal[particleA.getGlobalParticleID()].begin();
-		p!=_collisionsOfNextTraversal[particleA.getGlobalParticleID()].end(); p++)
+  for (std::vector<delta::core::data::Meta::Collisions>::iterator p =
+         _collisionsOfNextTraversal[localA].begin();
+       p != _collisionsOfNextTraversal[localA].end(); p++)
   {
-	if(p->_partner.globalParticleID==particleB.getGlobalParticleID())
-	{
-	  dataSetA = &(*p);
-	}
+    if (p->_partner.globalParticleID == idB) { dataSetA = &(*p); }
   }
-
-  for(std::vector<delta::core::data::Meta::Collisions>::iterator p=_collisionsOfNextTraversal[particleB.getGlobalParticleID()].begin();
-	 p!=_collisionsOfNextTraversal[particleB.getGlobalParticleID()].end(); p++)
+  for (std::vector<delta::core::data::Meta::Collisions>::iterator p =
+         _collisionsOfNextTraversal[localB].begin();
+       p != _collisionsOfNextTraversal[localB].end(); p++)
   {
-	if(p->_partner.globalParticleID==particleA.getGlobalParticleID())
-	{
-	  dataSetB = &(*p);
-	}
+    if (p->_partner.globalParticleID == idA) { dataSetB = &(*p); }
   }
-  //END
 
   if((dataSetA!=nullptr && dataSetB!=nullptr)) {
 	newContactPoints.clear();
@@ -682,15 +672,15 @@ void delta::core::Engine::addCollision(
 	//copy here would double the force on A and cancel it on B.
 	delta::core::data::Meta::Collisions collisionA;
 	collisionA._partner = makePartnerSnapshot(particleB);
-	_collisionsOfNextTraversal[particleA.getGlobalParticleID()].push_back(collisionA);
+	_collisionsOfNextTraversal[localA].push_back(collisionA);
 	delta::core::data::Meta::Collisions collisionB;
 	collisionB._partner = makePartnerSnapshot(particleA);
-	_collisionsOfNextTraversal[particleB.getGlobalParticleID()].push_back(collisionB);
+	_collisionsOfNextTraversal[localB].push_back(collisionB);
 	//END push_back
 
 	//START reference of vector to data A and B ready to used
-	dataSetA = &(_collisionsOfNextTraversal[particleA.getGlobalParticleID()].back());
-	dataSetB = &(_collisionsOfNextTraversal[particleB.getGlobalParticleID()].back());
+	dataSetA = &(_collisionsOfNextTraversal[localA].back());
+	dataSetB = &(_collisionsOfNextTraversal[localB].back());
 	//END
   }
   //END
@@ -724,7 +714,10 @@ delta::core::State delta::core::Engine::getState()
 
 int delta::core::Engine::getNumberOfCollisions()
 {
-  return _activeCollisions.size();
+  int count = 0;
+  for (std::size_t i = 0; i < _activeCollisions.size(); ++i)
+    if (!_activeCollisions[i].empty()) ++count;
+  return count;
 }
 
 void delta::core::Engine::prepareConvexCache()
@@ -925,23 +918,28 @@ void delta::core::Engine::evaluateCandidates(
 {
   limitActiveLevelsToDriverLevel();
 
-  _collisionsOfNextTraversal.clear();
+  {
+    const int n = _data.getNumberOfParticles();
+    if ((int)_activeCollisions.size() != n) _activeCollisions.resize(n);
+    if ((int)_collisionsOfNextTraversal.size() != n) _collisionsOfNextTraversal.resize(n);
+    for (int i = 0; i < n; ++i) _collisionsOfNextTraversal[i].clear();
+  }
 
   /* The pair loop runs in parallel, but the region touches nothing shared: one
    * slot per candidate holds that pair's result, and the serial pass at the end
    * replays the slots in candidate order through addCollision(). The map, the
    * per-particle lists and the contact order are therefore the serial ones,
    * whatever the thread count. */
-  struct ResolvedPair
-  {
-	bool                                      evaluated = false;
-	bool                                      unsupportedModel = false;
-	int                                       triangleComparisons = 0;
-	std::vector<delta::contact::contactpoint> contactPoints;
-  };
-
   const unsigned numberOfCandidates = candidates.size();
-  std::vector<ResolvedPair> resolved(numberOfCandidates);
+  std::vector<ResolvedCandidate>& resolved = _resolvedCandidates;
+  resolved.resize(numberOfCandidates);
+  for (unsigned p = 0; p < numberOfCandidates; ++p)
+  {
+    resolved[p].evaluated = false;
+    resolved[p].unsupportedModel = false;
+    resolved[p].triangleComparisons = 0;
+    resolved[p].contactPoints.clear();
+  }
 
   /* Cache whole-body mesh AABBs once per pass for whole-body separation skips. */
   const int totalParticles = _data.getNumberOfParticles();
@@ -1458,19 +1456,10 @@ void delta::core::Engine::evaluateCandidates(
 
   // Promote this pass' collisions to the active set consumed by deriveForces().
   _activeCollisions.swap(_collisionsOfNextTraversal);
-  _collisionsOfNextTraversal.clear();
 
-  // The log used to print a hard-coded 0 for every step (State::_numberOfCollisions
-  // was never assigned). Report the resolved pair count instead: every pair is
-  // stored twice (once under each endpoint), so the sum of the list lengths is
-  // twice the pair count. Building the deduplicated set here cost a set insert
-  // per contact on every step - tens of thousands of them.
   int storedEndpoints = 0;
-  for(std::map<int, std::vector<Collisions> >::const_iterator e=_activeCollisions.begin();
-      e!=_activeCollisions.end(); e++)
-  {
-	storedEndpoints += (int)e->second.size();
-  }
+  for (std::size_t i = 0; i < _activeCollisions.size(); ++i)
+    storedEndpoints += (int)_activeCollisions[i].size();
   _state.setNumberOfCollisions(storedEndpoints / 2);
 }
 
@@ -1826,7 +1815,8 @@ void delta::core::Engine::bruteForceCandidates(
 void delta::core::Engine::contactDetection()
 {
   const double t0 = nowSeconds();
-  std::vector<std::pair<int,int> > candidates;
+  std::vector<std::pair<int,int> >& candidates = _candidateScratch;
+  candidates.clear();
   if (_gridMode == (int)delta::core::data::Meta::GridRegular ||
       _gridMode == (int)delta::core::data::Meta::GridAdaptive ||
       _gridMode == (int)delta::core::data::Meta::GridReluctant)
@@ -2088,15 +2078,17 @@ void delta::core::Engine::contactDetectionBruteForce()
 std::vector<std::pair<int,int> > delta::core::Engine::getContactPairs()
 {
   std::set<std::pair<int,int> > pairs;
-  for(std::map<int, std::vector<Collisions> >::iterator e=_activeCollisions.begin();
-	  e!=_activeCollisions.end(); e++)
+  const int n = _data.getNumberOfParticles();
+  for (int i = 0; i < n && i < (int)_activeCollisions.size(); ++i)
   {
-	for(std::vector<Collisions>::iterator p=e->second.begin(); p!=e->second.end(); p++)
-	{
-	  int a = e->first;
-	  int b = p->_partner.globalParticleID;
-	  pairs.insert(std::pair<int,int>(std::min(a,b), std::max(a,b)));
-	}
+    if (_activeCollisions[i].empty()) continue;
+    const int a = _data.getParticle(i).getGlobalParticleID();
+    const std::vector<Collisions>& list = _activeCollisions[i];
+    for (std::vector<Collisions>::const_iterator p = list.begin(); p != list.end(); p++)
+    {
+      const int b = p->_partner.globalParticleID;
+      pairs.insert(std::pair<int,int>(std::min(a,b), std::max(a,b)));
+    }
   }
   return std::vector<std::pair<int,int> >(pairs.begin(), pairs.end());
 }
@@ -2133,16 +2125,14 @@ void delta::core::Engine::deriveForces()
 
 		//if value doesn't exist in map - no collision - skip particle
 		//find() rather than operator[]: a default insertion here would race.
-		std::map<int, std::vector<Collisions> >::iterator collisions =
-			_activeCollisions.find(particle.getGlobalParticleID());
-		if(collisions == _activeCollisions.end()) {continue;}
+		if (i >= (int)_activeCollisions.size() || _activeCollisions[i].empty()) {continue;}
 
 		iREAL force[3]  = {0.0,0.0,0.0};
 		iREAL torque[3] = {0.0,0.0,0.0};
 
 		//collisions with partner particles
-		for(std::vector<Collisions>::iterator p = collisions->second.begin();
-							p != collisions->second.end();
+		for(std::vector<Collisions>::iterator p = _activeCollisions[i].begin();
+							p != _activeCollisions[i].end();
 							p++)
 		{
 			iREAL rforce[3]  = {0.0,0.0,0.0};

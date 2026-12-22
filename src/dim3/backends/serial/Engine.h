@@ -218,11 +218,21 @@ class delta::core::Engine
 		delta::core::data::Structure 	_data;
 
 		/**
-		 * Hold all the collissions that are tied to a particular particle
-		 * (identified) by the key.
+		 * Active collision lists indexed by local particle index. Alternating
+		 * vectors are reused across steps (inner vectors cleared, capacity kept).
 		 */
-		std::map<int, std::vector<Collisions> >   _activeCollisions;
-		std::map<int, std::vector<Collisions> >   _collisionsOfNextTraversal;
+		std::vector<std::vector<Collisions> >   _activeCollisions;
+		std::vector<std::vector<Collisions> >   _collisionsOfNextTraversal;
+
+		struct ResolvedCandidate
+		{
+			bool                                    evaluated = false;
+			bool                                    unsupportedModel = false;
+			int                                     triangleComparisons = 0;
+			std::vector<delta::contact::contactpoint> contactPoints;
+		};
+		std::vector<ResolvedCandidate>          _resolvedCandidates;
+		std::vector<std::pair<int,int> >        _candidateScratch;
 };
 
 #endif

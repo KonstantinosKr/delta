@@ -172,8 +172,18 @@ def bounds(meta, walls, frames, shapes):
     return px.min() - rad, px.max() + rad, py.min() - rad, py.max() + rad
 
 
-def render(dirpath, outpath):
+DEFAULT_ZOOM = {
+    'hopper_sph10000': 1.20,
+    'hopper_gran1000': 1.20,
+    'hopper100': 1.15,
+    'hopper1': 1.10,
+}
+
+
+def render(dirpath, outpath, zoom=None):
     meta = load_meta(os.path.join(dirpath, 'meta.txt'))
+    if zoom is None:
+        zoom = DEFAULT_ZOOM.get(meta.get('scenario', ''), 1.0)
     walls = load_walls(os.path.join(dirpath, 'walls.csv'))
     shapes = load_shapes(os.path.join(dirpath, 'shapes.csv'))
     sphere_radii = load_spheres(os.path.join(dirpath, 'spheres.csv'))
@@ -217,7 +227,7 @@ def render(dirpath, outpath):
 
     pad_px = 18
     scale = min((W - 2 * pad_px) / max(xmax - xmin, 1e-9),
-                (H - TOPBAR - BOTBAR - 2 * pad_px) / max(ymax - ymin, 1e-9))
+                (H - TOPBAR - BOTBAR - 2 * pad_px) / max(ymax - ymin, 1e-9)) * zoom
     cx = 0.5 * (xmin + xmax)
     cy = 0.5 * (ymin + ymax)
     ox = W * 0.5
@@ -406,5 +416,6 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--dir', required=True)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--zoom', type=float, default=None)
     args = ap.parse_args()
-    render(args.dir, args.out)
+    render(args.dir, args.out, args.zoom)

@@ -33,6 +33,7 @@ namespace {
 
 const iREAL kEps = 0.002;
 const int kMeshDensity = 8;
+iREAL gGranulateInverseScale = 1.0;  /* optional rotation damping override */
 const unsigned kShapeSeed = 449u;  /* compact 8-point hull (10 triangles) */
 
 struct Shapes {
@@ -78,6 +79,11 @@ Object makeGranulate(Shapes& keep, int id, iREAL radius,
   Object o("granulate", id, m, centre, material,
            false, true, true, kEps,
            {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}});
+  if (gGranulateInverseScale != 1.0) {
+    std::array<iREAL, 9> inv = o.getInverse();
+    for (int k = 0; k < 9; ++k) inv[k] *= gGranulateInverseScale;
+    o.setInverse(inv.data());
+  }
   return o;
 }
 
@@ -107,33 +113,35 @@ Object makeFloor(Shapes& keep, iREAL half, iREAL y) {
 /* Open funnel: four slanted walls, no floor (so grains pass through the throat
  * and then land on the separate flat floor). Winding faces into the funnel. */
 Object makeHopper(Shapes& keep, iREAL topY, iREAL bottomY,
-                  iREAL halfAtTop, iREAL halfAtBottom, iREAL depth) {
+                  iREAL halfAtTop, iREAL halfAtBottom, iREAL depth,
+                  iREAL bottomDepth, int id = 1) {
   std::vector<iREAL> x, yv, z;
   const iREAL tl = -halfAtTop, tr = halfAtTop;
   const iREAL bl = -halfAtBottom, br = halfAtBottom;
-  const iREAL z0 = -depth, z1 = depth;
+  const iREAL zt0 = -depth, zt1 = depth;
+  const iREAL zb0 = -bottomDepth, zb1 = bottomDepth;
   {
-    const iREAL a[3] = {tl, topY, z0}, b[3] = {tl, topY, z1};
-    const iREAL c[3] = {bl, bottomY, z1}, d[3] = {bl, bottomY, z0};
+    const iREAL a[3] = {tl, topY, zt0}, b[3] = {tl, topY, zt1};
+    const iREAL c[3] = {bl, bottomY, zb1}, d[3] = {bl, bottomY, zb0};
     addQuad(x, yv, z, a, b, c, d);
   }
   {
-    const iREAL a[3] = {tr, topY, z0}, b[3] = {tr, topY, z1};
-    const iREAL c[3] = {br, bottomY, z1}, d[3] = {br, bottomY, z0};
+    const iREAL a[3] = {tr, topY, zt0}, b[3] = {tr, topY, zt1};
+    const iREAL c[3] = {br, bottomY, zb1}, d[3] = {br, bottomY, zb0};
     addQuad(x, yv, z, d, c, b, a);
   }
   {
-    const iREAL a[3] = {tl, topY, z0}, b[3] = {tr, topY, z0};
-    const iREAL c[3] = {br, bottomY, z0}, d[3] = {bl, bottomY, z0};
+    const iREAL a[3] = {tl, topY, zt0}, b[3] = {tr, topY, zt0};
+    const iREAL c[3] = {br, bottomY, zb0}, d[3] = {bl, bottomY, zb0};
     addQuad(x, yv, z, d, c, b, a);
   }
   {
-    const iREAL a[3] = {tl, topY, z1}, b[3] = {tr, topY, z1};
-    const iREAL c[3] = {br, bottomY, z1}, d[3] = {bl, bottomY, z1};
+    const iREAL a[3] = {tl, topY, zt1}, b[3] = {tr, topY, zt1};
+    const iREAL c[3] = {br, bottomY, zb1}, d[3] = {bl, bottomY, zb1};
     addQuad(x, yv, z, a, b, c, d);
   }
   Mesh* m = triMesh(x, yv, z, keep);
-  return Object("hopper", 1, m, {{0.0, 0.5 * (topY + bottomY), 0.0}},
+  return Object("hopper", id, m, {{0.0, 0.5 * (topY + bottomY), 0.0}},
                 delta::geometry::material::MaterialType::WOOD,
                 true, true, true, kEps, {{0, 0, 0}}, {{0, 0, 0}});
 }
@@ -317,8 +325,8 @@ int main(int argc, char** argv) {
 
   const iREAL radius = 0.02;
   auto addLattice = [&](int nx, int ny, int nz, iREAL spacing, iREAL baseY,
-                        unsigned seedBase, iREAL rad) {
-    int id = 1;
+                        unsigned seedBase, iREAL rad, int idBase = 1) {
+    int id = idBase;
     const iREAL baseX = -0.5 * (nx - 1) * spacing;
     const iREAL baseZ = -0.5 * (nz - 1) * spacing;
     for (int ix = 0; ix < nx; ++ix)
@@ -340,9 +348,9 @@ int main(int argc, char** argv) {
   } else if (scenario == "hopper100") {
     const iREAL topY = 0.50, bottomY = 0.28;   /* hopper lifted above floor */
     bodies.push_back(makeFloor(shapes, 0.32, 0.0));
-    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.14, 0.115, 0.13));
-    addLattice(5, 4, 5, 0.044, topY + 0.04, 2000u, 0.018);
-    boundary = {{-0.4, 0.0, -0.4, 0.4, 1.5, 0.4}};
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.14, 0.115, 0.13, 0.13));
+    addLattice(5, 4, 5, 0.044, topY + 0.04, 2000u, 0.018, 100);
+    boundary = {{-0.30, 0.0, -0.30, 0.30, 1.5, 0.30}};
     if (steps < 0) steps = 22000;
     title = "100 same-size granulates passing through a lifted hopper onto a flat floor";
   } else if (scenario == "floor1") {
@@ -354,7 +362,7 @@ int main(int argc, char** argv) {
   } else if (scenario == "hopper1") {
     const iREAL topY = 0.42, bottomY = 0.28;   /* hopper lifted above floor */
     bodies.push_back(makeFloor(shapes, 0.07, 0.0));
-    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.05, 0.035, 0.05));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.05, 0.035, 0.05, 0.05));
     bodies.push_back(makeGranulate(shapes, 1, radius, {{0.0, topY + 0.04, 0.0}}, 4001u));
     boundary = {{-0.1, 0.0, -0.1, 0.1, 1.0, 0.1}};
     if (steps < 0) steps = 20000;
@@ -362,7 +370,8 @@ int main(int argc, char** argv) {
   } else if (scenario == "hopper_sph10000") {
     const iREAL topY = 0.50, bottomY = 0.28;
     bodies.push_back(makeFloor(shapes, 0.32, 0.0));
-    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.19, 0.175, 0.175));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.19, 0.13, 0.175, 0.135));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.21, 0.15, 0.195, 0.155, 2));
     /* 10000 analytic spheres in a 20 x 25 x 20 lattice (r=0.006); spacing
      * 0.017 clears the 2r + 2*eps contact margin (0.016). */
     const iREAL srad = 0.006, sspacing = 0.017;
@@ -378,14 +387,16 @@ int main(int argc, char** argv) {
               bx + ix * sspacing, by + iy * sspacing, bz + iz * sspacing}};
           bodies.push_back(makeSphere(sid++, srad, c));
         }
-    boundary = {{-0.4, 0.0, -0.4, 0.4, 1.5, 0.4}};
+    boundary = {{-0.30, 0.0, -0.30, 0.30, 1.5, 0.30}};
     title = "hopper: 10000 spheres";
   } else if (scenario == "hopper_gran1000") {
     const iREAL topY = 0.50, bottomY = 0.28;
     bodies.push_back(makeFloor(shapes, 0.32, 0.0));
-    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.22, 0.21, 0.21));
-    addLattice(10, 10, 10, 0.041, topY + 0.04, 2000u, 0.018);
-    boundary = {{-0.45, 0.0, -0.45, 0.45, 1.5, 0.45}};
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.22, 0.16, 0.21, 0.17));
+    /* outer safety shell (offset 0.02) catches any thin-wall penetration */
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.24, 0.18, 0.23, 0.19, 2));
+    addLattice(10, 10, 10, 0.041, topY + 0.04, 2000u, 0.018, 10000);
+    boundary = {{-0.30, 0.0, -0.30, 0.30, 1.5, 0.30}};
     title = "hopper: 1000 granulates";
   } else { /* diagonal2 */
     /* Near-equal masses so the glancing collision sends both grains apart
@@ -459,7 +470,10 @@ int main(int argc, char** argv) {
     if (!noDump && (step % frameEvery == 0 || step == steps)) {
       int bad = -1;
       if (!allFinite(recs, bad)) {
-        std::fprintf(stderr, "non-finite particle %d at frame step %d\n", bad, step);
+        std::fprintf(stderr, "non-finite particle %d at frame step %d: c=(%.3g,%.3g,%.3g) v=(%.3g,%.3g,%.3g) w=(%.3g,%.3g,%.3g)\n", bad, step,
+          recs[bad]._centreOfMass[0], recs[bad]._centreOfMass[1], recs[bad]._centreOfMass[2],
+          recs[bad]._linearVelocity[0], recs[bad]._linearVelocity[1], recs[bad]._linearVelocity[2],
+          recs[bad]._angularVelocity[0], recs[bad]._angularVelocity[1], recs[bad]._angularVelocity[2]);
         if (pf) std::fclose(pf);
         if (gf) std::fclose(gf);
         return 3;
@@ -471,7 +485,10 @@ int main(int argc, char** argv) {
     if (step % 1000 == 0 || step == steps) {
       int bad = -1;
       if (!allFinite(recs, bad)) {
-        std::fprintf(stderr, "non-finite particle %d at step %d\n", bad, step);
+        std::fprintf(stderr, "non-finite particle %d at step %d: c=(%.3g,%.3g,%.3g) v=(%.3g,%.3g,%.3g) w=(%.3g,%.3g,%.3g)\n", bad, step,
+          recs[bad]._centreOfMass[0], recs[bad]._centreOfMass[1], recs[bad]._centreOfMass[2],
+          recs[bad]._linearVelocity[0], recs[bad]._linearVelocity[1], recs[bad]._linearVelocity[2],
+          recs[bad]._angularVelocity[0], recs[bad]._angularVelocity[1], recs[bad]._angularVelocity[2]);
         if (pf) std::fclose(pf);
         if (gf) std::fclose(gf);
         return 3;

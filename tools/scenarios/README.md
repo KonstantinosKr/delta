@@ -16,7 +16,13 @@ the adaptive grid (the `reluctant`/`nogrid`/`regular` modes remain available via
 Large hopper videos: `hopper_sph10000` (10 000 analytic spheres, 20×25×20
 lattice) and `hopper_gran1000` (1 000 granulates, 10×10×10 lattice) run the
 full 0.6–0.72 s on the adaptive grid and render to
-`output/videos/<scenario>.mp4`; `--no-dump` skips CSV output for timing runs:
+`output/videos/<scenario>.mp4` with a 1.20× camera zoom. Their exits are
+narrowed below the lattice footprint so outer grains contact the funnel:
+sphere hopper top 0.38×0.35 → exit 0.26×0.27; granulate hopper top 0.44×0.42
+→ exit 0.32×0.34. Each has an outer safety shell (+0.02 m offset) so grains
+cannot tunnel through a thin wall, the domain floor boundary matches the floor
+plate (±0.30 within the ±0.32 plate), and particle IDs start at 10000 so they
+cannot collide with obstacle IDs 0/1/2. `--no-dump` skips CSV output for timing:
 
 ```sh
 OMP_NUM_THREADS=1 builds/build_main/granulate_scenarios \
@@ -62,6 +68,10 @@ Outputs:
 - `output/scenarios/<scenario>/<grid>/{walls,shapes,particles,grid}.csv` + `meta.txt`
 - `output/videos/<scenario>.mp4` (one adaptive-grid video per scenario; the two hopper benchmark videos are `hopper_sph10000.mp4` and `hopper_gran1000.mp4`)
 - `output/` and `*.mp4` are git-ignored
+
+Latest 12-thread hopper timings on the contact-heavy narrow-exit scene
+(`--no-dump`): `hopper_sph10000` **178.6 s → 89.1 s** and `hopper_gran1000`
+**74.3 s → 67.4 s** after flattening collision storage/reusing buffers.
 
 Runner flags: `--scenario`, `--grid`, `--out`, `--steps N`, `--frame-every N`,
 `--dt S`, `--spring K`, `--friction MU`, `--no-dump`. The runner prints

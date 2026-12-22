@@ -2,110 +2,35 @@
 
 ## Major updates
 
-- 2026-12-22: Hopper benchmark speedups — adaptive grid shortlist cache,
-  half-halo reach fix, solver-independent ObstacleBvh filtering, hybrid
-  scratch/whole-body prechecks and skipped sphere updates. `hopper_sph10000`
-  total 219.4 s → 34.8 s (6.3×), `hopper_gran1000` 85.9 s → 60.1 s (1.4×).
-  See the "Hopper benchmark improvements" section below and
-  `docs/benchmarks/improvement_*.png`.
-Hopper video refresh — smaller compact hopper mouths, tighter
-  zoom framing, domain floor boundary clamped at y=0 so the pile rests on the
-  floor, and ~4× longer videos (~500 frames, ~33 s). Re-rendered all adaptive
-  scenarios including `hopper_sph10000.mp4` and `hopper_gran1000.mp4`. See
-  `tools/scenarios/README.md` and `output/videos/`.
-- 2026-12-22: Serial broadphase reach fix (half-halo sum + skin instead of
-  full halo diameters; 2.2× over-reach removed) and lightweight collision
-  partner snapshot (no full `ParticleRecord` copy per contact pair). Hopper
-  probe: ~2.4× faster at 1 thread (~197 → ~83 ms/step), ~1.6× at 16 threads
-  (~106 → ~66 ms); candidates 739k → 87k, identical contacts, 18/18 ctest.
-  See `docs/SOLVER-FINDINGS.md` §5 and `docs/ARCHITECTURE.md` §6.
-- 2026-12-22: Added full hopper videos `hopper_sph10000.mp4` (10 000 spheres)
-  and `hopper_gran1000.mp4` (1 000 granulates) on the adaptive grid; mesh
-  obstacle broadphase now culls by obstacle AABB, and the renderer draws
-  analytic spheres. See `tools/scenarios/README.md` and `output/videos/`.
-- 2026-12-22: `hybrid` now routes non-mesh sphere pairs (sphere–sphere and
-  sphere–mesh) through the analytic sphere kernels while keeping mesh–mesh on
-  the triangle hybrid path; adaptive-only scenario videos (reluctant outputs
-  removed) and timing-only hopper scenarios (`hopper_sph10000`,
-  `hopper_gran1000`) added. See `tools/scenarios/README.md`.
-- 2026-12-22: Scenario videos v2 — reran the five granulate scenarios on the
-  adaptive grid only, with the grid-cell refinement (occupied
-  cells coloured by level) drawn in every frame, longer runs (20 000–24 000
-  steps) and the hopper lifted higher above the floor. See
-  `tools/scenarios/README.md` and `output/scenarios/`.
-- 2026-12-22: Granulate scenario videos — five scenarios (100 same-size
-  granulates on a flat floor / through a hopper, a single granulate on a floor /
-  through a hopper, and a small+big diagonal collision) run with
-  `--collision-model hybrid`; the adaptive grid is the published run, and
-  `reluctant`/`nogrid`/`regular` remain available via `GRIDS`. New
-  `granulate_scenarios` runner and
-  `tools/scenarios/{render_scenarios.py,run_all.sh}`; the serial backend now
-  accepts `--mode` (GridHierarchy for regular/adaptive/reluctant). See
-  `tools/scenarios/README.md` and `output/scenarios/`.
-- 2026-12-22: Full campaign rerun (`20261222-120623`) with hybrid2d added
-  to the pair/pile benchmarks and every plot: the penalty family is fastest
-  on the walls kernel (hybrid2d 23.9 / hybrid 24.5 vs gated bf 25.4 ms),
-  soup (hybrid 1.79 vs bf 2.12 ms) and dense stack (hybrid 37.4 vs bf
-  44.4 ms), and within 3 % on stacks (bf 19.9 vs hybrid2d 20.5 ms, within
-  run-to-run noise); walls wrapper is hybrid2d 28.6 / bf 29.4 / hybrid
-  30.8 ms. Verdicts agree within noise across runs; tables refreshed. See
-  `docs/SOLVER-FINDINGS.md`.
-- 2026-12-22: Gate hoisted in `hybrid` (AABB precheck now runs *before* the
-  penalty-block attempt, results stay bit-identical to bruteforce), and new
-  `hybrid2d` model (`--collision-model hybrid2d`): coplanar/parallel failed
-  pairs are solved by a 4-lane SIMD exact 2D projection solver instead of
-  scalar bf — not bit-identical on those pairs (margin ties flip by FP
-  rounding, same as penalty-boundary-aware). See `docs/SOLVER-FINDINGS.md`.
-- 2026-12-22: Dense parallel stack workload added (2 mm parallel planes,
-  all pairs within margin, non-degenerate parallel faces so Newton converges
-  on every pair). Hybrid beats bruteforce there — pair 78 vs 203 ns, kernel
-  36 vs 46 ms at 16T, both 640 000 contacts; penalty-block SIMD 76 ns vs bf
-  203 ns (bf does not vectorise). Figures are from that run; see the top
-  entry for the latest numbers. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261222-095004/`.
-- 2026-12-22: AABB precheck in both the bruteforce wrapper (`bf()`) and
-  hybrid's fallback (the hybrid-only gate from earlier the same day is
-  superseded by the wrapper gate): far pairs skip `bfSolver`. Superseded
-  later the same day by the gate hoist and the hybrid2d model (top entry):
-  the penalty family now leads the walls, soup and dense-stack kernels and
-  sits within 3 % on the stacks.
-  See the near-pair break-even analysis in `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261222-095004/`.
-- 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
-  verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
-  identified. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261221-213205/`.
-- 2026-12-21: Layout change — all build trees now live under `builds/`
-  (`builds/build_main` for daily work); `tools/bench/make_report.py`
-  generates plots/setup diagrams and `report.pdf` from a benchmark run.
-- 2026-12-20: New triangle narrowphase models — AVX2/SSE2 vectorized
-  penalty block, penalty-boundary-aware accuracy oracle, coplanar fast path
-  and hybrid fallback. See `docs/SOLVER-FINDINGS.md` and
-  `docs/penalty-boundary-aware.pdf`.
-- 2026-12-19: Collision-model selection and narrowphase/broadphase
-  integration — `--collision-model` (`sphere`, `convex`, `bruteforce`,
-  `penalty`, `penalty-boundary-aware`, `hybrid`), Verlet-pair/flat-grid
-  broadphase, triangle/obstacle BVH pruning, and convex GJK/EPA engine path.
-  See `docs/ARCHITECTURE.md`.
-- 2026-12-19: Contact/physics/IO hardening and expanded CTest coverage —
-  wired suites for `dem_phase0`, `narrowphase`, `broadphase`, `bvh`,
-  `convex_narrowphase`, `convex_engine`, `penalty_boundary_aware`,
-  `regression`, `stl_read`, `hopper`, `hopper_fall`, and `frame_staging`.
-  See `docs/ARCHITECTURE.md`.
-- 2026-11-15: OpenMP threading and `omp simd` vectorization added to serial
-  narrowphase/particle loops; `parallel_test` enforces 1-vs-N bit-identical
-  results and `parallel_bench` measures model/kernel scaling. See
-  `docs/HISTORY.md`.
-- 2026-11-14: AMReX backend integrated and default when AMReX is found —
-  `delta --backend serial|amrex`, grid modes `nogrid`/`regular`/`adaptive`/
-  `reluctant`, `--dt-source grid` chapter-7 controller, and vendored AMReX
-  bootstrap. See `docs/HISTORY.md` and
-  `docs/ARCHITECTURE.md`.
-- 2026-11-14: Project restructured into `src/{core,dim2,dim3}`, `apps/`,
-  `tests/`, `tools/`, `docs/`; added `delta2d` and CMake build, removed
-  legacy `multiscale`/`zoltan`/Peano trees, and moved to VTK-free VTU plus
-  native STL/mbfcp readers. See `README.md` Layout and
-  `docs/ARCHITECTURE.md`.
+Updates are summarised per week (newest first).
+
+- **Week of 2026-12-21:** Benchmark and hopper performance campaign — AVX2/SSE2
+  penalty-block verdicts (`docs/SOLVER-FINDINGS.md`), gate hoist + `hybrid2d`
+  SIMD 2D fallback, dense-stack workload, serial broadphase half-halo/reach fix
+  and lightweight partner snapshots. Added adaptive-grid mode for serial
+  (`--mode`), solver-independent `ObstacleBvh` filtering, adaptive
+  `GridCandidateCache` shortlist, hybrid whole-body AABB precheck/scratch
+  reuse, skipped analytic-sphere rotation/vertex updates, and flattened
+  per-particle collision buffers (cut sphere hopper narrowphase ~4×).
+  Added granulate scenario tooling/videos (`tools/scenarios/`) and the hopper
+  benchmark videos `hopper_sph10000.mp4` / `hopper_gran1000.mp4` with narrowed
+  exits, outer safety shells, unique IDs, 1.20× zoom and 500-frame runs;
+  documentation/version history consolidated (README index, `docs/VERSIONS.md`).
+  Latest 12-thread hopper results: sphere **178.6 s → 89.1 s** with flattening;
+  granulate **74.3 s → 67.4 s**.
+- **Week of 2026-12-14:** Collision-model selection and narrowphase/broadphase
+  integration (`--collision-model` sphere/convex/bruteforce/penalty/
+  penalty-boundary-aware/hybrid, Verlet/flat-grid broadphase, triangle/obstacle
+  BVH pruning, convex GJK/EPA), new vectorized penalty-block, boundary-aware
+  oracle, coplanar fast path and hybrid fallback; contact/physics/IO hardening
+  and expanded CTest suites. See `docs/ARCHITECTURE.md`,
+  `docs/SOLVER-FINDINGS.md` and `docs/HISTORY.md`.
+- **Week of 2026-11-09:** AMReX backend integration (`--backend amrex`, four
+  grid modes, chapter-7 `--dt-source grid` controller, vendored AMReX
+  bootstrap), OpenMP threading + `omp simd` vectorization with 1-vs-N
+  bit-identical parallel tests, and project restructure into `src/`, `apps/`,
+  `tests/`, `tools/`, `docs/` with `delta2d`, VTK-free VTU and native STL/mbfcp
+  readers. See `docs/HISTORY.md` and `docs/ARCHITECTURE.md`.
 
 ## Layout
 
@@ -264,8 +189,28 @@ python3 tools/scenarios/plot_hopper_sections.py
 python3 tools/scenarios/plot_improvements.py
 ```
 
-`hopper_sph10000` total wall time **219.4 s → 34.8 s (6.3×)**;
-`hopper_gran1000` **85.9 s → 60.1 s (1.4×)**.
+Earlier no-contact-geometry benchmark: `hopper_sph10000` **219.4 s → 34.8 s
+(6.3×)**; `hopper_gran1000` **85.9 s → 60.1 s (1.4×)**. The rendered contact
+videos use narrower exits, an outer safety shell, ±0.30 floor boundary and
+1.20× zoom, so they spend much more time in the narrowphase (sphere 209 s,
+granulate 105 s before flattening; unique particle IDs starting 10 000 avoid
+obstacle IDs 0/1/2).
+
+**Latest improvement — flattened collision storage (same contact-heavy scene,
+12 threads, `--no-dump`):**
+
+- collision lists are now `vector<vector<Collisions>>` indexed by local
+  particle instead of `std::map<int, ...>`; alternating buffers are reused and
+  inner vectors cleared in place;
+- candidate and resolved-candidate vectors are reused across steps.
+
+| run | before flatten | after flatten | change |
+|---|---:|---:|---:|
+| `hopper_sph10000` | 178.6 s | **89.1 s** | **2.0× faster** |
+| `hopper_gran1000` | 74.3 s | **67.4 s** | **1.10× faster** |
+
+Sphere narrowphase dropped from 135.3 s to 34.6 s; granulate narrowphase
+64.5 s → 55.9 s. `ctest` passes 16/16 including parallel determinism.
 
 ![Before/after hopper wall time](docs/benchmarks/improvement_speedup.png)
 
