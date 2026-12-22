@@ -159,7 +159,7 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
 
 - **`bruteforce`** — the fastest *accurate* model on degenerate-heavy
   workloads at the kernel level (kernel call 8.6× scaling, 319 ms/call
-  walls, 5.7× pile). Does not benefit from SIMD lanes (branch-heavy
+  walls, 5.4× pile). Does not benefit from SIMD lanes (branch-heavy
   closed-form evaluations), but scales fine over threads.
 - **`penalty` (block)** — 2.7–4.0× over scalar penalty and 1.9× (converging)
   to 7× (coplanar rejection) vs bruteforce per pair, but remember *what it is faster at*: on
@@ -169,7 +169,7 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
 - **`penalty-boundary-aware`** — accuracy oracle: bruteforce-level
   agreement (6191 vs 6196 contacts; 0 certified mismatches on all
   workloads). ~1.8–2.4× bruteforce per pair, ~13× per wrapper call
-  (4350 ms), and does not parallelize (1.00×). Reference tool, not a
+  (4347 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
 - **`hybrid`** — bruteforce-accuracy at ≈bruteforce wrapper cost
   (343 vs 319 ms in the final run), bit-identical to bruteforce by test

@@ -119,7 +119,7 @@ penalty-block wins outright (84 vs 160\,ns). The per-pair
 amortisation) confirms the arithmetic: 262 vs 145\,ns on walls,
 880 vs 379\,ns on random pairs, 222\,ns on converging pairs. At wrapper
 level the block amortisation plus threading close the gap:
-brute force 322\,ms, penalty 358\,ms, hybrid 343\,ms, boundary-aware
+brute force 322\,ms, penalty 358\,ms, hybrid 340\,ms, boundary-aware
 4350\,ms per call at 16 threads. \code{bf} is branch-heavy, does not
 benefit from SIMD lanes, but is the fastest accurate kernel on degenerate
 geometry.
@@ -134,7 +134,7 @@ by fallback; $\approx$brute-force cost on degenerate pairs; 1.9$\times$
 faster per pair on the converging regime. \\
 Degenerate/coplanar-heavy & \code{bruteforce} or \code{hybrid} & Brute force is
 the fastest accurate kernel (~320\,ms/call walls, 8.6$\times$ scaling); hybrid
-is within about 6\% (343 vs 319\,ms). \\
+is within about 7\% (343 vs 319\,ms). \\
 Converging meshes & \code{hybrid}, never plain \code{penalty} & Plain penalty
 loses about 62\% contacts on walls without the fallback. \\
 Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
@@ -152,8 +152,8 @@ on a random soup beyond the 4\,mm contact margin (2.25M pairs, zero
 possible contacts) hybrid pays +57\% --- the entire gap is rerunning the
 exact fallback for pairs that cannot produce a contact, which a
 conservative distance gate would remove; on near-parallel stacks +36\%.
-Engine models 5.6--7.2$\times$ on the 36-box pile; the hopper (15\,651
-bodies) caps near 1.8$\times$ because the serial driver/broadphase
+Engine models 5.4--7.2$\times$ on the 36-box pile; the hopper (15\,651
+bodies) caps near 2.0$\times$ because the serial driver/broadphase
 dominates. Detailed numbers and raw logs are in
 \code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}
 currently publishes no measured tables (stale numbers were removed).
