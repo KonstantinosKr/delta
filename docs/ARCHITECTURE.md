@@ -244,7 +244,7 @@ scenario remain. The app's default scenario loads `input/dim3/hopper.mbfcp` if p
 |---|---|---|
 | `Sphere` | `sphere()`, `sphereWithBarrierAB/BA` | analytic sphere-sphere / sphere-triangle; default in app |
 | `BruteForce` | `bf()` | 6 point-to-triangle + 9 segment-to-segment evaluations per triangle pair |
-| `Penalty` | `penalty()` | Algorithm 5 Newton penalty solver (SIMD block); coplanar pairs are pre-flagged and fall back to `bfSolver`, failed pairs also rerun brute force |
+| `Penalty` | `penalty()` | Algorithm 5 Newton penalty solver (SIMD block); **no fallback** — pairs where Newton fails (coplanar/degenerate) emit no contact; the exact fallback is hybrid's contract |
 | `PenaltyBoundaryAware` | `penalty_boundary_aware.*` | separate model: interior penalty only when certified/interior; otherwise exact 6 vertex-face + 9 edge-edge + 2D coplanar/parallel-face solver |
 | `HybridOnTrianglePairs` | `hybridWithPerTriangleFallBack()` | penalty first, per failing triangle pair falls back to `bfSolver`; bit-identical to brute force |
 | `HybridOnBatches` | `hybridWithPerBatchFallBack()` | duplicate of `hybridWithPerTriangleFallBack()`: the two functions are identical apart from variable names (see “Hybrid duplicates” below) |

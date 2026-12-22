@@ -302,6 +302,8 @@ static void testParallelAndCoplanar()
     }
     checkSameDistanceAndNormal(bfC, hyC, "parallel faces");
     checkSameDistanceAndNormal(bfC, hbC, "parallel faces per-batch");
+    /* Parallel separated faces are NOT within the coplanar tolerance: Newton
+     * converges and plain penalty (no fallback) still matches bf exactly. */
     checkSameDistanceAndNormal(bfC, penC, "parallel faces penalty");
   }
 
@@ -361,13 +363,16 @@ static void testCoplanarFastPath()
     CHECK(getBatchFails() == 1);
 
     Contacts penC = runPenalty(A, B, eps, eps);
-    checkSameFull(bfC, penC, "coplanar separated penalty");
+    /* Plain penalty has no fallback: coplanar separated pairs fail and emit
+     * no contact. */
+    CHECK(penC.empty());
 
     cleanPenaltyStatistics();
+    /* penaltyStat shares plain penalty's no-fallback contract. */
     Contacts statC = penaltyStat(A.x.data(), A.y.data(), A.z.data(), A.triangles(),
                                  eps, true, 1, B.x.data(), B.y.data(), B.z.data(),
                                  B.triangles(), eps, true, 2);
-    checkSameFull(bfC, statC, "coplanar separated penaltyStat");
+    CHECK(statC.empty());
     std::vector<int> iterations = getPenaltyIterationStatistics();
     CHECK(iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1));
     if (iterations.size() == static_cast<std::size_t>(MaxNumberOfNewtonIterations + 1))
@@ -403,7 +408,8 @@ static void testCoplanarFastPath()
     CHECK(getBatchFails() == 1);
 
     Contacts penC = runPenalty(A, B, eps, eps);
-    checkSameFull(bfC, penC, "opposite-winding coplanar penalty");
+    /* Plain penalty has no fallback: coplanar pairs emit no contact. */
+    CHECK(penC.empty());
   }
 
   /* Coplanar detection is scale-relative across spanning decades. */
@@ -435,7 +441,8 @@ static void testCoplanarFastPath()
     CHECK(getBatchFails() == 1);
 
     Contacts penC = runPenalty(A, B, eps, eps);
-    checkSameFull(bfC, penC, label);
+    /* Plain penalty has no fallback: coplanar pairs emit no contact. */
+    CHECK(penC.empty());
   }
 }
 
@@ -634,11 +641,14 @@ static void testScaleSweepPenaltyPath()
 
 static void testPenaltyNormalAtZeroAndForcePush()
 {
-  Soup A, B;  /* identical coplanar: closest distance is exactly zero */
+  /* Identical coplanar pair: closest distance exactly zero. Plain penalty
+   * has no fallback and emits nothing here; the exact zero-depth contact
+   * (hardened normal, force push) is hybrid's fallback contract. */
+  Soup A, B;
   addTri(A, 0, 0, 0, 2, 0, 0, 0, 2, 0);
   addTri(B, 0, 0, 0, 2, 0, 0, 0, 2, 0);
 
-  Contacts pen = runPenalty(A, B, 0.01, 0.01);
+  Contacts pen = runHybrid(A, B, 0.01, 0.01);
   CHECK(pen.size() == 1u);
   if (pen.size() == 1u)
   {

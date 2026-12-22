@@ -5,7 +5,7 @@
 - 2026-12-21: Benchmark campaign (AVX2, 16 CPUs) — penalty-block SIMD
   verdicts, hybrid Newton cap reduced to 4, hybrid-variant duplication
   identified. See `docs/SOLVER-FINDINGS.md` and
-  `tools/bench/results/20261222-005727/`.
+  `tools/bench/results/20261222-014750/`.
 - 2026-12-21: Layout change — all build trees now live under `builds/`
   (`builds/build_main` for daily work); `tools/bench/make_report.py`
   generates plots/setup diagrams and `report.pdf` from a benchmark run.
@@ -125,7 +125,7 @@ For the full architecture and data flow, read `docs/ARCHITECTURE.md`.
 | `sphere` | analytic sphere–sphere / sphere–mesh | default; real overlap depth |
 | `convex` | convexity load check + GJK/EPA; non-convex BVH + triangle path | cached hull support sets, lazy obstacle BVH |
 | `bruteforce` | 15 primitive evaluations per triangle pair | exact oracle |
-| `penalty` | Algorithm 5 penalty Newton (SIMD block solver); coplanar pre-check → `bfSolver` fallback | coplanar walls now correct and skip Newton; failed pairs fall back to exact brute force |
+| `penalty` | Algorithm 5 penalty Newton (SIMD block solver); **no fallback** | fastest raw kernel — but pairs where Newton fails (coplanar/degenerate) emit **no contact**; use `hybrid` when exactness matters |
 | `penalty-boundary-aware` | interior penalty only when certified; otherwise exact 6 vertex–face + 9 edge–edge + coplanar/parallel 2D solver | separate model, no brute-force rerun; CLI alias `penaltyboundaryaware` |
 | `hybrid` / `hybridbatches` | penalty first, per-triangle-pair brute-force fallback | bit-identical to brute force |
 
@@ -151,7 +151,7 @@ output file columns.
 
 ### December 2026 campaign — how to read the numbers
 
-Latest full run: `tools/bench/results/20261222-005727` (all 18 ctest tests
+Latest full run: `tools/bench/results/20261222-014750` (all 18 ctest tests
 pass on the AVX2 build). This section builds the picture in three steps, from
 one solver call to the whole simulation. Full analysis with tables:
 `docs/SOLVER-FINDINGS.md`.
@@ -166,10 +166,10 @@ deep:
 - **`penalty`** — instead of case analysis, solves a small optimization
   problem (Newton iterations on a 4x4 system) for the closest points. The
   inner loop is pure arithmetic, so it can process 4 (AVX2) pairs at once —
-  that vectorized kernel is called *penalty-block*. When Newton fails
-  (coplanar, near-parallel, or randomly oriented geometry — see step 1) the
-  wrapper falls back to bruteforce, so results stay exact; what varies is
-  how much of the workload the iterative path can carry.
+  that vectorized kernel is called *penalty-block*. It has **no fallback**:
+  pairs where Newton fails (coplanar, degenerate — see step 1) emit no
+  contact. Raw speed, no exactness guarantee; the exact contract is
+  `hybrid`'s.
 - **`hybrid`** — the same penalty-first-then-fallback contract, guaranteed
   bit-identical to bruteforce by a test.
 - **`penalty-boundary-aware`** — a mathematically certified penalty variant
@@ -188,16 +188,16 @@ Newton solve failed and fell back to bruteforce):
 
 - **Converging** (parallel overlap, gap 0.5–3.5 mm): Newton converges in
   2–3 iterations on *every* pair, 0 % fallback. Penalty-block wins outright:
-  84 vs 160 ns/pair. This is the regime where SIMD is a pure win.
+  85 vs 166 ns/pair. This is the regime where SIMD is a pure win.
 - **Failing fast** (coplanar walls: two grids in the *same* plane, shifted
   1.5 mm): Newton cannot converge; penalty-block detects coplanarity with a
-  cheap pre-check and exits (20 ns). Every pair then reruns bruteforce — the
-  20 ns is a rejection, not an answer. 100 % fb.
+  cheap pre-check and exits (21 ns). With the no-fallback contract, plain penalty emits
+  no contact there. 100 % fb.
 - **Failing slow** (random oriented pairs): Newton also fails on ~100 % of
   pairs, but only *after* burning its iterations. Penalty-block still costs
-  less than bruteforce (131 vs 379 ns) — but it produces **zero solved
-  pairs**; every answer comes from the fallback. SIMD "wins" here by failing
-  cheaper, not by solving.
+  less than bruteforce (134 vs 378 ns) — but it produces **zero solved
+  pairs**; plain penalty emits no contact for them. SIMD "wins" here by
+  failing cheaper, not by solving.
 
 `hybrid` (the production contract: penalty first, exact bruteforce per
 failed pair, bit-identical to bruteforce) measured per pair costs
@@ -216,74 +216,15 @@ the production contract without SIMD amortization:
 
 **Step 2 — a full narrowphase call on two whole meshes.** Now we include
 contact-point construction, normal hardening and filtering
-(`wrapper_calls.png`). All bruteforce-accurate models land within ~320–370 ms
-per call; `penalty-boundary-aware` is ~13.5× (4.3 s) — use it to check others,
-not in production.
+(`wrapper_calls.png`, measured at 16 threads on this node — the wrappers
+parallelize internally). With the no-fallback contract the pictures split
+sharply: plain `penalty` is the **fastest call everywhere** — 44 ms on the
+coplanar walls and ~4.6× below bruteforce on the soup — but on the walls it
+returns **0 contacts** where bruteforce finds 205 194. The bruteforce-
+accurate models (`bruteforce`, `hybrid`) land at 348–404 ms;
+`penalty-boundary-aware` is ~13× (4.4 s) — the accuracy oracle, not a
+production path.
 
 ![Wrapper calls](docs/benchmarks/wrapper_calls.png)
 
-**Step 3 — many threads.** The final question: what happens at 16 threads?
-Three regimes, one per plot:
-
-- The **kernel call**, now per geometry, shows bruteforce's benefit is
-  purely a fallback-toll story: hybrid pays +7 % on coplanar walls, **+57 %
-  on the beyond-margin soup** — where it reruns the exact bruteforce
-  fallback for every pair even though *zero contacts are possible* — and
-  +36 % on near-parallel stacks. (`kernel_speedup.png`)
-- The **36-box pile** (mixed geometry) scales 5.4–7.2×; the
-  driver eats part of the win. (`thread_scaling.png`)
-- The **hopper** (15 651 bodies: 15 625 spheres + 26 obstacles) caps at
-  ~2.0×: the serial driver/broadphase dominates — the broadphase is the
-  next target. (`hopper.png`)
-
-The soup exposes a concrete fix: **gate the fallback on distance**. Hybrid
-reruns bruteforce for every failed pair, including pairs provably beyond
-the 4 mm margin; skipping those (a conservative per-triangle bound keeps
-the test sound) would cut the soup toll to roughly the block cost alone
-(~40 % below bruteforce) without changing any output.
-
-![Kernel parallel speedup](docs/benchmarks/kernel_speedup.png)
-![36-box pile scaling](docs/benchmarks/thread_scaling.png)
-![Hopper scaling](docs/benchmarks/hopper.png)
-
-**Which model to use and when.**
-
-| workload | use | why |
-|---|---|---|
-| General triangle meshes (safe default) | `hybrid` with AVX2 | penalty-block first, per-pair bruteforce fallback: bit-identical to bruteforce, ≈bruteforce cost on degenerate pairs, 1.9× faster per pair on the converging regime |
-| Degenerate/coplanar-heavy (coplanar walls, dense pile) | `bruteforce`, or `hybrid` to keep the converging-mesh upside | bruteforce is the fastest accurate kernel there (319 ms/call walls, 8.6× scaling); hybrid is within ~7 % (343 vs 319 ms) |
-| Converging triangle meshes (few degenerate pairs) | `hybrid` with AVX2 — never plain `penalty` | plain penalty without fallback loses ~62 % contacts on coplanar walls |
-| Convex bodies | `convex` (GJK/EPA) | fastest engine model on the 36-box pile (0.9 ms/step); saturates at ~1.5× |
-| Sphere scenes | `sphere` | engine default; driver-bound, not solver-bound |
-| Accuracy oracle / debugging | `penalty-boundary-aware` | matches bruteforce exactly, 0 certified mismatches, but ~13× wrapper cost and 1.00× thread scaling — not a production path |
-
-Bottom line: use `hybrid` with AVX2 as the production triangle model
-(bruteforce-accurate, ≈bruteforce cost on degenerate input, faster when Newton
-converges),
-or plain `bruteforce` on known degenerate-heavy meshes. `penalty-block` alone
-is not a drop-in (no fallback); `penalty-boundary-aware` is an oracle only.
-
-Raw plots and diagrams for every run are in `tools/bench/results/<run>/plots/`
-(regenerate with `tools/bench/make_report.py`).
-
-One CMake project builds the core, `apps/dem3d` (`delta`), and the default test
-suites. The AMReX backend is built whenever an AMReX install is found; a machine
-without one builds serial-only instead of failing. The thesis reference suites
-in `tests/thesis/` are opt-in (`-DDELTA_BUILD_AMREX_CONTACT=ON`, default OFF) and
-nothing in the core links them. Options: `-DDELTA_USE_AMREX=OFF` forces the
-serial build, `-DDELTA_BUILD_AMREX_CONTACT=OFF` keeps the experiment tree out.
-The AMReX install is built by `tools/build_amrex.sh`.
-
-The MPI test (`dem_phase1_amrex`, run at 1 and 2 ranks) is only configured when
-AMReX itself was built with MPI; the vendored 25.11 install is built with
-`AMReX_MPI=OFF`, so it is skipped there with a status message.
-
-We present a novel DEM (discrete element method) code with explicit time stepping. DEM codes simulate billions of small particles that interact with each other primarily through collisions. Different to state-of-the-art codes, we rely on triangulated non-spherical particles. This is computationally demanding, and we thus devise an asynchronous data exchange communication technique using MPI (Message Passing Interface) on manycore supercomputers, we discuss possible solutions to handle ghost particles that overlap multiple subdomains. At the compute node level, shared memory parallelism as well as vectorised SIMD executions are studied. On the algorithmic side, we explore a hybrid parallelisation approach and memory layouts that are suited to combine robust exact geometry checks with a fast penalty-based method.
-
-The following research would not have been possible without the funding from both the Engineering and Physical Sciences Research Council (EPSRC) and EDF Energy Generation.
-
-I would like to thank Durham University for the supercomputing resources and technical assistance. This work was made possible with the use of Durham University's local HPC facilities Hamilton and Intel Xeon Phi coprocessor cluster. I appreciate the support from Intel through Durham's Intel Parallel Computing Centre (IPCC) which gave me access to latest Intel software. I also made use of the facilities of N8 HPC provided and funded by the N8 consortium and EPSRC (Grant No. N8HPC_DUR_TW_PEANO). The Centre is coordinated at the time by the Universities of Leeds and Manchester. I'm also grateful for the access to ATHOS HPC resources provided by EDF R\&D in France and Advanced Research Computing High End Resource (ARCHER) HPC services at the Edinburgh Parallel Computing Centre.
-
-Experiment videos can be found here: https://www.youtube.com/channel/UCZNTVjbweeKB0eKhsqBmXZQ
-
-Konstantinos Krestenitis (contact @ ikonstantinos [dot] com)
+*

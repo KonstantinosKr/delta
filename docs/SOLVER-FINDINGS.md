@@ -9,11 +9,11 @@ doubt a claim, follow its pointer to the table that supports it.
 
 **Runs.** Campaigns of 2026-12-21 via `tools/bench/run_all.sh`: baseline
 `20261221-103854`, cap-4 experiment `20261221-132550`, consistent-naming
-rerun `20261221-161008`, and the final AVX2-only rerun `20261222-005727`
+rerun `20261221-161008`, and the final AVX2-only rerun `20261222-014750`
 (numbers below are from that run; historical values are named explicitly).
 Machine: 16 CPUs, AVX2 Release build (the SSE2 variant exists in
 `tools/bench/run_all.sh` via `RUN_SSE2=1`, but the report tracks AVX2),
-commit at run time `73bd870a` (branch `plot-audit-notes`). Raw logs, CSVs,
+commit at run time `53d7e0b7` (branch `plot-audit-notes`). Raw logs, CSVs,
 plots and the PDF report live in `tools/bench/results/<run>/` (regenerate
 with `tools/bench/make_report.py`).
 
@@ -43,9 +43,10 @@ triangles of A.
   coordinates* (s,t,u,v), with a barrier term that keeps the coordinates in
   the triangle. Newton iterations on the 4x4 Hessian system; starts from a
   fixed guess (0.33, 0.33, 0.33, 0.33); stops when the gradient norm drops
-  below tolerance or the iteration cap (8, 4 in hybrid) is reached. If
-  Newton fails — degenerate, near-parallel, coplanar — the pair is flagged
-  and rerun exactly with `bfSolver`.
+  below tolerance or the iteration cap (8; 4 in hybrid) is reached.
+  **No fallback** (since 2026-12-22): failed pairs — degenerate, coplanar,
+  non-converging — emit **no contactpoint**. Raw speed, no exactness
+  guarantee; the exact contract is `hybrid`'s.
 - **`penalty-block`** — the same math hand-vectorized: one fixed triangle A
   splatted into AVX2 vectors, 4 B triangles solved per instruction stream
   (`kSimdLanes = 4`), with a per-lane coplanarity pre-check *before* any
@@ -91,34 +92,33 @@ cheaper on general geometry".
 Two structural points complete the picture:
 
 **The converging regime cannot be realized in an all-pairs kernel call.**
-The pair-bench converging numbers (84 vs 160 ns) come from a B mesh stacked
+The pair-bench converging numbers (85 vs 166 ns) come from a B mesh stacked
 on top of A. In an all-pairs A×B evaluation, most pairs are *far apart*
-(nothing a broadphase would have kept), Newton fails on them exactly as on
-random pairs, and the hybrid contract reruns bruteforce for every failed
-pair. That is why hybrid never beats bruteforce in absolute time in any
-all-pairs measurement — the converging potential is only realizable after
-pair filtering (broadphase).
+(nothing a broadphase would have kept), Newton fails on them, and — under
+the no-fallback contract — plain penalty emits no contact for them. The
+converging potential is only fully realizable after pair filtering
+(broadphase).
 
-**The soup quantifies the wasted toll.** On the beyond-margin soup (2.25 M
-pairs, zero possible contacts) hybrid costs 95 ms vs bruteforce's 60 ms at
-16 threads: the entire +57 % is rerunning the exact fallback for pairs that
-cannot produce a contact. Gating the fallback on a conservative per-triangle
-distance bound (skip the rerun only when the pair is provably beyond the
-margin) would drop hybrid to roughly the block cost — ~40 % below
-bruteforce — with bit-identical output. This is a concrete, low-risk
-optimization; see §6.
+**The soup quantifies what the fallback used to cost.** On the beyond-margin
+soup (2.25 M pairs, zero possible contacts) the *old* fallback-carrying
+penalty cost 95 ms vs bruteforce's 60 ms at 16 threads. With the fallback
+removed, plain penalty is **30 ms — 2.2× faster than bruteforce** — and the
+same toll now shows up only where it belongs, in `hybrid` (73 vs 66 ms,
++10 %): the exact rerun for pairs that cannot produce a contact. Gating
+`hybrid`'s fallback on a conservative per-triangle distance bound would drop
+it to roughly the block cost — below bruteforce — with bit-identical output.
+This is a concrete, low-risk optimization; see §6.
 
 `hybrid-pair` (penalty-first + bruteforce on fallback, measured per pair
 without SIMD amortization; cap 8 vs production cap 4, so it slightly
-overstates the production toll) confirms the arithmetic: on coplanar walls it
-pays penalty + bruteforce (262 vs 145 ns), on random pairs likewise
-(880 vs 379 ns, within timing noise of penalty+bruteforce), on coplanar
-walls a little over the sum (262 vs 225 ns, single-shot reps=1), and on
-converging pairs it is just penalty (222 ns). The production `hybrid`
-wrapper amortizes the toll over SIMD lanes and threads on coplanar walls
-(343 vs 319 ms, +7 %) — but on the soup the toll *grows* to +57 % (95 vs
-60 ms), because every failed pair pays the exact rerun even beyond the
-margin.
+overstates the production toll) confirms the arithmetic: on coplanar walls
+it pays penalty + bruteforce (270 vs 150 ns, a little over the sum —
+single-shot reps=1), on random pairs likewise (897 vs 378 ns, within
+timing noise of the sum), and on converging pairs it is just penalty
+(229 ns). The production `hybrid` wrapper amortizes the toll over SIMD
+lanes and threads on coplanar walls (388 vs 355 ms, +9 %) — but on the soup
+the toll *grows* to +10 % relative to bruteforce (73 vs 66 ms), because
+every failed pair pays the exact rerun even beyond the margin.
 
 ### 1.3 Per-iteration cost, from first principles
 
@@ -136,16 +136,18 @@ but spread over 15 branchy feature cases. So:
   regimes the "win" is a cheaper *failed attempt* (coplanar) or a cheaper
   *fallback pipeline stage* (random).
 
-## 2. Per-pair results (1 thread, ns/pair) — run 20261221-213205
+## 2. Per-pair results (1 thread, ns/pair) — run 20261222-014750
 
 | workload | bruteforce | penalty-scalar | penalty-block | hybrid-pair | penalty-boundary-aware |
 |---|---|---|---|---|---|
-| coplanar walls (100 % fb for penalty/hybrid) | 145 | 80 | **20** | 262 | 262 |
-| random oriented (100 % fb) | 379 | 494 | **131** | 880 | 904 |
-| parallel overlap (0 % fb) | 160 | 223 | **84** | 222 | 299 |
+| coplanar walls (100 % fb for penalty/hybrid) | 150 | 83 | **21** | 270 | 266 |
+| random oriented (100 % fb) | 378 | 509 | **134** | 897 | 931 |
+| parallel overlap (0 % fb) | 166 | 231 | **85** | 229 | 304 |
 
 Contacts (coplanar walls): bruteforce 6196, penalty* 2374, hybrid-pair 6196,
-penalty-boundary-aware 6191. The penalty-scalar/block pair-level rows do not
+penalty-boundary-aware 6191. (*) pair-level penalty = raw kernel, no
+fallback — the −62 % contact loss is the real cost of the no-fallback
+contract. The penalty-scalar/block pair-level rows do not
 include the fallback — that is what `hybrid-pair` adds (−62 % contact loss
 is the *without-fallback* number, included for diagnosis).
 
@@ -171,11 +173,12 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
   workloads). ~1.8–2.4× bruteforce per pair, ~13× per wrapper call
   (4347 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
-- **`hybrid`** — bruteforce-accuracy at ≈bruteforce wrapper cost
-  (343 vs 319 ms in the final run), bit-identical to bruteforce by test
-  contract. Pair level (no SIMD amortization) it is 1.4–2.4× bruteforce —
-  the block amortization is what closes the gap. The Newton cap was reduced
-  from 8 to 4 (see §5).
+- **`hybrid`** — bruteforce-accuracy (bit-identical by test contract) at
+  ≈bruteforce wrapper cost on walls (388 vs 348 ms, +11 %), +10 % on the
+  soup, +35 % on stacks. Pair level (no SIMD amortization) it is 1.4–2.4×
+  bruteforce — the block amortization is what closes most of the gap. The
+  Newton cap is 4 (see §5). The distance-gated fallback (§6) targets
+  exactly this remaining toll.
 - **`hybrid-batch`** — duplicate of `hybrid` (same code, cosmetic diff);
   kept labelled as duplicate, CLI `hybridbatches` maps to `hybrid` with a
   warning.
@@ -186,14 +189,14 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
   (0.8×) on the pile because the workload is too small to amortize
   fork/join.
 
-## 4. Parallelism picture (run 20261222-005727)
+## 4. Parallelism picture (run 20261222-014750)
 
 | level | result |
 |---|---|
-| full kernel call, 1 → 16 threads, coplanar walls | 8.1–8.6× for bruteforce/penalty/hybrid; 1.00× for boundary-aware; hybrid +7 % over bruteforce |
-| full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | 7.6–10.4×; hybrid **+57 %** over bruteforce — pure fallback toll |
-| full kernel call, near-parallel stacks | 8.7–9.1×; hybrid +36 % over bruteforce |
-| wrapper call (same path incl. contactpoint build), 16 threads | bruteforce 319, penalty 349, hybrid 343, hybrid-batch 345, boundary-aware 4347 ms (coplanar walls) |
+| full kernel call, 1 → 16 threads, coplanar walls | bruteforce/hybrid 7.3–7.8×, penalty 7.3×; boundary-aware 1.00×; penalty **0 contacts** (no fallback), hybrid +9 % over bruteforce |
+| full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | 9.3–10.4×; plain penalty **30 ms — 2.2× faster than bruteforce** (66 ms); hybrid +10 % (fallback toll) |
+| full kernel call, near-parallel stacks | 8.8–9.9×; plain penalty 224 vs bruteforce 329 ms (16 k contacts, most missed); hybrid +35 % |
+| wrapper call (same path incl. contactpoint build), 16 threads | bruteforce 348, penalty 44 (0 contacts), hybrid 404, hybrid-batch 360, boundary-aware 4401 ms (coplanar walls, wrapper) |
 | engine models, 36-box pile, 1 → 16 threads | 5.4–7.2× for triangle models; sphere 0.8× (driver-bound), convex 1.5× |
 | hopper, 15 651 bodies, 1 → 16 threads | 1.96× ceiling — serial driver/broadphase dominates (Amdahl) |
 
@@ -214,6 +217,12 @@ reads 330/382 ms for the same call — same code, more run-to-run noise.
   coplanarity test must be paid wherever it sits and is already
   SIMD-amortized inside the block; expected gain ≤ ~7 % on the wall workload
   only, within noise. Not worth restructuring for.
+- **No-fallback contract for plain penalty** (2026-12-22): `penalty()` and
+  `penaltyStat()` no longer rerun `bfSolver` for failed pairs — they emit no
+  contactpoint instead. Plain penalty becomes the fastest call on every
+  geometry at the price of missed degenerate contacts; exactness moves
+  entirely to `hybrid`. Tests updated to the new contract
+  (narrowphase/parallel).
 - **Pair-level hybrid measurement added** (`hybrid-pair` rows in
   `all_solvers_bench`): quantifies the fallback toll without SIMD
   amortization, which the wrapper numbers had hidden.
@@ -230,10 +239,11 @@ reads 330/382 ms for the same call — same code, more run-to-run noise.
    only fix for the hopper's 1.96× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
-3. **Distance-gate the fallback** — skip the exact rerun for pairs provably
-   beyond the margin (conservative per-triangle vertex+edge bound). On the
-   soup this alone takes hybrid from +57 % to ~40 % *below* bruteforce,
-   with bit-identical output. Sound bound required: the block's failed-lane
+3. **Distance-gate `hybrid`'s fallback** — skip the exact rerun for pairs
+   provably beyond the margin (conservative per-triangle vertex+edge bound).
+   Plain penalty already benefits (30 vs 66 ms soup); hybrid still pays the
+   toll (73 vs 66 ms) and the gate would take it below bruteforce with
+   bit-identical output. Sound bound required: the block's failed-lane
    vertex distance is only an upper bound of the true closest distance.
 4. **Vectorized bruteforce fallback** (`bfSolverBlock`) — hybrid's failed
    pairs currently rerun scalar `bfSolver` pair by pair.

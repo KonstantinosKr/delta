@@ -158,18 +158,10 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penaltyStat
 
       _numberOfNewtonIterations[numberOfNewtonIterationsRequired]++;
 
-      /* Max iterations signals a fallback (coplanar/degenerate/near-zero or
-       * non-convergence); use brute force so the reported contact is exact. */
-      if (numberOfNewtonIterationsRequired == MaxNumberOfNewtonIterations)
-      {
-        bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
-					yCoordinatesOfPointsOfGeometryA+(iA),
-					zCoordinatesOfPointsOfGeometryA+(iA),
-					xCoordinatesOfPointsOfGeometryB+(iB),
-					yCoordinatesOfPointsOfGeometryB+(iB),
-					zCoordinatesOfPointsOfGeometryB+(iB),
-					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
-      }
+      /* Plain penalty has NO fallback: failed (coplanar/degenerate/
+       * non-converging) pairs keep the Newton guess and may be inexact or
+       * missed. The exact fallback is the hybrid contract. */
+      (void)numberOfNewtonIterationsRequired;
 
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
@@ -258,24 +250,12 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
 
-    // Failed pairs (including coplanar ones) use brute force, so penalty()
-    // returns the exact closest points instead of the Newton guess.
+    // Plain penalty has NO fallback: failed (coplanar/degenerate/
+    // non-converging) pairs emit no contactpoint. The exact fallback is
+    // the hybrid contract (hybridWithPerTriangleFallBack).
     int penaltyFails = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
-    {
-      if (failed[iB])
-      {
-        penaltyFails++;
-        bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
-					yCoordinatesOfPointsOfGeometryA+(iA),
-					zCoordinatesOfPointsOfGeometryA+(iA),
-					xCoordinatesOfPointsOfGeometryB+(iB),
-					yCoordinatesOfPointsOfGeometryB+(iB),
-					zCoordinatesOfPointsOfGeometryB+(iB),
-					xPA[iB], yPA[iB], zPA[iB], xPB[iB], yPB[iB], zPB[iB]);
-        d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
-      }
-    }
+      if (failed[iB]) penaltyFails++;
     if (penaltyFails > 0)
     {
       #if DELTA_OMP
@@ -292,13 +272,13 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
     int hits = 0;
     for (int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
-      hits += (d[iB] <= epsilonMargin);
+      hits += (!failed[iB] && d[iB] <= epsilonMargin);
     }
     nearestContactPoint.resize(hits);
 
     for (int iB=0, next=0; iB<numberOfTrianglesB; iB+=3)
     {
-      if (d[iB] <= epsilonMargin)
+      if (!failed[iB] && d[iB] <= epsilonMargin)
       {
         contactpoint cp(xPA[iB], yPA[iB], zPA[iB], epsilonA, particleA, xPB[iB], yPB[iB], zPB[iB], epsilonB, particleB, frictionA && frictionB);
         hardenNormal(cp,
@@ -332,8 +312,9 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
  * identifiable), coplanar triangle pairs (unit normals parallel and plane
  * offset <= 1e-6 * mean edge length, where the closest point is not unique),
  * and when the closest points are at roundoff-level separation
- * (distance^2 <= 1e-24 * s2), because the hybrid reruns brute force for those
- * so touching contacts stay bit-identical. Index MaxNumberOfNewtonIterations
+ * (distance^2 <= 1e-24 * s2). Plain penalty() emits no contactpoint for
+ * failed pairs; the hybrid wrapper reruns brute force for them so touching
+ * contacts stay exact. Index MaxNumberOfNewtonIterations
  * of the iteration statistics means either the certificate was never reached
  * (non-convergence) or one of the fallback conditions fired; that bucket
  * conflates both causes.

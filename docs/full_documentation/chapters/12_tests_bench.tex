@@ -104,25 +104,25 @@ candidate pairs (Figure 7.3 top), time step vs time (middle), wall time
 (bottom), plus contacts/tri-pairs/fallback frequency for the chapter-5 cost
 model.
 
-\paragraph{Reading the three geometry regimes (AVX2, run 20261221-213205).}
+\paragraph{Reading the three geometry regimes (AVX2, run 20261222-014750).}
 The per-pair chart is kernel-only. Newton convergence, not arithmetic
 volume, decides who wins. On coplanar walls every pair is degenerate: the
-penalty block's coplanar pre-check exits immediately (20\,ns/pair) and the
-caller falls back to brute force; the 20\,ns is a cheap refusal, not a
-contact answer (100\% fallback). On random oriented pairs Newton also fails
-on essentially every pair (100\% fallback), but only after burning its
-iterations: penalty-block still costs less than brute force
-(131 vs 379\,ns) while producing zero solved pairs. Only the
-parallel-overlap workload converges (2--3 iterations, 0\% fallback), where
-penalty-block wins outright (84 vs 160\,ns). The per-pair
-\code{hybrid-pair} row (penalty first, brute force on fallback, no SIMD
-amortisation) confirms the arithmetic: 262 vs 145\,ns on walls,
-880 vs 379\,ns on random pairs, 222\,ns on converging pairs. At wrapper
-level the block amortisation plus threading close the gap:
-brute force 322\,ms, penalty 358\,ms, hybrid 340\,ms, boundary-aware
-4350\,ms per call at 16 threads. \code{bf} is branch-heavy, does not
-benefit from SIMD lanes, but is the fastest accurate kernel on degenerate
-geometry.
+penalty block's coplanar pre-check exits immediately (21\,ns/pair); the
+20\,ns is a cheap refusal, not a contact answer (100\% fallback), and
+under the no-fallback contract plain penalty emits no contact there. On
+random oriented pairs Newton also fails on essentially every pair (100\%
+fallback), but only after burning its iterations: penalty-block still
+costs less than brute force (134 vs 378\,ns) while producing zero solved
+pairs. Only the parallel-overlap workload converges (2--3 iterations,
+0\% fallback), where penalty-block wins outright (85 vs 166\,ns). The
+per-pair \code{hybrid-pair} row (penalty first, brute force on fallback,
+no SIMD amortisation) confirms the arithmetic: 270 vs 150\,ns on walls,
+897 vs 378\,ns on random pairs, 229\,ns on converging pairs. At wrapper
+level (run 20261222-014750) the no-fallback split is sharp:
+brute force 348\,ms, plain penalty 44\,ms (0 contacts on the walls),
+hybrid 404\,ms, boundary-aware 4401\,ms per call at 16 threads. \code{bf}
+is branch-heavy, does not benefit from SIMD lanes, but is the fastest
+\emph{accurate} kernel on degenerate geometry.
 
 \paragraph{Model selection (December 2026 verdicts).}
 \begin{longtable}{p{0.30\textwidth}p{0.26\textwidth}p{0.38\textwidth}}
@@ -133,8 +133,9 @@ General triangle meshes & \code{hybrid} + AVX2 & Bit-identical to brute force
 by fallback; $\approx$brute-force cost on degenerate pairs; 1.9$\times$
 faster per pair on the converging regime. \\
 Degenerate/coplanar-heavy & \code{bruteforce} or \code{hybrid} & Brute force is
-the fastest accurate kernel (~320\,ms/call walls, 8.6$\times$ scaling); hybrid
-is within about 7\% (343 vs 319\,ms). \\
+the fastest *accurate* kernel (348\,ms/call walls); plain penalty is 7.9$\times$
+faster but returns 0 contacts on coplanar walls (no fallback); hybrid stays
+bruteforce-accurate (404\,ms). \\
 Converging meshes & \code{hybrid}, never plain \code{penalty} & Plain penalty
 loses about 62\% contacts on walls without the fallback. \\
 Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
@@ -142,7 +143,7 @@ Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
 solver-bound. \\
 Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
-about $13.5\times$ wrapper cost (4.35\,s vs 0.32\,s) and 1.00$\times$ scaling. \\
+about $13.3\times$ wrapper cost (4.40\,s vs 0.33\,s) and 1.00$\times$ scaling. \\
 \bottomrule
 \end{longtable}
 
