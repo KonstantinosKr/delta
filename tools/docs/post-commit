@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Optional git hook: append new master commit(s) to docs/VERSIONS.md.
+# Install with: cp tools/docs/post-commit .git/hooks/post-commit
+set -euo pipefail
+branch="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+if [ "$branch" != "master" ]; then
+  exit 0
+fi
+root="$(git rev-parse --show-toplevel)"
+python3 "$root/tools/docs/update_changelog.py"
+echo "docs/VERSIONS.md updated for $branch; review and commit it." >&2
