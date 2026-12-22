@@ -486,7 +486,7 @@ def main():
     ax.set_yticklabels(all_solvers)
     ax.invert_yaxis()
     ax.set_xscale("log")
-    ax.set_xlim(250, max(all_vals) * 2.2)
+    ax.set_xlim(min(all_vals) * 0.6, max(all_vals) * 2.2)
     from matplotlib.ticker import FuncFormatter
     from matplotlib.ticker import NullLocator
     ax.xaxis.set_major_locator(matplotlib.ticker.FixedLocator([300, 500, 1000, 2000, 4000, 5000]))
