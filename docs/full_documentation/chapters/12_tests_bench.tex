@@ -107,7 +107,7 @@ model.
 \paragraph{Reading the geometry regimes (AVX2, run 20261222-120623).}
 The per-pair chart is kernel-only. Newton convergence, not arithmetic
 volume, decides who wins. On coplanar walls every pair is degenerate: the
-penalty block's coplanar pre-check exits immediately (20\,ns/pair); the 20\,ns is a cheap refusal, not a contact answer (100\% fallback), and
+penalty block's coplanar pre-check exits immediately (21\,ns/pair); the 21\,ns is a cheap refusal, not a contact answer (100\% fallback), and
 under the no-fallback contract plain penalty emits no contact there. On
 random oriented pairs Newton also fails on essentially every pair (100\%
 fallback), but only after burning its iterations: penalty-block still
@@ -122,7 +122,8 @@ pairs both are ungated and the toll is real (521 vs 364\,ns); on
 converging pairs it is just penalty (85\,ns). At wrapper
 level (run 20261222-120623, hybrid's gate hoisted before the penalty block),
 the penalty family is fastest/tied: hybrid2d 28.6\,ms, gated bf 29.4\,ms,
-hybrid 30.8\,ms (hybrid/hybrid2d identical 205\,194-class contacts), plain
+hybrid 30.8\,ms (hybrid 205\,194 contacts, bit-identical to bf; hybrid2d
+205\,267 from margin-tie flips), plain
 penalty 39.7\,ms but returns 0 contacts, boundary-aware 4538\,ms (its
 205\,045 contacts vs bf's 205\,194
 are exact-margin FP-rounding flips on the 2\,mm grid, not a geometric

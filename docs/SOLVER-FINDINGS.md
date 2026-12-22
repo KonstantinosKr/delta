@@ -3,7 +3,7 @@
 **How to read this document.** Section 1 is the story in plain language and
 first principles: what each solver computes, what it costs per geometry
 regime, and why. Sections 2–6 carry the numbers behind each claim in the same
-order (per-pair single core → wrapper → threads → experiments). Section 7 is
+order (per-pair single core → wrapper → threads → experiments). Section 6 is
 the actionable roadmap. If you read only one section, read section 1; if you
 doubt a claim, follow its pointer to the table that supports it.
 
@@ -61,8 +61,10 @@ triangles of A.
 - **`hybrid`** — the production contract: penalty-block first, then the
   exact bruteforce kernel per *failed* pair — **gated by a sound per-triangle
   AABB precheck** (since 2026-12-22): if the triangle bounding boxes are
-  farther apart than the contact margin (centred lower bound), no contact is
-  possible and bf is skipped. Guaranteed bit-identical to bruteforce by
+  farther apart than the contact margin (the box distance is a lower bound
+  on the triangle distance), no contact is possible and the pair is skipped
+  — since the same day's hoist, before the penalty attempt, not only
+  before bf. Guaranteed bit-identical to bruteforce by
   `tests/parallel_test.cpp`. `hybrid-batch` is the same code (duplicate; see
   ARCHITECTURE).
 - **`penalty-boundary-aware`** — runs the same penalty Newton but *accepts
@@ -164,10 +166,10 @@ arithmetic. On random pairs both are ungated and the toll is real:
 521 vs 364 ns (within noise of attempt + fallback); on converging pairs
 hybrid-pair is just penalty (85 ns). The production `hybrid` wrapper with
 the AABB-gated fallback was the fastest exact model (walls 63 vs 322 ms,
-soup 1.9 vs 20.4 ms, stacks 148 vs 325 ms — run 20261222-084120) until the
-same gate was added to `bf()`'s wrapper: now bruteforce wins
+soup 19 vs 60 ms, stacks 148 vs 325 ms — run 20261222-084120) until the
+same gate was added to `bf()`'s wrapper, when bruteforce led
 every measured call (33 vs 65 ms walls wrapper; 1.9 vs 20 ms soup; 24 vs
-162 ms stacks) while hybrid keeps exactness and the converging near-pair
+162 ms stacks) until the gate hoist and hybrid2d (§3); hybrid keeps exactness and the converging near-pair
 upside (break-even above).
 
 ### 1.3 Per-iteration cost, from first principles
@@ -228,17 +230,17 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   hybrid 30.8); 4.0–9.0× kernel scaling (the only serial parts are the B-mesh AABB
   precompute and the result-list copy — the gate sits inside the parallel
   loop), 2.6× pile. Does not benefit from SIMD lanes.
-- **`penalty` (block)** — 2.7–4.0× over scalar penalty and 1.9× (converging)
-  to 7× (coplanar rejection) vs bruteforce per pair, but remember *what it is faster at*: on
+- **`penalty` (block)** — 2.7–4.0× over scalar penalty and 2.1× (converging)
+  to 7.6× (coplanar rejection) vs bruteforce per pair, but remember *what it is faster at*: on
   parallel overlap it solves; on coplanar walls it rejects cheaply; on
-  random pairs it fails cheaply and everything falls back. Not usable
-  without the fallback.
+  random pairs it fails cheaply and emits nothing. Not usable where failed
+  pairs matter.
 - **`penalty-boundary-aware`** — accuracy oracle: distances/witnesses agree
   with bruteforce to ~1e-15; contact counts differ only by exact-margin FP
   rounding on coplanar walls (6191 vs 6196 pair-level, 205 045 vs 205 194
   wrapper-level; see §2). (The "0 certified mismatches" figure in
   `solver_bench` is plain penalty vs bf, not a pba measurement.)
-  ~1.6–2.4× bruteforce per pair, ~155× the gated bf wrapper per
+  ~1.5–2.6× bruteforce per pair, ~155× the gated bf wrapper per
   call (4538 vs 29 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
 - **`hybrid`** — bruteforce-accuracy (bit-identical by test contract); its
@@ -262,7 +264,8 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   `bfSolver`. Non-coplanar failed pairs still rerun bfSolver
   bit-identically; 2D-solved pairs agree with bf in distance to FP tolerance
   but contact membership at an exact margin tie can flip (205 267 vs bf's
-  205 194 on walls). Kernel walls 23.9 ms (fastest exact; bf 25.4 /
+  205 194 on walls; net +73, while the oracle's 2D solver nets −149 on the
+  same walls — the difference is not yet explained). Kernel walls 23.9 ms (fastest exact; bf 25.4 /
   hybrid 24.5), stacks 20.5 ms (bf 19.9, 3 % the other way), soup 1.90 ms
   (hybrid 1.79), walls wrapper 28.6 ms (fastest; bf 29.4 / hybrid 30.8),
   all `20261222-120623`.
@@ -308,9 +311,10 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   bit-identical results (§3).
 - **No-fallback contract for plain penalty** (2026-12-22): `penalty()` and
   `penaltyStat()` no longer rerun `bfSolver` for failed pairs — they emit no
-  contactpoint instead. Plain penalty no longer wins a single measured call
+  contactpoint instead. Plain penalty no longer wins any walls or soup call
   (gated bf 23.3 ms walls kernel vs penalty's 40.6 ms, 0 contacts; soup 1.9
-  vs 31 ms) — the fallback was also its degenerate-geometry path.
+  vs 31 ms); its only lead is the dense-stack kernel (34.4 vs hybrid
+  37.4 ms) — the fallback was also its degenerate-geometry path.
   Exactness moves entirely to `hybrid`. Tests updated to the new contract
   (narrowphase/parallel).
 - **Pair-level hybrid measurement added** (`hybrid-pair` and
@@ -341,7 +345,7 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
 1. **Broadphase for the triangle models** — kernels currently receive all
    A×B pairs; `TriBvh`/`ObstacleBvh`/Verlet grid already exist but only the
    `Convex` model uses them. Fewer pairs beats faster pairs, and it is the
-   only fix for the hopper's 1.90× ceiling.
+   only fix for the hopper's 1.83× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
 3. **Single precision** — `iREAL` is double; float doubles the AVX2 lane
