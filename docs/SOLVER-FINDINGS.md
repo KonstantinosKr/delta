@@ -186,7 +186,7 @@ wrapper-level penalty skips the whole workload (44 vs 348 ms, 0 contacts).
   warning.
 - **`convex` (GJK/EPA)** — 1342 ns per convex cube pair (199/200 pairs
   within 4 mm), the fastest engine model on the 36-box pile (0.9 ms/step),
-  but scaling saturates at ~1.5× (per-pair serial work).
+  but scaling saturates at ~1.1× (per-pair serial work).
 - **`sphere`** — analytic, driver-bound; 16 threads can even *lose* speed
   (0.8×) on the pile because the workload is too small to amortize
   fork/join.
@@ -196,7 +196,7 @@ wrapper-level penalty skips the whole workload (44 vs 348 ms, 0 contacts).
 | level | result |
 |---|---|
 | full kernel call, 1 → 16 threads, coplanar walls | bruteforce/hybrid 7.3–7.8×, penalty 7.3×; boundary-aware 1.00×; penalty **0 contacts** (no fallback), hybrid +9 % over bruteforce |
-| full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | 9.3–10.4×; plain penalty **30 ms — 2.2× faster than bruteforce** (66 ms); hybrid +10 % (fallback toll) |
+| full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | 9.3–10.0×; plain penalty **30 ms — 2.2× faster than bruteforce** (66 ms); hybrid +10 % (fallback toll) |
 | full kernel call, near-parallel stacks | 8.8–9.9×; plain penalty 224 vs bruteforce 329 ms (16 k contacts, most missed); hybrid +35 % |
 | wrapper call (same path incl. contactpoint build), 16 threads | bruteforce 348, penalty 44 (0 contacts), hybrid 404, hybrid-batch 360, boundary-aware 4401 ms (coplanar walls, wrapper) |
 | engine models, 36-box pile, 1 → 16 threads | 3.7–6.5× for triangle models; sphere 0.1× (driver-bound), convex 1.1× |

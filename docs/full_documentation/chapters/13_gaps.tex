@@ -16,10 +16,8 @@ folded in via eq.~(5.1), a $4\times4$ Hessian and Gaussian elimination.
 Appendix A.4 (Algorithm 14) is a separate GJK simplex sub-distance. Delta
 implements Algorithm 5 in the plain penalty/hybrid kernels; the modern convex
 path is a separate GJK/EPA extension (\code{convex_narrowphase.*}), and the old
-dead GJK scaffolding was removed. The penalty solver certifies about 79\% of
-random pairs with maximum relative error $2.4\times10^{-8}$; the remaining
-pairs (parallel faces, touching, degenerate simplices) fall back inside the
-hybrid.
+dead GJK scaffolding was removed. The penalty solver is uncertified on essentially all random oriented
+pairs (Newton caps out); the hybrid fallback keeps those pairs exact.
 
 \paragraph{D2 --- \texttt{dtMax} uses $h_{\min}$.}
 Thesis \thesisref{7.1} writes $h_{\max}$ while \thesisref{7.2} writes

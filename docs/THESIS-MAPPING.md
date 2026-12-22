@@ -135,10 +135,8 @@ penalty solver), because that is the method the thesis puts in the main algorith
 chapter and the one the hybrid of 5.6 falls back from. The unused Appendix A.4
 The dead `detection/gjk.cpp` scaffolding was removed; the new convex path uses
 `convex_narrowphase.*` GJK/EPA instead. Note the
-consequence measured in `tests/test_narrowphase.cpp`: the penalty solver certifies
-~79% of random triangle pairs with a maximum relative error of 2.4e-8, and the
-remaining ~21% (parallel faces, touching, degenerate simplices) fall back to brute
-force inside the hybrid.
+consequence measured in `tests/narrowphase_test.cpp`: the penalty solver is uncertified on essentially all random oriented pairs
+(Newton caps out); the hybrid fallback keeps those pairs exact.
 
 **D2 — `dt_max` uses `h_min`, the thesis 7.1 text says `h_max`.** See §3; 7.2 is
 consistent with the code.
