@@ -2,6 +2,11 @@
 
 ## Major updates
 
+- 2026-12-22: Hopper video refresh — smaller compact hopper mouths, tighter
+  zoom framing, domain floor boundary clamped at y=0 so the pile rests on the
+  floor, and ~4× longer videos (~500 frames, ~33 s). Re-rendered all adaptive
+  scenarios including `hopper_sph10000.mp4` and `hopper_gran1000.mp4`. See
+  `tools/scenarios/README.md` and `output/videos/`.
 - 2026-12-22: Serial broadphase reach fix (half-halo sum + skin instead of
   full halo diameters; 2.2× over-reach removed) and lightweight collision
   partner snapshot (no full `ParticleRecord` copy per contact pair). Hopper

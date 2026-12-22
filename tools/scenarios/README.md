@@ -11,6 +11,8 @@ the adaptive grid (the `reluctant`/`nogrid`/`regular` modes remain available via
 | `floor1` | one granulate falling onto a flat floor |
 | `hopper1` | one granulate passing through a lifted funnel hopper onto a flat floor |
 | `diagonal2` | small (WOOD) + big (GRAPHITE, near-equal mass) granulate starting on opposite sides of the domain box, colliding and moving apart diagonally (zero friction: mesh-triangle contacts are dashpot-only) |
+| `hopper_sph10000` | 10 000 spheres through the lifted compact-mouth hopper onto the floor (adaptive) |
+| `hopper_gran1000` | 1 000 granulates through the lifted compact-mouth hopper onto the floor (adaptive) |
 
 Large hopper videos: `hopper_sph10000` (10 000 analytic spheres, 20×25×20
 lattice) and `hopper_gran1000` (1 000 granulates, 10×10×10 lattice) run the
@@ -33,15 +35,19 @@ Run everything and render all videos (adaptive only, with the
 `GridHierarchy` cell refinement drawn per frame and longer runs):
 
 ```sh
-tools/scenarios/run_all.sh                 # 5 scenarios × adaptive
+tools/scenarios/run_all.sh                 # 7 scenarios × adaptive
 RENDER_ONLY=1 tools/scenarios/run_all.sh   # only re-encode existing CSV runs
 ```
 
-The scenario timeline defaults are now longer: `floor100` 20 000 steps,
-`hopper100` 22 000 (hopper lifted to topY=0.50/bottomY=0.28), `floor1` 20 000,
-`hopper1` 20 000 (topY=0.42/bottomY=0.28), `diagonal2` 24 000. Adaptive runs also
-write `grid.csv` (`frame,level,x,y,z,edge`), which the
-renderer draws as level-coloured wireframe cells with a per-level count legend.
+Timeline defaults: `floor100` 20 000 steps, `hopper100` 22 000 (lifted hopper,
+compact mouth 0.28×0.26, floor at y=0), `floor1` 20 000, `hopper1` 20 000
+(mouth 0.10×0.10), `diagonal2` 24 000, `hopper_sph10000` 3 600 at `dt=2e-4`,
+`hopper_gran1000` 6 000 at `dt=1e-4`, `spring=2e3`. Hopper scenarios render
+~500 frames (~33 s at 15 fps) and clamp the domain floor boundary at y=0 so
+the pile stays on the floor. Adaptive runs write `grid.csv`
+(`frame,level,x,y,z,edge`), drawn as level-coloured wireframe cells with a
+per-level count legend; the renderer zooms tighter (smaller floor/mouth and
+padding).
 
 Or one run by hand:
 
@@ -50,7 +56,7 @@ OMP_NUM_THREADS=1 builds/build_main/granulate_scenarios \
   --scenario floor100 --grid adaptive --out output/scenarios/floor100/adaptive
 python3 tools/scenarios/render_scenarios.py \
   --dir output/scenarios/floor100/adaptive \
-  --out output/scenarios/floor100/floor100_adaptive.mp4
+  --out output/videos/floor100.mp4
 ```
 
 Outputs:
@@ -60,8 +66,8 @@ Outputs:
 
 Runner flags: `--scenario`, `--grid`, `--out`, `--steps N`, `--frame-every N`,
 `--dt S`, `--spring K`. Defaults for the videos: `dt=2e-5`,
-`spring=1e4`, `dashpot=0.5`, `friction=0.5` — the default `spring=2e5` was
-too stiff for 100-particle explicit-Euler piles at this step.
+`spring=1e4`, `dashpot=0.5`, `friction=0.5` (per-scenario overrides above;
+`spring=2e5` was too stiff for explicit-Euler piles).
 
 Notes:
 
