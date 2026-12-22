@@ -8,6 +8,20 @@ commits incrementally.
 
 ---
 
+## v1184 — 2026-12-22 — `5cb851e3`
+**Docs: consolidate related Markdown (HISTORY.md, THESIS-MAPPING §9, SOLVER-FINDINGS §8, Versioning in README); remove superseded files; fix image link**
+
+- commit: `5cb851e358cb98f415d3a73fa6ef95b3a504164c`
+- changed: 17 files changed, +634 / -617 lines
+- paths: `README.md`, `docs/ARCHITECTURE.md`, `docs/HISTORY.md`, `docs/PARALLEL-PLAN.md`, `docs/PLOT-AUDIT-NOTES.md`, `docs/README.md`, `docs/REPORT-amrex-backend.md`, `docs/RESULTS.md`, `docs/ROADMAP.md`, `docs/SOLVER-FINDINGS.md`, `docs/THESIS-MAPPING.md`, `docs/THESIS-MATCH-PLAN.md` … (+5 more)
+
+## v1183 — 2026-12-22 — `b2fbe511`
+**Docs: update version history through latest docs-index commits**
+
+- commit: `b2fbe5114c681556f3026c81310124b0e1853143`
+- changed: 1 file changed, +14 / -0 line
+- paths: `docs/VERSIONS.md`
+
 ## v1182 — 2026-12-22 — `d727768f`
 **Docs index: list README.md itself in the all-Markdown summary table**
 
