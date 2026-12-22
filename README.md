@@ -222,7 +222,7 @@ sharply: plain `penalty` is the **fastest call everywhere** — 44 ms on the
 coplanar walls and ~4.6× below bruteforce on the soup — but on the walls it
 returns **0 contacts** where bruteforce finds 205 194. The bruteforce-
 accurate models (`bruteforce`, `hybrid`) land at 348–404 ms;
-`penalty-boundary-aware` is ~13× (4.4 s) — the accuracy oracle, not a
+`penalty-boundary-aware` is ~12.6× (4.4 s) — the accuracy oracle, not a
 production path.
 
 ![Wrapper calls](docs/benchmarks/wrapper_calls.png)

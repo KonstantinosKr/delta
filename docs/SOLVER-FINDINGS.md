@@ -78,8 +78,8 @@ arithmetic volume, decides who wins**:
 
 | regime | workload | Newton behavior | winner at 1 thread |
 |---|---|---|---|
-| Converging | parallel overlap, gap 0.5–3.5 mm | converges in 2–3 iterations on every pair, 0 % fallback | `penalty-block` 84 ns vs bruteforce 160 ns (1.9×) |
-| Failing-fast | coplanar walls (same plane, 1.5 mm shift) | cap on 100 % of pairs, pre-check rejects before Newton | `penalty-block` 20 ns — but it is a *rejection*, every pair reruns bruteforce |
+| Converging | parallel overlap, gap 0.5–3.5 mm | converges in 2–3 iterations on every pair, 0 % fallback | `penalty-block` 85 ns vs bruteforce 166 ns (1.9×) |
+| Failing-fast | coplanar walls (same plane, 1.5 mm shift) | cap on 100 % of pairs, pre-check rejects before Newton (no contact emitted) | `penalty-block` 20 ns — but it is a *rejection*, every pair reruns bruteforce |
 | Failing-slow | random oriented pairs | cap on 100 % of pairs, *after* burning iterations | `penalty-block` 131 ns vs bruteforce 379 ns — still faster, but no pair is actually solved (100 % fallback) |
 
 The random-oriented row is the subtle one: SIMD block "wins" there while
@@ -146,22 +146,22 @@ but spread over 15 branchy feature cases. So:
 
 Contacts (coplanar walls): bruteforce 6196, penalty* 2374, hybrid-pair 6196,
 penalty-boundary-aware 6191. (*) pair-level penalty = raw kernel, no
-fallback — the −62 % contact loss is the real cost of the no-fallback
-contract. The penalty-scalar/block pair-level rows do not
+fallback — diagnostic only: under the library contract the wrapper
+emits 0 of 205 194 contacts on walls (−100 %). The penalty-scalar/block pair-level rows do not
 include the fallback — that is what `hybrid-pair` adds (−62 % contact loss
 is the *without-fallback* number, included for diagnosis).
 
 Key reading of the coplanar row: penalty-block "wins" there because the
 coplanar pre-check *exits* instead of solving — every pair is flagged
-`failed` and the callers rerun the bruteforce kernel (`bfSolver`). The 20 ns
-is a cheap refusal, not a fast contact answer; the wrapper-level penalty
-ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
+`failed`, and under the no-fallback contract the callers emit nothing for
+them. The 21 ns is a cheap refusal, not a fast contact answer; the
+wrapper-level penalty skips the whole workload (44 vs 348 ms, 0 contacts).
 
 ## 3. Solver verdicts
 
 - **`bruteforce`** — the fastest *accurate* model on degenerate-heavy
-  workloads at the kernel level (kernel call 8.6× scaling, 319 ms/call
-  walls, 5.4× pile). Does not benefit from SIMD lanes (branch-heavy
+  workloads at the kernel level (kernel call 7.8× scaling, 355 ms/call
+  walls, 4.7× pile). Does not benefit from SIMD lanes (branch-heavy
   closed-form evaluations), but scales fine over threads.
 - **`penalty` (block)** — 2.7–4.0× over scalar penalty and 1.9× (converging)
   to 7× (coplanar rejection) vs bruteforce per pair, but remember *what it is faster at*: on
@@ -171,10 +171,10 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
 - **`penalty-boundary-aware`** — accuracy oracle: bruteforce-level
   agreement (6191 vs 6196 contacts; 0 certified mismatches on all
   workloads). ~1.8–2.4× bruteforce per pair, ~13× per wrapper call
-  (4347 ms), and does not parallelize (1.00×). Reference tool, not a
+  (4401 ms), and does not parallelize (1.00×). Reference tool, not a
   production path.
 - **`hybrid`** — bruteforce-accuracy (bit-identical by test contract) at
-  ≈bruteforce wrapper cost on walls (388 vs 348 ms, +11 %), +10 % on the
+  +9 % over bruteforce on the walls kernel (388 vs 355 ms), +10 % on the
   soup, +35 % on stacks. Pair level (no SIMD amortization) it is 1.4–2.4×
   bruteforce — the block amortization is what closes most of the gap. The
   Newton cap is 4 (see §5). The distance-gated fallback (§6) targets
@@ -197,14 +197,14 @@ ends at bruteforce-cost + pre-check (wrapper 358 vs 322 ms).
 | full kernel call, soup beyond margin (2.25 M pairs, 0 contacts) | 9.3–10.4×; plain penalty **30 ms — 2.2× faster than bruteforce** (66 ms); hybrid +10 % (fallback toll) |
 | full kernel call, near-parallel stacks | 8.8–9.9×; plain penalty 224 vs bruteforce 329 ms (16 k contacts, most missed); hybrid +35 % |
 | wrapper call (same path incl. contactpoint build), 16 threads | bruteforce 348, penalty 44 (0 contacts), hybrid 404, hybrid-batch 360, boundary-aware 4401 ms (coplanar walls, wrapper) |
-| engine models, 36-box pile, 1 → 16 threads | 5.4–7.2× for triangle models; sphere 0.8× (driver-bound), convex 1.5× |
-| hopper, 15 651 bodies, 1 → 16 threads | 1.96× ceiling — serial driver/broadphase dominates (Amdahl) |
+| engine models, 36-box pile, 1 → 16 threads | 3.7–6.5× for triangle models; sphere 0.1× (driver-bound), convex 1.1× |
+| hopper, 15 651 bodies, 1 → 16 threads | 1.81× ceiling — serial driver/broadphase dominates (Amdahl) |
 
 Note the wrapper numbers are max-thread measurements (the wrappers
-parallelize internally); the CSV now records `threads=16` for them. Two
-harnesses report this path: `parallel_bench` §3 uses 5-rep averages (the
-319/343 ms quoted here); the single-rep `all_solvers_bench` wrapper section
-reads 330/382 ms for the same call — same code, more run-to-run noise.
+parallelize internally); the CSV now records `threads=16` for them. The
+kernel §3 numbers (355/388 ms walls, 5-rep averages) and the single-rep
+wrapper CSV (348/404 ms) measure the same call — same code, run-to-run
+noise.
 
 ## 5. Experiments performed
 
@@ -236,7 +236,7 @@ reads 330/382 ms for the same call — same code, more run-to-run noise.
 1. **Broadphase for the triangle models** — kernels currently receive all
    A×B pairs; `TriBvh`/`ObstacleBvh`/Verlet grid already exist but only the
    `Convex` model uses them. Fewer pairs beats faster pairs, and it is the
-   only fix for the hopper's 1.96× ceiling.
+   only fix for the hopper's 1.81× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
 3. **Distance-gate `hybrid`'s fallback** — skip the exact rerun for pairs
@@ -259,7 +259,7 @@ coplanar check — all measured or bounded to noise by this campaign.
 ## 7. Naming (canonical set)
 
 One canonical name per solver across CLI, enum, benchmarks and docs:
-`sphere`, `bruteforce`, `penalty` (SIMD block + fallback; kernel variants
+`sphere`, `bruteforce`, `penalty` (SIMD block, no fallback; kernel variants
 `penalty-scalar`/`penalty-block`), `penalty-boundary-aware`, `hybrid`,
 `hybrid-pair` (pair-level hybrid decision cost), `hybrid-batch` (duplicate,
 labelled as such in outputs), `convex`. Deprecated CLI aliases:

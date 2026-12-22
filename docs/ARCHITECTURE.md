@@ -8,7 +8,7 @@ Delta is a discrete-element (DEM) rigid-body code with two solvers:
 
 Contacts are soft: bodies are detected with tolerance `epsilon`, and overlap
 depth drives a linear spring–dashpot normal law plus Coulomb-limited friction.
-The build currently passes **15/15 ctest** on the serial build
+The build currently passes **18/18 ctest** on the serial build
 (`DELTA_USE_AMREX=OFF`, OpenMP enabled). Benchmarks are not published; see
 `TODO.md` for open work.
 

@@ -27,7 +27,6 @@
 
 #include <memory>
 #include "core/Parallel.h"
-#include "dim3/contact/detection/bf.h"
 #include "dim3/contact/detection/coplanar.h"
 #include "dim3/contact/detection/hardennormal.h"
 

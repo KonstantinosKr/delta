@@ -130,8 +130,8 @@ is branch-heavy, does not benefit from SIMD lanes, but is the fastest
 Workload & Model & Why \\
 \midrule
 General triangle meshes & \code{hybrid} + AVX2 & Bit-identical to brute force
-by fallback; $\approx$brute-force cost on degenerate pairs; 1.9$\times$
-faster per pair on the converging regime. \\
+by fallback; brute-force cost on degenerate pairs (the toll plain penalty
+dropped). \\
 Degenerate/coplanar-heavy & \code{bruteforce} or \code{hybrid} & Brute force is
 the fastest *accurate* kernel (348\,ms/call walls); plain penalty is 7.9$\times$
 faster but returns 0 contacts on coplanar walls (no fallback); hybrid stays
@@ -143,18 +143,19 @@ Convex bodies & \code{convex} (GJK/EPA) & Fastest engine model on the cube pile
 Sphere scenes & \code{sphere} & Engine default; driver-bound rather than
 solver-bound. \\
 Accuracy oracle & \code{penalty-boundary-aware} & Exact brute-force agreement,
-about $13.3\times$ wrapper cost (4.40\,s vs 0.33\,s) and 1.00$\times$ scaling. \\
+about $12.6\times$ wrapper cost (4.40\,s vs 0.35\,s) and 1.00$\times$ scaling. \\
 \bottomrule
 \end{longtable}
 
 Thread scaling (1 to 16 threads, AVX2), per geometry: on coplanar walls
-the kernels reach 8.1--8.6$\times$ and hybrid sits +7\% over brute force;
-on a random soup beyond the 4\,mm contact margin (2.25M pairs, zero
-possible contacts) hybrid pays +57\% --- the entire gap is rerunning the
-exact fallback for pairs that cannot produce a contact, which a
-conservative distance gate would remove; on near-parallel stacks +36\%.
-Engine models 5.4--7.2$\times$ on the 36-box pile; the hopper (15\,651
-bodies) caps near 2.0$\times$ because the serial driver/broadphase
-dominates. Detailed numbers and raw logs are in
+the kernels reach 7.3--7.9$\times$; plain penalty (no fallback) is the
+fastest call everywhere --- 52 vs 355\,ms on the walls (0 contacts), 30 vs
+66\,ms on a random soup beyond the 4\,mm contact margin (2.25M pairs,
+zero possible contacts), 224 vs 329\,ms on near-parallel stacks --- while
+the exact fallback-carrying models pay their toll (hybrid +9/+10/+35\%
+over brute force; a conservative distance gate would remove the soup and
+stacks toll). Engine models 3.7--6.5$\times$ on the 36-box pile; the
+hopper (15\,651 bodies) caps near 1.8$\times$ because the serial
+driver/broadphase dominates. Detailed numbers and raw logs are in
 \code{docs/SOLVER-FINDINGS.md} and the result directories. \code{docs/RESULTS.md}
 currently publishes no measured tables (stale numbers were removed).

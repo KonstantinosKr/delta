@@ -7,7 +7,8 @@
  *     (vertex-face, edge-edge, parallel/coplanar, touching, degenerate)
  *   - fallback statistics are recorded
  *   - contact depth carries no constant epsilon preload for separated triangles
- *   - penalty() emits a valid normal at zero distance
+ *   - hybrid() emits a valid normal at zero distance (plain penalty has
+ *     no fallback and emits nothing there)
  *   - a zero-depth approaching contact can still push through the force path
  *
  * Wired into CMakeLists as delta_narrowphase_test (ctest name: narrowphase);
