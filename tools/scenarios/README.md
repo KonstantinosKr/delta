@@ -13,9 +13,8 @@ the adaptive grid (the `reluctant`/`nogrid`/`regular` modes remain available via
 | `diagonal2` | small (WOOD) + big (GRAPHITE, near-equal mass) granulate starting on opposite sides of the domain box, colliding and moving apart diagonally (zero friction: mesh-triangle contacts are dashpot-only) |
 
 Large hopper videos: `hopper_sph10000` (10 000 analytic spheres, 20×25×20
-lattice, default 2 200 steps at `dt=2e-4`) and `hopper_gran1000` (1 000
-granulates, 10×10×10 lattice, default 4 400 steps at `dt=1e-4`, `spring=5e3`).
-Both run the full 0.44 s on the adaptive grid and render to
+lattice) and `hopper_gran1000` (1 000 granulates, 10×10×10 lattice) run the
+full 0.6–0.72 s on the adaptive grid and render to
 `output/videos/<scenario>.mp4`; `--no-dump` skips CSV output for timing runs:
 
 ```sh

@@ -168,7 +168,7 @@ def bounds(meta, walls, frames, shapes):
     px = allp @ RIGHT
     py = allp @ UP
     # include particle radius margin
-    rad = 0.05
+    rad = 0.025
     return px.min() - rad, px.max() + rad, py.min() - rad, py.max() + rad
 
 
@@ -215,7 +215,7 @@ def render(dirpath, outpath):
         xmin = min(xmin, cpx.min()); xmax = max(xmax, cpx.max())
         ymin = min(ymin, cpy.min()); ymax = max(ymax, cpy.max())
 
-    pad_px = 30
+    pad_px = 18
     scale = min((W - 2 * pad_px) / max(xmax - xmin, 1e-9),
                 (H - TOPBAR - BOTBAR - 2 * pad_px) / max(ymax - ymin, 1e-9))
     cx = 0.5 * (xmin + xmax)

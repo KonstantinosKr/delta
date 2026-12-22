@@ -288,11 +288,11 @@ int main(int argc, char** argv) {
   /* Per-scenario physics defaults that remain stable over the full run. */
   if (scenario == "hopper_sph10000") {
     if (!dtSet) dt = 2e-4;
-    if (steps < 0) steps = 2200;
+    if (steps < 0) steps = 3600;
   } else if (scenario == "hopper_gran1000") {
     if (!dtSet) dt = 1e-4;
     if (!springSet) spring = 5e3;
-    if (steps < 0) steps = 4400;
+    if (steps < 0) steps = 7200;
   }
 
   delta::core::ContactParams cp;
@@ -331,12 +331,10 @@ int main(int argc, char** argv) {
     title = "100 same-size granulates falling on a flat floor";
   } else if (scenario == "hopper100") {
     const iREAL topY = 0.50, bottomY = 0.28;   /* hopper lifted above floor */
-    bodies.push_back(makeFloor(shapes, 0.6, 0.0));
-    /* Throat half-width 0.25 clears the 0.432-wide lattice so grains can drop
-     * straight through without corner-on-slanted-wall double contacts. */
-    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.30, 0.25, 0.25));
+    bodies.push_back(makeFloor(shapes, 0.32, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.14, 0.115, 0.13));
     addLattice(5, 4, 5, 0.044, topY + 0.04, 2000u, 0.018);
-    boundary = {{-0.65, -0.5, -0.65, 0.65, 2.0, 0.65}};
+    boundary = {{-0.4, -0.5, -0.4, 0.4, 1.5, 0.4}};
     if (steps < 0) steps = 22000;
     title = "100 same-size granulates passing through a lifted hopper onto a flat floor";
   } else if (scenario == "floor1") {
@@ -347,19 +345,19 @@ int main(int argc, char** argv) {
     title = "single granulate falling on a flat floor";
   } else if (scenario == "hopper1") {
     const iREAL topY = 0.42, bottomY = 0.28;   /* hopper lifted above floor */
-    bodies.push_back(makeFloor(shapes, 0.12, 0.0));
-    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.10, 0.04, 0.10));
+    bodies.push_back(makeFloor(shapes, 0.07, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.05, 0.035, 0.05));
     bodies.push_back(makeGranulate(shapes, 1, radius, {{0.0, topY + 0.04, 0.0}}, 4001u));
-    boundary = {{-0.15, -0.2, -0.15, 0.15, 1.0, 0.15}};
+    boundary = {{-0.1, -0.2, -0.1, 0.1, 1.0, 0.1}};
     if (steps < 0) steps = 20000;
     title = "single granulate passing through a hopper onto a flat floor";
   } else if (scenario == "hopper_sph10000") {
     const iREAL topY = 0.50, bottomY = 0.28;
-    bodies.push_back(makeFloor(shapes, 0.6, 0.0));
-    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.30, 0.25, 0.25));
-    /* 10000 analytic spheres in a 20 x 25 x 20 lattice (r=0.008); spacing
-     * 0.022 clears the 2r + 2*eps contact margin (0.020). */
-    const iREAL srad = 0.008, sspacing = 0.022;
+    bodies.push_back(makeFloor(shapes, 0.32, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.19, 0.175, 0.175));
+    /* 10000 analytic spheres in a 20 x 25 x 20 lattice (r=0.006); spacing
+     * 0.017 clears the 2r + 2*eps contact margin (0.016). */
+    const iREAL srad = 0.006, sspacing = 0.017;
     const int nx = 20, ny = 25, nz = 20;
     const iREAL bx = -0.5 * (nx - 1) * sspacing;
     const iREAL bz = -0.5 * (nz - 1) * sspacing;
@@ -372,14 +370,14 @@ int main(int argc, char** argv) {
               bx + ix * sspacing, by + iy * sspacing, bz + iz * sspacing}};
           bodies.push_back(makeSphere(sid++, srad, c));
         }
-    boundary = {{-0.65, -0.5, -0.65, 0.65, 2.0, 0.65}};
+    boundary = {{-0.4, -0.5, -0.4, 0.4, 1.5, 0.4}};
     title = "hopper: 10000 spheres";
   } else if (scenario == "hopper_gran1000") {
     const iREAL topY = 0.50, bottomY = 0.28;
-    bodies.push_back(makeFloor(shapes, 0.6, 0.0));
-    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.30, 0.25, 0.25));
-    addLattice(10, 10, 10, 0.044, topY + 0.04, 2000u, 0.018);
-    boundary = {{-0.65, -0.5, -0.65, 0.65, 2.0, 0.65}};
+    bodies.push_back(makeFloor(shapes, 0.32, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, bottomY, 0.22, 0.21, 0.21));
+    addLattice(10, 10, 10, 0.041, topY + 0.04, 2000u, 0.018);
+    boundary = {{-0.45, -0.5, -0.45, 0.45, 1.5, 0.45}};
     title = "hopper: 1000 granulates";
   } else { /* diagonal2 */
     /* Near-equal masses so the glancing collision sends both grains apart
@@ -400,7 +398,11 @@ int main(int argc, char** argv) {
     if (steps < 0) steps = 24000;
     title = "two granulates (small and big) colliding and moving apart diagonally";
   }
-  if (frameEvery <= 0) frameEvery = std::max(1, steps / 120);
+  if (frameEvery <= 0) {
+    const bool hopperVideo = (scenario == "hopper100" || scenario == "hopper1" ||
+                              scenario == "hopper_sph10000" || scenario == "hopper_gran1000");
+    frameEvery = std::max(1, steps / (hopperVideo ? 496 : 120));
+  }
 
   delta::core::data::Meta::Simulation meta;
   meta.plotScheme = delta::core::data::Meta::Plot::Never;
