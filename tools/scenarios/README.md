@@ -2,14 +2,13 @@
 
 Five triangulated-granulate scenarios run with `--collision-model hybrid` on
 the adaptive grid (the `reluctant`/`nogrid`/`regular` modes remain available via
-`GRIDS`):
+`GRIDS`). The hopper benchmark runs are `hopper_sph10000` (10 000 spheres) and
+`hopper_gran1000` (1 000 granulates):
 
 | scenario | setup |
 |---|---|
 | `floor100` | 5×4×5 lattice of 100 same-size granulates falling onto a flat floor (reduced from 1000 for runtime) |
-| `hopper100` | 5×4×5 lattice of 100 same-size granulates dropped through a lifted open funnel hopper onto a flat floor |
 | `floor1` | one granulate falling onto a flat floor |
-| `hopper1` | one granulate passing through a lifted funnel hopper onto a flat floor |
 | `diagonal2` | small (WOOD) + big (GRAPHITE, near-equal mass) granulate starting on opposite sides of the domain box, colliding and moving apart diagonally (zero friction: mesh-triangle contacts are dashpot-only) |
 | `hopper_sph10000` | 10 000 spheres through the lifted compact-mouth hopper onto the floor (adaptive) |
 | `hopper_gran1000` | 1 000 granulates through the lifted compact-mouth hopper onto the floor (adaptive) |
@@ -35,16 +34,15 @@ Run everything and render all videos (adaptive only, with the
 `GridHierarchy` cell refinement drawn per frame and longer runs):
 
 ```sh
-tools/scenarios/run_all.sh                 # 7 scenarios × adaptive
+tools/scenarios/run_all.sh                 # 5 scenarios × adaptive
 RENDER_ONLY=1 tools/scenarios/run_all.sh   # only re-encode existing CSV runs
 ```
 
-Timeline defaults: `floor100` 20 000 steps, `hopper100` 22 000 (lifted hopper,
-compact mouth 0.28×0.26, floor at y=0), `floor1` 20 000, `hopper1` 20 000
-(mouth 0.10×0.10), `diagonal2` 24 000, `hopper_sph10000` 3 600 at `dt=2e-4`,
-`hopper_gran1000` 6 000 at `dt=1e-4`, `spring=2e3`. Hopper scenarios render
-~500 frames (~33 s at 15 fps) and clamp the domain floor boundary at y=0 so
-the pile stays on the floor. Adaptive runs write `grid.csv`
+Timeline defaults: `floor100` 20 000 steps, `floor1` 20 000, `diagonal2`
+24 000, `hopper_sph10000` 3 600 at `dt=2e-4`, `hopper_gran1000` 6 000 at
+`dt=1e-4`, `spring=2e3`. The hopper benchmark runs render ~500 frames
+(~33 s at 15 fps) and clamp the domain floor boundary at y=0 so the pile stays
+on the floor. Adaptive runs write `grid.csv`
 (`frame,level,x,y,z,edge`), drawn as level-coloured wireframe cells with a
 per-level count legend; the renderer zooms tighter (smaller floor/mouth and
 padding).
@@ -62,7 +60,8 @@ python3 tools/scenarios/render_scenarios.py \
 Outputs:
 
 - `output/scenarios/<scenario>/<grid>/{walls,shapes,particles,grid}.csv` + `meta.txt`
-- `output/videos/<scenario>.mp4` (one adaptive-grid video per scenario; includes `hopper_sph10000` and `hopper_gran1000`)
+- `output/videos/<scenario>.mp4` (one adaptive-grid video per scenario; the two hopper benchmark videos are `hopper_sph10000.mp4` and `hopper_gran1000.mp4`)
+- `output/` and `*.mp4` are git-ignored
 
 Runner flags: `--scenario`, `--grid`, `--out`, `--steps N`, `--frame-every N`,
 `--dt S`, `--spring K`. Defaults for the videos: `dt=2e-5`,

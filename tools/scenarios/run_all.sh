@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every granulate scenario on every broadphase grid with the hybrid solver,
+# Run the scenario/hopper-benchmark set on every broadphase grid with the hybrid solver,
 # then render one mp4 per scenario. CSV/grid dumps land in
 # output/scenarios/<scenario>/<grid>/ and the videos in
 # output/videos/<scenario>.mp4.
@@ -8,7 +8,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${BIN:-$ROOT/builds/build_main/granulate_scenarios}"
 OUT="${OUT:-$ROOT/output/scenarios}"
 JOBS="${JOBS:-8}"
-SCENARIOS=${SCENARIOS:-"floor100 hopper100 floor1 hopper1 diagonal2 hopper_sph10000 hopper_gran1000"}
+SCENARIOS=${SCENARIOS:-"floor100 floor1 diagonal2 hopper_sph10000 hopper_gran1000"}
 GRIDS=${GRIDS:-"adaptive"}
 export BIN OUT ROOT
 

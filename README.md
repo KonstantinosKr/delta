@@ -230,10 +230,14 @@ and the runs are longer (20 000–24 000 steps):
 | scenario | what it shows |
 |---|---|
 | `floor100` | 100 same-size granulates falling on a flat floor |
-| `hopper100` | 100 same-size granulates passing through a funnel hopper onto a floor |
 | `floor1` | one granulate falling on a flat floor |
-| `hopper1` | one granulate passing through a funnel hopper onto a floor |
 | `diagonal2` | small + big granulate colliding and moving apart diagonally across the box |
+| `hopper_sph10000` | hopper benchmark: 10 000 spheres through the compact-mouth hopper onto the floor |
+| `hopper_gran1000` | hopper benchmark: 1 000 granulates through the compact-mouth hopper onto the floor |
+
+The hopper benchmark runs are `hopper_sph10000` and `hopper_gran1000`; legacy
+`hopper1`/`hopper100` runs were removed from the default run list. All CSV/video
+outputs remain git-ignored under `output/`.
 
 See `tools/scenarios/README.md` for the runner flags and renderer details.
 
