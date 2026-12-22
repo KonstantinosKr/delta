@@ -24,6 +24,8 @@
 
 #include "bf.h"
 
+#include <algorithm>
+
 #include "core/Parallel.h"
 #include "dim3/contact/detection/hardennormal.h"
 
@@ -41,7 +43,30 @@ struct Scratch {
 };
 thread_local Scratch threadScratch;
 
+/* Sound AABB precheck for the bf() wrapper: skip pairs whose triangle boxes
+ * are farther apart than the contact margin (their true distance is at least
+ * the box distance, so bfSolver would emit no contact). bfSolver itself is
+ * unchanged and still returns exact closest points for direct callers. */
+struct AABB { iREAL mn[3], mx[3]; };
+
+inline void triAABB(const iREAL* x, const iREAL* y, const iREAL* z, AABB& b) {
+  b.mn[0] = std::min(x[0], std::min(x[1], x[2]));
+  b.mx[0] = std::max(x[0], std::max(x[1], x[2]));
+  b.mn[1] = std::min(y[0], std::min(y[1], y[2]));
+  b.mx[1] = std::max(y[0], std::max(y[1], y[2]));
+  b.mn[2] = std::min(z[0], std::min(z[1], z[2]));
+  b.mx[2] = std::max(z[0], std::max(z[1], z[2]));
 }
+
+inline bool aabbFartherThan(const AABB& a, const AABB& b, iREAL margin) {
+  const iREAL dx = std::max((iREAL)0, std::max(a.mn[0] - b.mx[0], b.mn[0] - a.mx[0]));
+  const iREAL dy = std::max((iREAL)0, std::max(a.mn[1] - b.mx[1], b.mn[1] - a.mx[1]));
+  const iREAL dz = std::max((iREAL)0, std::max(a.mn[2] - b.mx[2], b.mn[2] - a.mx[2]));
+  const iREAL m = margin * (1.0 + 1e-12);
+  return dx * dx + dy * dy + dz * dz > m * m;
+}
+
+}  // namespace
 
 std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
     const iREAL*    xCoordinatesOfPointsOfGeometryA,
@@ -72,6 +97,13 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
 
   int numberOfTrianglesA = numberOfPointsOfGeometryA * 3;
   int numberOfTrianglesB = numberOfPointsOfGeometryB * 3;
+  const iREAL epsilonMargin = (epsilonA + epsilonB);
+
+  std::vector<AABB> aabbB(numberOfTrianglesB / 3);
+  for (int t = 0; t < numberOfTrianglesB / 3; ++t)
+    triAABB(xCoordinatesOfPointsOfGeometryB + 3*t,
+            yCoordinatesOfPointsOfGeometryB + 3*t,
+            zCoordinatesOfPointsOfGeometryB + 3*t, aabbB[t]);
 
   /* One slot per triangle of A. Each iA writes only its own slot, so the loop
    * needs no lock and the sweep at the end keeps the order of the serial run -
@@ -90,10 +122,17 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
     iREAL* yPB = threadScratch.yPB.data();
     iREAL* zPB = threadScratch.zPB.data();
     iREAL* d = threadScratch.d.data();
+    AABB aabbA;
+    triAABB(xCoordinatesOfPointsOfGeometryA+iA, yCoordinatesOfPointsOfGeometryA+iA,
+            zCoordinatesOfPointsOfGeometryA+iA, aabbA);
 
-    DELTA_OMP_SIMD
     for(int iB=0; iB<numberOfTrianglesB; iB+=3)
     {
+      if (aabbFartherThan(aabbA, aabbB[iB / 3], epsilonMargin))
+      {
+        d[iB] = 1e99;               /* provably beyond margin: no contact */
+        continue;
+      }
       bfSolver(	xCoordinatesOfPointsOfGeometryA+(iA),
     				yCoordinatesOfPointsOfGeometryA+(iA),
 				zCoordinatesOfPointsOfGeometryA+(iA),
@@ -108,8 +147,6 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
 				zPB[iB]);
       d[iB] = std::sqrt(((xPB[iB]-xPA[iB])*(xPB[iB]-xPA[iB]))+((yPB[iB]-yPA[iB])*(yPB[iB]-yPA[iB]))+((zPB[iB]-zPA[iB])*(zPB[iB]-zPA[iB])));
     }
-
-    __attribute__ ((aligned(byteAlignment))) iREAL epsilonMargin = (epsilonA+epsilonB);
 
     std::vector<contactpoint>& nearestContactPoint = perTriangle[iA / 3];
     int hits = 0;
