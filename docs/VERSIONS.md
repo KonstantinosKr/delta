@@ -8,6 +8,20 @@ commits incrementally.
 
 ---
 
+## v1204 — 2026-12-24 — `ac551087`
+**docs: reconcile stale claims and merge TODO into ROADMAP**
+
+- commit: `ac5510871c31d8c1bf3d35ce1a3e93f313bb31a9`
+- changed: 10 files changed, +182 / -161 lines
+- paths: `README.md`, `TODO/TODO.md`, `docs/ARCHITECTURE.md`, `docs/CONTACT-DETECTION-NOTES.md`, `docs/HISTORY.md`, `docs/README.md`, `docs/ROADMAP.md`, `docs/SOLVER-FINDINGS.md`, `docs/THESIS-MAPPING.md`, `docs/VERSIONS.md`
+
+## v1203 — 2026-12-24 — `777d0c24`
+**Add hopper sphere/GJK/hybrid comparison video script**
+
+- commit: `777d0c246fd17636f28dc0929d64d8154f304e6b`
+- changed: 2 files changed, +87 / -0 lines
+- paths: `tools/scenarios/README.md`, `tools/scenarios/run_all_hopper.sh`
+
 ## v1202 — 2026-12-22 — `89c1de17`
 **Flatten collision storage/buffers; update docs and weekly README summary**
 
