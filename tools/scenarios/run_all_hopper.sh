@@ -10,13 +10,23 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${BIN:-$ROOT/builds/build_main/granulate_scenarios}"
+BUILD="${BUILD:-$ROOT/builds/build_main}"
+BIN="${BIN:-$BUILD/granulate_scenarios}"
 OUT="${OUT:-$ROOT/output}"
 VIDEOS="$OUT/videos"
 LOGS="$OUT/scenarios/logs"
 THREADS="${OMP_NUM_THREADS:-$(nproc)}"
 GJK_MODEL="${GJK_MODEL:-convex}"
 RENDER_ONLY="${RENDER_ONLY:-0}"
+
+if [[ "$RENDER_ONLY" != "1" ]]; then
+  if [[ ! -f "$BUILD/CMakeCache.txt" ]]; then
+    echo "=== configure $BUILD ==="
+    cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DDELTA_ENABLE_AVX2=ON
+  fi
+  echo "=== build granulate_scenarios -> $BIN ==="
+  cmake --build "$BUILD" --target granulate_scenarios -j "${BUILD_JOBS:-$(nproc)}"
+fi
 
 mkdir -p "$OUT/scenarios" "$VIDEOS" "$LOGS"
 
@@ -28,11 +38,13 @@ run_case() {
   mkdir -p "$dir"
   if [[ "$RENDER_ONLY" != "1" ]]; then
     echo "=== run ${scenario} [${tag}: ${model}] -> ${dir} ==="
-    OMP_NUM_THREADS="$THREADS" "$BIN" \
+    if ! OMP_NUM_THREADS="$THREADS" "$BIN" \
       --scenario "$scenario" --grid adaptive \
-      --collision-model "$model" --mixed-policy auto \
-      --out "$dir" > "$log" 2>&1
-    grep -E '^(runtime|sections):' "$log" || true
+      --collision-model "$model" \
+      --out "$dir" 2>&1 | tee "$log"; then
+      echo "simulation failed: $scenario [$tag] (see $log)" >&2
+      return 1
+    fi
   fi
   echo "=== render ${tag} -> ${mp4} ==="
   python3 "$ROOT/tools/scenarios/render_scenarios.py" --dir "$dir" --out "$mp4"

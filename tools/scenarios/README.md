@@ -1,6 +1,6 @@
 # Granulate scenario videos
 
-Five triangulated-granulate scenarios run with `--collision-model hybrid` on
+The scenario set runs with `--collision-model hybrid` on
 the adaptive grid (the `reluctant`/`nogrid`/`regular` modes remain available via
 `GRIDS`). The hopper benchmark runs are `hopper_sph10000` (10 000 spheres) and
 `hopper_gran1000` (1 000 granulates):
@@ -12,6 +12,9 @@ the adaptive grid (the `reluctant`/`nogrid`/`regular` modes remain available via
 | `diagonal2` | small (WOOD) + big (GRAPHITE, near-equal mass) granulate starting on opposite sides of the domain box, colliding and moving apart diagonally (zero friction: mesh-triangle contacts are dashpot-only) |
 | `hopper_sph10000` | 10 000 spheres through the lifted compact-mouth hopper onto the floor (adaptive) |
 | `hopper_gran1000` | 1 000 granulates through the lifted compact-mouth hopper onto the floor (adaptive) |
+| `s_pipe` | 1 000 granulates dropped into a funnel that feeds an S-shaped vertical pipe (centreline `x = 0.10*sin(2*pi*t)`, y 0.95→0.24) and exit onto the floor |
+| `s_pipe_10000` | 10 000 granulates through a larger S-shaped funnel/pipe onto the floor (GJK/EPA and hybrid comparison runs; heavy, not in `run_all.sh`) |
+| `s_pipe_sph10000` | 10 000 analytic spheres on the same large S-shaped funnel/pipe (sphere/GJK/hybrid side-by-side comparison; heavy, not in `run_all.sh`) |
 
 Large hopper videos: `hopper_sph10000` (10 000 analytic spheres, 20×25×20
 lattice) and `hopper_gran1000` (1 000 granulates, 10×10×10 lattice) run the
@@ -40,19 +43,20 @@ Run everything and render all videos (adaptive only, with the
 `GridHierarchy` cell refinement drawn per frame and longer runs):
 
 ```sh
-tools/scenarios/run_all.sh                 # 5 scenarios × adaptive
+tools/scenarios/run_all.sh                 # 6 scenarios × adaptive
 RENDER_ONLY=1 tools/scenarios/run_all.sh   # only re-encode existing CSV runs
 ```
 
 Hopper solver comparison video (sphere vs GJK/EPA vs hybrid, three panels):
 ```sh
-tools/scenarios/run_all_hopper.sh          # -> output/videos/hopper_all.mp4
+tools/scenarios/run_all_hopper.sh          # builds granulate_scenarios, then -> output/videos/hopper_all.mp4
 ```
-`GJK_MODEL=mixed` selects the mixed auto selector instead of explicit `convex`.
+`--collision-model` selects `sphere`, `convex`, or `hybrid` for each run.
 
 Timeline defaults: `floor100` 20 000 steps, `floor1` 20 000, `diagonal2`
 24 000, `hopper_sph10000` 3 600 at `dt=2e-4`, `hopper_gran1000` 6 000 at
-`dt=1e-4`, `spring=2e3`. The hopper benchmark runs render ~500 frames
+`dt=1e-4`, `spring=2e3`, `s_pipe` 24 000 at `dt=5e-5`, `spring=2e3`,
+`s_pipe_10000` and `s_pipe_sph10000` 6 000 at `dt=1e-4`. The hopper benchmark and `s_pipe` runs render ~500 frames
 (~33 s at 15 fps) and clamp the domain floor boundary at y=0 so the pile stays
 on the floor. Adaptive runs write `grid.csv`
 (`frame,level,x,y,z,edge`), drawn as level-coloured wireframe cells with a
@@ -79,8 +83,14 @@ Latest 12-thread hopper timings on the contact-heavy narrow-exit scene
 (`--no-dump`): `hopper_sph10000` **178.6 s → 89.1 s** and `hopper_gran1000`
 **74.3 s → 67.4 s** after flattening collision storage/reusing buffers.
 
-Runner flags: `--scenario`, `--grid`, `--out`, `--steps N`, `--frame-every N`,
-`--dt S`, `--spring K`, `--friction MU`, `--no-dump`. The runner prints
+S pipe 10k three-way comparison (`s_pipe_sph10000` sphere, `s_pipe_10000`
+convex/GJK and hybrid): 6 000 steps at `dt=1e-4` on 16 threads took 94.0 s
+(sphere), 312.4 s (GJK/EPA) and 522.6 s (hybrid); the side-by-side video is
+`output/videos/s_pipe_10000_gjk_hybrid_sphere.mp4` with times in
+`output/videos/s_pipe_10000_wall_times.csv`.
+
+Runner flags: `--scenario`, `--grid`, `--out`, `--collision-model sphere|convex|hybrid`,
+`--steps N`, `--frame-every N`, `--dt S`, `--spring K`, `--friction MU`, `--no-dump`. The runner prints
 `runtime:` and a `sections:` line (setup, engine build, broadphase, narrowphase,
 forces, position, state); `plot_hopper_sections.py` renders the hopper section
 charts from `docs/benchmarks/hopper_sections.csv`, and `plot_improvements.py`

@@ -1,8 +1,8 @@
-/* Run the five granulate scenarios for one broadphase grid with the hybrid
+/* Run the granulate scenarios for one broadphase grid with the hybrid
  * triangle solver, and dump per-frame CSVs for tools/scenarios/render_scenarios.py.
  *
  * Usage:
- *   granulate_scenarios --scenario <floor100|hopper100|hopper1|floor1|diagonal2|hopper_sph10000|hopper_gran1000>
+ *   granulate_scenarios --scenario <floor100|hopper100|hopper1|floor1|diagonal2|hopper_sph10000|hopper_gran1000|s_pipe>
  *                       --grid <nogrid|regular|adaptive|reluctant>
  *                       --out <dir> [--steps N] [--frame-every N]
  */
@@ -106,6 +106,58 @@ Object makeFloor(Shapes& keep, iREAL half, iREAL y) {
   addQuad(x, yv, z, d, c, b, a);   /* normal +y, into the container */
   Mesh* m = triMesh(x, yv, z, keep);
   return Object("floor", 0, m, {{0.0, 0.0, 0.0}},
+                delta::geometry::material::MaterialType::WOOD,
+                true, true, true, kEps, {{0, 0, 0}}, {{0, 0, 0}});
+}
+
+/* S-shaped rectangular pipe: four vertical walls swept along
+ * x(y) = amplitude * sin(2*pi*t) from topY down to bottomY, open at both ends;
+ * the funnel feeds its top and grains exit the bottom onto the floor. */
+Object makeSPipe(Shapes& keep, iREAL topY, iREAL bottomY,
+                 iREAL halfX, iREAL halfZ, iREAL amplitude,
+                 int segments, int id = 2) {
+  std::vector<iREAL> x, yv, z;
+  const iREAL pi = 3.14159265358979323846;
+  std::vector<iREAL> cx(segments + 1), yy(segments + 1);
+  for (int i = 0; i <= segments; ++i) {
+    const iREAL t = (iREAL)i / (iREAL)segments;
+    cx[i] = amplitude * std::sin(2.0 * pi * t);
+    yy[i] = topY + (bottomY - topY) * t;
+  }
+  for (int i = 0; i < segments; ++i) {
+    const iREAL xi = cx[i], xj = cx[i + 1];
+    const iREAL yi = yy[i], yj = yy[i + 1];
+    {
+      const iREAL a[3] = {xi - halfX, yi, -halfZ};
+      const iREAL b[3] = {xi - halfX, yi, +halfZ};
+      const iREAL c[3] = {xj - halfX, yj, +halfZ};
+      const iREAL d[3] = {xj - halfX, yj, -halfZ};
+      addQuad(x, yv, z, a, b, c, d);
+    }
+    {
+      const iREAL a[3] = {xi + halfX, yi, +halfZ};
+      const iREAL b[3] = {xi + halfX, yi, -halfZ};
+      const iREAL c[3] = {xj + halfX, yj, -halfZ};
+      const iREAL d[3] = {xj + halfX, yj, +halfZ};
+      addQuad(x, yv, z, a, b, c, d);
+    }
+    {
+      const iREAL a[3] = {xi + halfX, yi, -halfZ};
+      const iREAL b[3] = {xi - halfX, yi, -halfZ};
+      const iREAL c[3] = {xj - halfX, yj, -halfZ};
+      const iREAL d[3] = {xj + halfX, yj, -halfZ};
+      addQuad(x, yv, z, a, b, c, d);
+    }
+    {
+      const iREAL a[3] = {xi - halfX, yi, +halfZ};
+      const iREAL b[3] = {xi + halfX, yi, +halfZ};
+      const iREAL c[3] = {xj + halfX, yj, +halfZ};
+      const iREAL d[3] = {xj - halfX, yj, +halfZ};
+      addQuad(x, yv, z, a, b, c, d);
+    }
+  }
+  Mesh* m = triMesh(x, yv, z, keep);
+  return Object("s_pipe", id, m, {{0.0, 0.5 * (topY + bottomY), 0.0}},
                 delta::geometry::material::MaterialType::WOOD,
                 true, true, true, kEps, {{0, 0, 0}}, {{0, 0, 0}});
 }
@@ -262,15 +314,17 @@ inline double nowSec()
 
 void usage(const char* prog) {
   std::fprintf(stderr,
-      "usage: %s --scenario <floor100|hopper100|hopper1|floor1|diagonal2|hopper_sph10000|hopper_gran1000>\n"
+      "usage: %s --scenario <floor100|hopper100|hopper1|floor1|diagonal2|hopper_sph10000|hopper_gran1000|s_pipe|s_pipe_sph10000|s_pipe_10000>\n"
       "       --grid <adaptive|reluctant|nogrid|regular> --out <dir>\n"
-      "       [--steps N] [--frame-every N] [--dt S] [--spring K] [--friction MU] [--no-dump]\n", prog);
+      "       [--collision-model sphere|convex|hybrid] [--steps N] [--frame-every N]\n"
+      "       [--dt S] [--spring K] [--friction MU] [--no-dump]\n", prog);
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   std::string scenario, grid = "adaptive", out = "output/scenarios";
+  std::string collisionModel = "hybrid";
   int steps = -1, frameEvery = -1;
   bool noDump = false;
   iREAL dt = 2e-5;
@@ -285,6 +339,7 @@ int main(int argc, char** argv) {
     if (flag == "--scenario") scenario = val;
     else if (flag == "--grid") grid = val;
     else if (flag == "--out") out = val;
+    else if (flag == "--collision-model") collisionModel = val;
     else if (flag == "--steps") steps = std::atoi(val.c_str());
     else if (flag == "--frame-every") frameEvery = std::atoi(val.c_str());
     else if (flag == "--dt") { dt = std::atof(val.c_str()); dtSet = true; }
@@ -294,17 +349,44 @@ int main(int argc, char** argv) {
   }
   if (scenario != "floor100" && scenario != "hopper100" &&
       scenario != "floor1" && scenario != "hopper1" && scenario != "diagonal2" &&
-      scenario != "hopper_sph10000" && scenario != "hopper_gran1000") {
+      scenario != "hopper_sph10000" && scenario != "hopper_gran1000" &&
+      scenario != "s_pipe" && scenario != "s_pipe_10000" &&
+      scenario != "s_pipe_sph10000") {
     usage(argv[0]); return 2;
   }
   if (grid != "nogrid" && grid != "regular" &&
       grid != "adaptive" && grid != "reluctant") { usage(argv[0]); return 2; }
+  delta::core::data::Meta::CollisionModel modelScheme =
+      delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs;
+  if (collisionModel == "sphere") {
+    modelScheme = delta::core::data::Meta::CollisionModel::Sphere;
+  } else if (collisionModel == "convex") {
+    modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+  } else if (collisionModel == "hybrid") {
+    modelScheme = delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs;
+  } else {
+    std::fprintf(stderr, "unknown --collision-model '%s' (sphere|convex|hybrid)\n",
+                 collisionModel.c_str());
+    usage(argv[0]);
+    return 2;
+  }
 
   /* Per-scenario physics defaults that remain stable over the full run. */
   if (scenario == "hopper_sph10000") {
     if (!dtSet) dt = 2e-4;
     if (steps < 0) steps = 3600;
   } else if (scenario == "hopper_gran1000") {
+    if (!dtSet) dt = 1e-4;
+    if (!springSet) spring = 2e3;
+    if (steps < 0) steps = 6000;
+  } else if (scenario == "s_pipe") {
+    if (!dtSet) dt = 5e-5;
+    if (!springSet) spring = 2e3;
+    if (steps < 0) steps = 24000;
+  } else if (scenario == "s_pipe_sph10000") {
+    if (!dtSet) dt = 1e-4;
+    if (steps < 0) steps = 6000;
+  } else if (scenario == "s_pipe_10000") {
     if (!dtSet) dt = 1e-4;
     if (!springSet) spring = 2e3;
     if (steps < 0) steps = 6000;
@@ -398,6 +480,39 @@ int main(int argc, char** argv) {
     addLattice(10, 10, 10, 0.041, topY + 0.04, 2000u, 0.018, 10000);
     boundary = {{-0.30, 0.0, -0.30, 0.30, 1.5, 0.30}};
     title = "hopper: 1000 granulates";
+  } else if (scenario == "s_pipe") {
+    const iREAL topY = 1.15, pipeTop = 0.95, pipeBottom = 0.24;
+    bodies.push_back(makeFloor(shapes, 0.34, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, pipeTop, 0.22, 0.14, 0.17, 0.12));
+    bodies.push_back(makeSPipe(shapes, pipeTop, pipeBottom, 0.14, 0.12, 0.10, 64, 2));
+    addLattice(10, 10, 10, 0.032, topY + 0.04, 6000u, 0.012, 30000);
+    boundary = {{-0.32, 0.0, -0.32, 0.32, 1.5, 0.32}};
+    title = "1000 granulates through an S-shaped funnel/pipe onto a flat floor";
+  } else if (scenario == "s_pipe_sph10000") {
+    const iREAL topY = 0.80, pipeTop = 0.62, pipeBottom = 0.22;
+    bodies.push_back(makeFloor(shapes, 0.80, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, pipeTop, 0.58, 0.42, 0.45, 0.33));
+    bodies.push_back(makeSPipe(shapes, pipeTop, pipeBottom, 0.42, 0.33, 0.14, 64, 2));
+    const int nx = 25, ny = 20, nz = 20;
+    const iREAL srad = 0.012, spacing = 0.030, baseY = topY + 0.04;
+    const iREAL bx = -0.5 * (nx - 1) * spacing;
+    const iREAL bz = -0.5 * (nz - 1) * spacing;
+    int id = 50000;
+    for (int ix = 0; ix < nx; ++ix)
+      for (int iz = 0; iz < nz; ++iz)
+        for (int iy = 0; iy < ny; ++iy)
+          bodies.push_back(makeSphere(id++, srad,
+              {{bx + ix * spacing, baseY + iy * spacing, bz + iz * spacing}}));
+    boundary = {{-0.75, 0.0, -0.75, 0.75, 1.85, 0.75}};
+    title = "10000 spheres through an S-shaped funnel/pipe onto a flat floor";
+  } else if (scenario == "s_pipe_10000") {
+    const iREAL topY = 0.80, pipeTop = 0.62, pipeBottom = 0.22;
+    bodies.push_back(makeFloor(shapes, 0.80, 0.0));
+    bodies.push_back(makeHopper(shapes, topY, pipeTop, 0.58, 0.42, 0.45, 0.33));
+    bodies.push_back(makeSPipe(shapes, pipeTop, pipeBottom, 0.42, 0.33, 0.14, 64, 2));
+    addLattice(25, 20, 20, 0.045, topY + 0.04, 6000u, 0.020, 40000);
+    boundary = {{-0.75, 0.0, -0.75, 0.75, 1.85, 0.75}};
+    title = "10000 granulates through an S-shaped funnel/pipe onto a flat floor";
   } else { /* diagonal2 */
     /* Near-equal masses so the glancing collision sends both grains apart
      * (mesh-triangle contacts are dashpot-only, so zero friction keeps the
@@ -419,14 +534,16 @@ int main(int argc, char** argv) {
   }
   if (frameEvery <= 0) {
     const bool hopperVideo = (scenario == "hopper100" || scenario == "hopper1" ||
-                              scenario == "hopper_sph10000" || scenario == "hopper_gran1000");
+                              scenario == "hopper_sph10000" || scenario == "hopper_gran1000" ||
+                              scenario == "s_pipe" || scenario == "s_pipe_10000" ||
+                              scenario == "s_pipe_sph10000");
     frameEvery = std::max(1, steps / (hopperVideo ? 496 : 120));
   }
 
   const double tSetup1 = nowSec();
   delta::core::data::Meta::Simulation meta;
   meta.plotScheme = delta::core::data::Meta::Plot::Never;
-  meta.modelScheme = delta::core::data::Meta::CollisionModel::HybridOnTrianglePairs;
+  meta.modelScheme = modelScheme;
   meta.overlapPreCheck = false;
   meta.dt = dt;
   meta.gravity = (gravity[0] != 0.0 || gravity[1] != 0.0 || gravity[2] != 0.0);

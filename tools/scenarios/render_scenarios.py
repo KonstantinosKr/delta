@@ -177,6 +177,7 @@ DEFAULT_ZOOM = {
     'hopper_gran1000': 1.20,
     'hopper100': 1.15,
     'hopper1': 1.10,
+    's_pipe': 1.10,
 }
 
 
