@@ -1,6 +1,6 @@
 # Documentation index
 
-Summaries of every Markdown guide under `docs/`. Start with
+Summaries of the Markdown guides under `docs/`. Start with
 [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is structured and
 [SOLVER-FINDINGS.md](SOLVER-FINDINGS.md) for the current benchmark story;
 [ROADMAP.md](ROADMAP.md) is the live work list.
@@ -8,10 +8,10 @@ Summaries of every Markdown guide under `docs/`. Start with
 | File | Scope | Summary |
 |---|---|---|
 | [README.md](README.md) | This index | Entry point summarising every Markdown file under `docs/`, plus the versioning policy (§ Versioning). |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Current code | Authoritative map of the 3D/2D cores, narrowphase/broadphase models (`sphere`, `convex`, `bruteforce`, `penalty`, `penalty-boundary-aware`, `hybrid`, `hybrid2d`), dynamics, serial and AMReX backends, apps and test suites; notes the current 18/18 ctest baseline. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Current code | Authoritative map of the 3D/2D cores, narrowphase/broadphase models (`sphere`, `convex`, `bruteforce`, `penalty`, `penalty-boundary-aware`, `hybrid`, `hybrid2d`), dynamics, serial and AMReX backends, apps and test suites; notes the current 16/16 serial (18/18 with AMReX) ctest baseline. |
 | [SPEC.md](SPEC.md) | Replication contract | Translation of the thesis algorithms into implementable rules: common conventions, thesis 6.3–6.4 grid morphologies, broadphase, contact/force laws, time-step controller and module contracts. |
-| [SOLVER-FINDINGS.md](SOLVER-FINDINGS.md) | Current benchmarks | December 2026 AVX2 campaign report (latest run `20261222-120623`): per-pair regimes, wrapper calls, thread scaling, `hybrid2d`'s SIMD 2D fallback, verdicts and ordered roadmap; §8 carries the former RESULTS.md publication note. Primary source for performance claims. |
-| [THESIS-MAPPING.md](THESIS-MAPPING.md) | Thesis ↔ code | Maps implementation units to thesis sections/algorithms, states what is replicated vs approximated vs out of scope, records known discrepancies (D1–D5), and ends with the thesis-match/performance plan status (§9). |
+| [SOLVER-FINDINGS.md](SOLVER-FINDINGS.md) | Current benchmarks | December 2026 AVX2 campaign report (latest run `20261222-120623`): per-pair regimes, wrapper calls, thread scaling, `hybrid2d`'s SIMD 2D fallback, verdicts and ordered roadmap. Primary source for performance claims. |
+| [THESIS-MAPPING.md](THESIS-MAPPING.md) | Thesis ↔ code | Maps implementation units to thesis sections/algorithms, states what is replicated vs approximated vs out of scope, records known discrepancies (D1–D5), and ends with a status note pointing at `ROADMAP.md` (§9). |
 | [ROADMAP.md](ROADMAP.md) | Open work | Prioritised P0/P1/P2 usability, correctness and performance goals (CLI completeness, multi-rank AMReX, broadphase/triangle models, output/CI). |
 | [HISTORY.md](HISTORY.md) | Historical archive | Combined archived material: AMReX backend work report (2026-11-12), Parallel/SIMD plan and measurements, and the pre-gate plot audit notes. |
 | [CONTACT-DETECTION-NOTES.md](CONTACT-DETECTION-NOTES.md) | Historical investigation | Working notes from the hopper bug investigation: six fixed contact-path defects; kept separate because the hopper bug report PDF links to it. |
@@ -33,7 +33,7 @@ it by hand.
 ### Version scheme
 
 - Version IDs are `vNNNN` (`v0001` is the oldest commit on `master`,
-  `v1179` the newest entry at the time of writing). IDs are assigned
+  the highest `vNNNN` in the file is newest). IDs are assigned
   chronologically as commits enter `master` and are never reused or rewritten.
 - Each entry is immutable once written and carries: version ID, date, short
   label, the full commit SHA, the commit subject, a `changed` summary

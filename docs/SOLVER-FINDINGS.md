@@ -253,9 +253,9 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   Pair-level `hybrid-pair` uses block+AABB gate: walls 28 vs 159 ns bf
   (gate-dominated — only hybrid-pair pays the gate there), converging
   overlap 85 vs 174 ns. Newton cap is 4 (see §5).
-- **`hybrid-batch`** — duplicate of `hybrid` (same code, cosmetic diff); kept
-  labelled as duplicate; **keeps the old gate-after-block structure** (the
-  hoist below applies only to `hybrid`/`hybrid2d`).
+- **`hybrid-batch`** — legacy duplicate of `hybrid`: same penalty+fallback
+  algorithm, kept labelled as duplicate; **keeps the old gate-after-block
+  structure** (the hoist below applies only to `hybrid`/`hybrid2d`).
 - **`hybrid2d`** — hybrid with (a) the AABB gate hoisted *before* the
   penalty-block attempt and (b) coplanar/parallel failed pairs solved by the
   **4-lane SIMD 2D projection solver** (`coplanarParallelSolverBlock`, math
@@ -326,7 +326,8 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   bodies, 20 steps): candidates 739 185 → 87 088, contactDetection 1T
   ~179 → ~67 ms, 16T ~95 → ~56 ms, total step 1T ~197 → ~83 ms (~2.4×), 16T
   ~106 → ~66 ms (~1.6×), contacts identical (312 660 contact events over 20
-  steps). Not yet in a full campaign rerun; ctest 18/18 passes.
+  steps). Since included in the final campaign; ctest 18/18 passes with
+  AMReX.
 - **Pair-level hybrid measurement added** (`hybrid-pair` and
   `hybrid2d-pair` rows in `all_solvers_bench`): quantifies the fallback toll
   without SIMD amortization, which the wrapper numbers had hidden. Both
@@ -352,10 +353,12 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
 
 ## 6. Roadmap (ordered by expected payoff)
 
-1. **Broadphase for the triangle models** — kernels currently receive all
-   A×B pairs; `TriBvh`/`ObstacleBvh`/Verlet grid already exist but only the
-   `Convex` model uses them. Fewer pairs beats faster pairs, and it is the
-   only fix for the hopper's 1.83× ceiling.
+1. **Broadphase for the triangle models** — triangle-model kernels currently
+   receive all A×B pairs; `TriBvh`/`ObstacleBvh` and the serial Verlet grid
+   already exist and are used elsewhere (`ObstacleBvh` for sphere/hybrid
+   obstacle filtering, Verlet cache for the serial engine). Feeding the
+   triangle models from the broadphase beats faster pairs, and it is the only
+   fix for the hopper's 1.83× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
 3. **Single precision** — `iREAL` is double; float doubles the AVX2 lane
@@ -381,21 +384,6 @@ labelled as such in outputs), `convex`. Deprecated CLI aliases:
 
 ---
 
-## 8. Results publication note (former RESULTS.md)
-
-No benchmark numbers are currently published. The earlier tables in this file
-were produced by experiment binaries and a `tools/verify.sh` that no longer
-exist; they were marked stale and removed rather than kept next to the current
-tree.
-
-Current reproducible baseline:
-
-- Serial build (`CMAKE_BUILD_TYPE=Release`, `DELTA_USE_AMREX=OFF`, OpenMP on):
-  **15/15 ctest pass** (historical; the current tree passes 18/18).
-- Benchmarks were intentionally not run in the development container. To
-  run `tools/bench/run_all.sh` on a dedicated benchmark machine and record
-  ms/step, candidate pairs, narrowphase fallback rates and wall time per
-  collision model/mode. The old `verify.sh`/`bench.py` harnesses were removed.
-- [HISTORY.md](HISTORY.md) keeps the historical OpenMP measurements and
-  other archived notes (they predate the Verlet broadphase cache and convex/BVH
-  additions).
+- Historical OpenMP measurements and other archived notes (predating the
+  Verlet broadphase cache and convex/BVH additions) live in
+  [HISTORY.md](HISTORY.md).

@@ -8,6 +8,104 @@ commits incrementally.
 
 ---
 
+## v1202 — 2026-12-22 — `89c1de17`
+**Flatten collision storage/buffers; update docs and weekly README summary**
+
+- commit: `89c1de17f0852ab633944ad1f4f6f610fd2daed6`
+- changed: 7 files changed, +198 / -207 lines
+- paths: `README.md`, `docs/ARCHITECTURE.md`, `src/dim3/backends/serial/Engine.cpp`, `src/dim3/backends/serial/Engine.h`, `tools/scenarios/README.md`, `tools/scenarios/granulate_scenarios.cpp`, `tools/scenarios/render_scenarios.py`
+
+## v1201 — 2026-12-22 — `2bd1e74f`
+**Optimise adaptive hopper broadphase and hybrid narrowphase; document benchmarks**
+
+- commit: `2bd1e74fec7645c076a4f2367b542b1e4ea90ad7`
+- changed: 17 files changed, +730 / -85 lines
+- paths: `README.md`, `docs/ARCHITECTURE.md`, `docs/benchmarks/hopper_sections.csv`, `docs/benchmarks/hopper_sections_hopper_gran1000.png`, `docs/benchmarks/hopper_sections_hopper_sph10000.png`, `docs/benchmarks/improvement_broadphase_cache.png`, `docs/benchmarks/improvement_hybrid_scratch.png`, `docs/benchmarks/improvement_obstacle_bvh.png`, `docs/benchmarks/improvement_speedup.png`, `docs/benchmarks/improvement_sphere_update.png`, `src/dim3/backends/serial/Engine.cpp`, `src/dim3/backends/serial/Engine.h` … (+5 more)
+
+## v1200 — 2026-12-22 — `f35d8c0f`
+**Make ObstacleBvh solver-independent; trim hopper run set to sphere/granulate benchmarks**
+
+- commit: `f35d8c0fc339929fca72c3f2903b1c3fc657b3c8`
+- changed: 4 files changed, +136 / -59 lines
+- paths: `README.md`, `src/dim3/backends/serial/Engine.cpp`, `tools/scenarios/README.md`, `tools/scenarios/run_all.sh`
+
+## v1199 — 2026-12-22 — `ca43d9a0`
+**Merge granulate scenario tooling and solver fixes from granulate-scenario-videos**
+
+- commit: `ca43d9a080a900ff3d597ecd55d3616914c95097`
+- changed: 0 files changed, +0 / -0 lines
+- paths: `(no files)`
+
+## v1198 — 2026-12-22 — `b6999b56`
+**Refresh hopper videos: smaller mouths, tighter zoom, longer 500-frame runs, floor clamp**
+
+- commit: `b6999b561ea0ff090a6961d20e51b897daf00e84`
+- changed: 10 files changed, +26 / -15 lines
+- paths: `README.md`, `output/videos/diagonal2.mp4`, `output/videos/floor1.mp4`, `output/videos/floor100.mp4`, `output/videos/hopper1.mp4`, `output/videos/hopper100.mp4`, `output/videos/hopper_gran1000.mp4`, `output/videos/hopper_sph10000.mp4`, `tools/scenarios/README.md`, `tools/scenarios/granulate_scenarios.cpp`
+
+## v1197 — 2026-12-22 — `2ea200f2`
+**Merge origin/master into granulate-scenario-videos**
+
+- commit: `2ea200f24a798b5e23f2d4592916ad4c56d64a9f`
+- changed: 0 files changed, +0 / -0 lines
+- paths: `(no files)`
+
+## v1196 — 2026-12-22 — `096d3df1`
+**Docs: record broadphase/snapshot optimization in version history**
+
+- commit: `096d3df185af8f7189f5213a7a85440d40a4bcb2`
+- changed: 1 file changed, +28 / -0 line
+- paths: `docs/VERSIONS.md`
+
+## v1195 — 2026-12-22 — `a8a45b84`
+**WIP: compact hopper mouths, tighter zoom, longer videos**
+
+- commit: `a8a45b8446300fa1c3f02982b2db30de14b9e472`
+- changed: 3 files changed, +27 / -26 lines
+- paths: `tools/scenarios/README.md`, `tools/scenarios/granulate_scenarios.cpp`, `tools/scenarios/render_scenarios.py`
+
+## v1194 — 2026-12-22 — `c5f9be2b`
+**Add full adaptive hopper videos for 10000 spheres and 1000 granulates**
+
+- commit: `c5f9be2bf4d039626e0d937d2596b52d5f7d5d42`
+- changed: 8 files changed, +143 / -33 lines
+- paths: `README.md`, `output/videos/hopper_gran1000.mp4`, `output/videos/hopper_sph10000.mp4`, `src/dim3/backends/serial/Engine.cpp`, `tools/scenarios/README.md`, `tools/scenarios/granulate_scenarios.cpp`, `tools/scenarios/render_scenarios.py`, `tools/scenarios/run_all.sh`
+
+## v1193 — 2026-12-22 — `4249f485`
+**Keep only the scenario videos in output/videos**
+
+- commit: `4249f4857331af86df27cfb044b47a5f4bab206f`
+- changed: 8 files changed, +10 / -20 lines
+- paths: `README.md`, `output/scenarios/diagonal2/diagonal2_adaptive.mp4`, `output/scenarios/floor1/floor1_adaptive.mp4`, `output/scenarios/floor100/floor100_adaptive.mp4`, `output/scenarios/hopper1/hopper1_adaptive.mp4`, `output/scenarios/hopper100/hopper100_adaptive.mp4`, `tools/scenarios/README.md`, `tools/scenarios/run_all.sh`
+
+## v1192 — 2026-12-22 — `bc26659d`
+**Use adaptive grid only; add hybrid sphere dispatch and hopper timing scenarios**
+
+- commit: `bc26659ddcd56e21f764b9dfd0074d7932aeb1c5`
+- changed: 11 files changed, +139 / -49 lines
+- paths: `README.md`, `docs/ARCHITECTURE.md`, `output/scenarios/diagonal2/diagonal2_reluctant.mp4`, `output/scenarios/floor1/floor1_reluctant.mp4`, `output/scenarios/floor100/floor100_reluctant.mp4`, `output/scenarios/hopper1/hopper1_reluctant.mp4`, `output/scenarios/hopper100/hopper100_reluctant.mp4`, `src/dim3/backends/serial/Engine.cpp`, `tools/scenarios/README.md`, `tools/scenarios/granulate_scenarios.cpp`, `tools/scenarios/run_all.sh`
+
+## v1191 — 2026-12-22 — `b6a00011`
+**Rerun granulate scenario videos on adaptive/reluctant grids with grid refinement overlay**
+
+- commit: `b6a00011b9021c8e0f56eab97b05c39ad1efe3aa`
+- changed: 41 files changed, +213 / -57 lines
+- paths: `README.md`, `docs/ARCHITECTURE.md`, `output/scenarios/diagonal2/diagonal2_adaptive.mp4`, `output/scenarios/diagonal2/diagonal2_nogrid.mp4`, `output/scenarios/diagonal2/diagonal2_regular.mp4`, `output/scenarios/diagonal2/diagonal2_reluctant.mp4`, `output/scenarios/floor1/floor1_adaptive.mp4`, `output/scenarios/floor1/floor1_nogrid.mp4`, `output/scenarios/floor1/floor1_regular.mp4`, `output/scenarios/floor1/floor1_reluctant.mp4`, `output/scenarios/floor100/floor100_adaptive.mp4`, `output/scenarios/floor100/floor100_reluctant.mp4` … (+29 more)
+
+## v1190 — 2026-12-22 — `a29205d0`
+**Add generated granulate scenario videos**
+
+- commit: `a29205d02ef899a7de9e85c12a52fd286fafb953`
+- changed: 25 files changed, +0 / -0 lines
+- paths: `output/scenarios/diagonal2/diagonal2_adaptive.mp4`, `output/scenarios/diagonal2/diagonal2_nogrid.mp4`, `output/scenarios/diagonal2/diagonal2_regular.mp4`, `output/scenarios/diagonal2/diagonal2_reluctant.mp4`, `output/scenarios/floor1/floor1_adaptive.mp4`, `output/scenarios/floor1/floor1_nogrid.mp4`, `output/scenarios/floor1/floor1_regular.mp4`, `output/scenarios/floor1/floor1_reluctant.mp4`, `output/scenarios/floor1000/floor1000_adaptive.mp4`, `output/scenarios/floor1000/floor1000_nogrid.mp4`, `output/scenarios/floor1000/floor1000_regular.mp4`, `output/scenarios/floor1000/floor1000_reluctant.mp4` … (+13 more)
+
+## v1189 — 2026-12-22 — `a24b06dc`
+**Add granulate scenario videos on all grid modes with hybrid solver**
+
+- commit: `a24b06dce336f95915a0ebd6ea7ce8f68fd9c54e`
+- changed: 12 files changed, +1008 / -15 lines
+- paths: `CMakeLists.txt`, `README.md`, `apps/dem3d/main.cpp`, `docs/ARCHITECTURE.md`, `src/core/data/Meta.h`, `src/dim3/backends/serial/Engine.cpp`, `src/dim3/backends/serial/Engine.h`, `tests/broadphase_test.cpp`, `tools/scenarios/README.md`, `tools/scenarios/granulate_scenarios.cpp`, `tools/scenarios/render_scenarios.py`, `tools/scenarios/run_all.sh`
+
 ## v1188 — 2026-12-22 — `0f779577`
 **Serial broadphase: fix 2.2x over-large halo reach/cell size and store lightweight collision partner snapshots instead of copying ParticleRecords (hopper ~2.4x 1T / ~1.6x 16T faster, same contacts)**
 

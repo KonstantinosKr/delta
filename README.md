@@ -210,7 +210,8 @@ obstacle IDs 0/1/2).
 | `hopper_gran1000` | 74.3 s | **67.4 s** | **1.10× faster** |
 
 Sphere narrowphase dropped from 135.3 s to 34.6 s; granulate narrowphase
-64.5 s → 55.9 s. `ctest` passes 16/16 including parallel determinism.
+64.5 s → 55.9 s. `ctest` passes 16/16 serial (18/18 with AMReX), including
+parallel determinism.
 
 ![Before/after hopper wall time](docs/benchmarks/improvement_speedup.png)
 
@@ -285,9 +286,10 @@ OMP_NUM_THREADS=12 builds/build_main/granulate_scenarios \
 ### December 2026 campaign — how to read the numbers
 
 Latest full run: `tools/bench/results/20261222-120623` (all 18 ctest tests
-pass on the AVX2 build). This section builds the picture in three steps, from
-one solver call to the whole simulation. Full analysis with tables:
-`docs/SOLVER-FINDINGS.md`.
+pass on the AVX2 build with AMReX). This section builds the picture in three
+steps, from one solver call to the whole simulation. Full analysis with tables:
+`docs/SOLVER-FINDINGS.md`, which is the authoritative source for the numbers
+below.
 
 **Step 0 — the solvers in plain English.** For every pair of *triangles* (or
 bodies) that might touch, the narrowphase computes where they touch and how
@@ -323,7 +325,7 @@ contact):
 
 - **Converging** (parallel overlap, gap 0.5–3.5 mm): Newton converges in
   2–3 iterations on *every* pair, 0 % fallback. Penalty-block wins outright:
-  86 vs 189 ns/pair. This is the regime where SIMD is a pure win.
+  84 vs 174 ns/pair. This is the regime where SIMD is a pure win.
 - **Failing fast** (coplanar walls: two grids in the *same* plane, shifted
   1.5 mm): Newton cannot converge; penalty-block detects coplanarity with a
   cheap pre-check and exits (21 ns). With the no-fallback contract, plain penalty emits
@@ -332,13 +334,13 @@ contact):
   to parallel planes 2 mm apart, rotated in-plane in a 0.5 mm box): every
   pair is within the 4 mm margin and near-parallel separated, so Newton
   converges on 100 % of pairs. Penalty-block is 2.7× faster than bruteforce
-  (77 vs 205 ns/pair); hybrid-pair follows the block (79 ns) — the setup
+  (75 vs 202 ns/pair); hybrid-pair follows the block (77 ns) — the setup
   where hybrid beats bf without a gate advantage. Bruteforce does not
   vectorise: its branchy 15-feature evaluation runs 0.86–0.93× *slower*
   under SIMD.
 - **Failing slow** (random oriented pairs): Newton also fails on ~100 % of
   pairs, but only *after* burning its iterations. Penalty-block still costs
-  less than bruteforce (132 vs 371 ns) — but it produces **zero solved
+  less than bruteforce (132 vs 364 ns) — but it produces **zero solved
   pairs**; plain penalty emits no contact for them. SIMD "wins" here by
   failing cheaper, not by solving.
 
@@ -393,12 +395,12 @@ bf 25.4 ms walls; hybrid 1.79 vs bf 2.12 ms soup; bf 19.87 vs hybrid2d
 
 **Near-pair break-even (analysis, once both gates sit before the solver):**
 after gating, only pairs within margin remain, and the per-pair costs are
-regime-dependent: converging pairs — bf 189 ns vs penalty-block 86 ns
-(hybrid wins outright); coplanar-type failures — bf 163 ns vs hybrid's
-21 ns attempt + 163 ns fallback = 184 ns (bf wins by ~13 %); slow-failing
+regime-dependent: converging pairs — bf 174 ns vs penalty-block 84 ns
+(hybrid wins outright); coplanar-type failures — bf 159 ns vs hybrid's
+21 ns attempt + 159 ns fallback = 180 ns (bf wins by ~13 %); slow-failing
 pairs — hybrid's ~132 ns attempt + fallback ≈ 310 ns can never beat bf.
 So on a mixed near set with coplanar-type failures, hybrid wins iff the
-converging fraction is roughly `c > (184−163)/(184−86) ≈ 0.21`; on
+converging fraction is roughly `c > (180−159)/(180−84) ≈ 0.22`; on
 random-heavy near sets (all slow-fail) gated bf wins — the walls result
 (hybrid 24.5 vs bf 25.4 ms) sits inside that noise band, which is why the
 hoist alone gives parity there and the SIMD 2D fallback is what tips the
