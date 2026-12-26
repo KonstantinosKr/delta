@@ -869,6 +869,35 @@ int main(int argc, char** argv)
         CHECK(gotPairs.size() == oracle.size());
         CHECK(gotCount == static_cast<long long>(oracle.size()));
 
+        /* The multi-rank test must really exercise cross-rank ghost exchange:
+         * with >1 rank at least one resolved contact pair has endpoints owned
+         * by different ranks (each cross pair is seen by both endpoint owners,
+         * so the summed local xor count is twice the cross-rank pair count). */
+        {
+          std::set<long long> owned;
+          for (std::size_t i = 0; i < initial.size(); ++i) {
+            const int gid = initial[i].getGlobalParticleID();
+            int lev = -1, grid = -1, tile = -1, index = -1;
+            if (engine.findParticle(gid, lev, grid, tile, index)) {
+              owned.insert(static_cast<long long>(gid));
+            }
+          }
+          long long crossLocal = 0;
+          for (std::size_t k = 0; k < gotPairs.size(); ++k) {
+            const bool ownsA = owned.count(gotPairs[k].first) != 0;
+            const bool ownsB = owned.count(gotPairs[k].second) != 0;
+            if (ownsA != ownsB) {++crossLocal;}
+          }
+          long long crossSum = 0;
+          MPI_Allreduce(&crossLocal, &crossSum, 1, MPI_LONG, MPI_SUM,
+                        amrex::ParallelDescriptor::Communicator());
+          const long long crossPairs = crossSum / 2;
+          say("     %s cross-rank contact pairs: %lld\n", name, crossPairs);
+          if (amrex::ParallelDescriptor::NProcs() > 1) {
+            CHECK(crossPairs > 0);
+          }
+        }
+
         /* Same-state force pass must match serial in the same grid mode. */
         delta::core::data::Meta::Simulation refMeta = meta;
         refMeta.gridMode = serialGridMode(mode);
@@ -906,19 +935,23 @@ int main(int argc, char** argv)
         std::vector<ParticleRecord> gotStep = initial;
         amrexStep.syncTo(gotStep);
         const std::vector<ParticleRecord>& serStep = serialStep.getParticleRecords();
-        iREAL maxPos = 0.0, maxStepVel = 0.0;
+        iREAL maxPos = 0.0, maxStepVel = 0.0, maxStepOmega = 0.0;
         for (std::size_t i = 0; i < gotStep.size(); ++i) {
           for (int d = 0; d < 3; ++d) {
             maxPos = std::max(maxPos,
                 std::fabs(gotStep[i]._centre[d] - serStep[i]._centre[d]));
             maxStepVel = std::max(maxStepVel,
                 std::fabs(gotStep[i]._linearVelocity[d] - serStep[i]._linearVelocity[d]));
+            maxStepOmega = std::max(maxStepOmega,
+                std::fabs(gotStep[i]._refAngularVelocity[d] -
+                          serStep[i]._refAngularVelocity[d]));
           }
         }
-        say("     %s 3-step vs serial: max|dpos| %.3e, max|dv| %.3e\n",
-            name, maxPos, maxStepVel);
+        say("     %s 3-step vs serial: max|dpos| %.3e, max|dv| %.3e, max|domega| %.3e\n",
+            name, maxPos, maxStepVel, maxStepOmega);
         CHECK(maxPos <= 1.0e-12);
         CHECK(maxStepVel <= 1.0e-9);
+        CHECK(maxStepOmega <= 1.0e-9);
       }
     }
 
@@ -956,6 +989,10 @@ int main(int argc, char** argv)
           CHECK(std::isfinite(dynMany.stepSize()));
           CHECK(dynMany.stepSize() > 0.0);
         }
+        /* The controller must actually advance/compound rather than leave
+         * the caller's initial step unchanged. */
+        CHECK(dynMany.stepSize() > dt);
+        CHECK(std::fabs(dynMany.stepSize() - dt) > 1.0e-12);
         std::vector<ParticleRecord> gotMany = initial;
         std::vector<ParticleRecord> gotOne = initial;
         dynMany.syncTo(gotMany);

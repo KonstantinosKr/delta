@@ -11,10 +11,10 @@ depth drives a linear spring–dashpot normal law plus Coulomb-limited friction.
 Multi-point face manifolds, a persistent tangential-spring contact cache,
 physical calibration mappings (E/L normal stiffness, restitution/damping,
 static/dynamic/rolling friction) and the explicit stability cap form the final
-contact methodology described in §5 and §7. The build currently passes
-**35/35 ctest** on the serial build
-(`DELTA_USE_AMREX=OFF`, OpenMP enabled). Benchmarks are not published; see
-`docs/ROADMAP.md` for open work.
+contact methodology described in §5 and §7. The current tree passes
+**39/39 ctest** with the AMReX MPI backend (`DELTA_USE_AMREX=ON`, `AMReX_MPI=ON`,
+OpenMP enabled), including the np1/np2/np4 multi-rank tests. Benchmarks are not
+published; see `docs/ROADMAP.md` for open work.
 
 ---
 
