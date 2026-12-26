@@ -15,7 +15,8 @@ physical calibration mappings (E/L normal stiffness, restitution/damping,
 static/dynamic/rolling friction) and the explicit stability cap form the final
 contact methodology described in §5 and §7. The current tree passes the full
 ctest suite with the AMReX MPI backend (`DELTA_USE_AMREX=ON`, `AMReX_MPI=ON`,
-OpenMP enabled), including the np1/np2/np4 multi-rank tests; the optional GPU ON
+OpenMP enabled), including the np1/np2/np4 multi-rank tests and the
+duplicate-global-id guard; the optional GPU ON
 build also passes under the OpenMP host fallback path in this container (no
 physical GPU). Benchmarks are not published; see `docs/ROADMAP.md` for open
 work.

@@ -326,7 +326,7 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   bodies, 20 steps): candidates 739 185 → 87 088, contactDetection 1T
   ~179 → ~67 ms, 16T ~95 → ~56 ms, total step 1T ~197 → ~83 ms (~2.4×), 16T
   ~106 → ~66 ms (~1.6×), contacts identical (312 660 contact events over 20
-  steps). Not yet in a full campaign rerun; ctest 41/41 passes with AMReX MPI.
+  steps). Not yet in a full campaign rerun; ctest 42/42 passes with AMReX MPI.
 - **Pair-level hybrid measurement added** (`hybrid-pair` and
   `hybrid2d-pair` rows in `all_solvers_bench`): quantifies the fallback toll
   without SIMD amortization, which the wrapper numbers had hidden. Both
@@ -391,7 +391,7 @@ tree.
 Current reproducible baseline:
 
 - Serial build (`CMAKE_BUILD_TYPE=Release`, `DELTA_USE_AMREX=OFF`, OpenMP on):
-  **15/15 ctest pass** (historical; the current tree passes 41/41 with AMReX MPI).
+  **15/15 ctest pass** (historical; the current tree passes 42/42 with AMReX MPI).
 - Benchmarks were intentionally not run in the development container. To
   run `tools/bench/run_all.sh` on a dedicated benchmark machine and record
   ms/step, candidate pairs, narrowphase fallback rates and wall time per
