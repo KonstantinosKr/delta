@@ -6,7 +6,7 @@ does not have to rediscover them.
 
 Historical investigation notes (branch `amrex-integration`, last commit
 `a354acbc`); the defects below were fixed at the time. The current tree passes
-**15/15** serial ctest and has since changed the triangle-contact depth policy
+**16/16** serial ctest (18/18 with AMReX) and has since changed the triangle-contact depth policy
 (contact-only `depth = 0`) and added convex/BVH paths — see
 `docs/ARCHITECTURE.md` for the current behavior.
 

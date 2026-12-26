@@ -253,9 +253,9 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
   Pair-level `hybrid-pair` uses block+AABB gate: walls 28 vs 159 ns bf
   (gate-dominated — only hybrid-pair pays the gate there), converging
   overlap 85 vs 174 ns. Newton cap is 4 (see §5).
-- **`hybrid-batch`** — duplicate of `hybrid` (same code, cosmetic diff); kept
-  labelled as duplicate; **keeps the old gate-after-block structure** (the
-  hoist below applies only to `hybrid`/`hybrid2d`).
+- **`hybrid-batch`** — legacy duplicate of `hybrid`: same penalty+fallback
+  algorithm, kept labelled as duplicate; **keeps the old gate-after-block
+  structure** (the hoist below applies only to `hybrid`/`hybrid2d`).
 - **`hybrid2d`** — hybrid with (a) the AABB gate hoisted *before* the
   penalty-block attempt and (b) coplanar/parallel failed pairs solved by the
   **4-lane SIMD 2D projection solver** (`coplanarParallelSolverBlock`, math
@@ -352,10 +352,12 @@ wrapper-level penalty skips the whole workload (40 vs 29 ms hybrid2d, 0 contacts
 
 ## 6. Roadmap (ordered by expected payoff)
 
-1. **Broadphase for the triangle models** — kernels currently receive all
-   A×B pairs; `TriBvh`/`ObstacleBvh`/Verlet grid already exist but only the
-   `Convex` model uses them. Fewer pairs beats faster pairs, and it is the
-   only fix for the hopper's 1.83× ceiling.
+1. **Broadphase for the triangle models** — triangle-model kernels currently
+   receive all A×B pairs; `TriBvh`/`ObstacleBvh` and the serial Verlet grid
+   already exist and are used elsewhere (`ObstacleBvh` for sphere/hybrid
+   obstacle filtering, Verlet cache for the serial engine). Feeding the
+   triangle models from the broadphase beats faster pairs, and it is the only
+   fix for the hopper's 1.83× ceiling.
 2. **Warm-started Newton** — seed iteration *t* from the previous step's
    barycentric coordinates (contacts persist); typically 2–3 iterations → 1.
 3. **Single precision** — `iREAL` is double; float doubles the AVX2 lane

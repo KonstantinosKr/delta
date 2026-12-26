@@ -284,7 +284,7 @@ scenario remain. The app's default scenario loads `input/dim3/hopper.mbfcp` if p
 | `PenaltyBoundaryAware` | `penalty_boundary_aware.*` | separate model: interior penalty only when certified/interior; otherwise exact 6 vertex-face + 9 edge-edge + 2D coplanar/parallel-face solver |
 | `HybridOnTrianglePairs` | `hybridWithPerTriangleFallBack()` | penalty first, per failing triangle pair falls back to `bfSolver`; AABB gate hoisted *before* the penalty-block attempt (sound lower-bound gate, results bit-identical to brute force) |
 | `Hybrid2d` | `hybrid2dWithPerTriangleFallBack()` | same as `HybridOnTrianglePairs` with the hoisted gate, but coplanar/parallel failed pairs are solved by the 4-lane SIMD 2D projection solver (`coplanarParallelSolverBlock()` in `penalty_boundary_aware.*`) instead of scalar `bfSolver` — fastest exact model on the sparse kernels, not bit-identical on those pairs (FP-tolerance agreement); non-coplanar pairs stay bit-identical |
-| `HybridOnBatches` | `hybridWithPerBatchFallBack()` | duplicate of `hybridWithPerTriangleFallBack()`: the two functions are identical apart from variable names (see “Hybrid duplicates” below) |
+| `HybridOnBatches` | `hybridWithPerBatchFallBack()` | legacy duplicate of `HybridOnTrianglePairs`; same penalty+fallback algorithm but keeps the AABB gate after the penalty block (see “Hybrid duplicates” below) |
 | `Convex` | `convex_narrowphase.*`, `TriBvh`, `ObstacleBvh` | new convex/non-convex path (see below) |
 | `none` | none | no contacts |
 | `PenaltyStat`, `Hybrid*Stat`, `GJK` | legacy/unwired in serial switch; report unsupported | listed in `Meta.h` for reference software |
@@ -300,16 +300,18 @@ kernel.
 
 ### Hybrid duplicates (2026-12 benchmark finding)
 
-`hybridWithPerTriangleFallBack()` and `hybridWithPerBatchFallBack()` are the
-same algorithm: both parallelize over triangles of A, run `penaltySolverBlock`
-on all B triangles, and fall back to `bfSolver` per failing triangle pair. The
-source diff shows only cosmetic differences, and the benchmarks agree:
-identical contact counts (205 194 on the 4050-triangle-wall workload) and
-timings within noise (wrapper 361.75 vs 364.68 ms/call on SSE2).
+`hybridWithPerTriangleFallBack()` and `hybridWithPerBatchFallBack()` use the
+same penalty-first / per-failed-pair `bfSolver` fallback algorithm, but their
+AABB gate placement differs: `hybridImpl` (used by `hybrid`/`hybrid2d`) hoists
+the per-triangle AABB gate before the penalty block, while
+`hybridWithPerBatchFallBack()` still runs `penaltySolverBlock` on all B
+triangles and gates only the fallback. Contact counts match (205 194 on the
+4050-triangle-wall workload), but on far pairs the batch path pays the full
+block cost.
 
 The “batch” name promises a different fallback or contact-granularity
-(e.g. one nearest contact per batch) that was never implemented. Until it is,
-keep `HybridOnTrianglePairs` and treat `HybridOnBatches` as a duplicate to
+(e.g. one nearest contact per batch) that was never implemented. Keep
+`HybridOnTrianglePairs` and treat `HybridOnBatches` as a legacy duplicate to
 remove or actually implement — do not rely on it for different behaviour.
 
 ### `contactpoint` and normals
@@ -372,7 +374,8 @@ Solves the closest-point problem with barycentric unknowns
 penalty constraints `{-a,-b,a+b-1,-g,-d,g+d-1} <= 0`.
 Constants follow thesis 5.5:
 - `rho = 1e10 * s²`, fixed `delta = 1e-6 * s²`, `tol = 1e-14 * s²`, cap 8
-  Newton steps (`s²` mean edge squared length);
+  Newton steps (`s²` mean edge squared length); hybrid passes a cap of 4
+  (`maxNewtonIterations` arg to `penaltySolverBlock`);
 - `s2 == 0` or scale-relative zero-area edges (`sin²θ <= 1e-24`) mark the pair
   failed;
 - residual `g·g <= tol²` **and** feasibility within `1e-15` are required to
@@ -832,7 +835,7 @@ Tools:
 
 ---
 
-## 11. Tests (current serial ctest: 37)
+## 11. Tests (current serial ctest: 37; 42 with AMReX MPI)
 
 | ctest | source | covers |
 |---|---|---|
@@ -845,6 +848,7 @@ Tools:
 | `bvh` | `tests/bvh_test.cpp` | triangle AABB BVH, pair traversal, obstacle index vs brute force |
 | `convex_narrowphase` | `tests/convex_narrowphase_test.cpp` | convexity classification, GJK/EPA oracle, touching/degenerate, near-floor scaling, split-face witnesses |
 | `convex_engine` | `tests/convex_engine_test.cpp` | Engine Convex dispatch, cache refresh, TriBvh nonconvex, ObstacleBvh filtering/order, mixed pairs, same-ID mesh-piece seam guard |
+| `penalty_boundary_aware` | `tests/penalty_boundary_aware_test.cpp` | penalty boundary-aware solver, coplanar/parallel 2D path, hybrid2d agreement |
 | `regression` | `tests/regression_test.cpp` | latent mesh/bounds/scenario/force regressions |
 | `contact_law_baseline` | `tests/contact_law_baseline_test.cpp` | pinned spring/dashpot/friction law, contactpoint baseline, full inertia tensor wiring (Object ctor/setMesh/vector overload, BodySpec withMesh/mesh(STL)/sphere, mBFCp convex/sphere, ParticleRecord) |
 | `manifold_cube_floor` | `tests/manifold_test.cpp` | cube-on-floor 4-point Sutherland-Hodgman manifold, normal-force normalisation |

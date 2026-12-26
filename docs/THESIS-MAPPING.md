@@ -28,7 +28,7 @@ while the old GJK scaffolding was removed.
 | `include/contact/Narrowphase.hpp` → `segmentSegmentDistance` | 5.4 | Algorithm 3 (segment-to-segment) | Faithful |
 | `include/contact/Narrowphase.hpp` → `triangleTriangleBrute` | 5.4: 6 point-to-triangle + 9 segment-to-segment = 15 primitive evaluations per triangle pair | Algorithm 2 (brute force distance) | Faithful |
 | `include/contact/Narrowphase.hpp` → `triangleTriangleIterative` | 5.5 *An Iterative Method*, 5.5.1 *Penalty-Based Formalism*, eq. (5.1) | **Algorithm 5** (penalty solver: Newton on the penalised barycentric objective) | Faithful to Algorithm 5; Appendix A.4's GJK (Algorithm 14) is **not** implemented — see §5, D1 |
-| `src/dim3/contact/detection/` → `hybrid.*`, `penalty.*`, `convex_narrowphase.*`, `tri_bvh.*` | 5.4–5.6; 5.5 Algorithm 5; 5.6 hybrid | Algorithm 2/3/5/6; explicit convex GJK + EPA for `CollisionModel::Convex`; BVH-pruned triangle path for non-convex | Per-triangle-pair brute-force fallback is bit-identical to `bf`; batch/SIMD lanes (Algorithm 7/5.8) remain open; convex/BVH modules are wired into the serial Engine |
+| `src/dim3/contact/detection/` → `hybrid.*`, `penalty.*`, `convex_narrowphase.*`, `tri_bvh.*` | 5.4–5.6; 5.5 Algorithm 5; 5.6 hybrid | Algorithm 2/3/5/6; explicit convex GJK + EPA for `CollisionModel::Convex`; BVH-pruned triangle path for non-convex | Per-triangle-pair brute-force fallback is bit-identical to `bf`; explicit SSE2/AVX2 penalty-block SIMD and `hybrid2d` SIMD 2D fallback are implemented; general Algorithm 7 batch granularity remains open; convex/BVH modules are wired into the serial Engine |
 | `include/contact/Narrowphase.hpp` → `Narrowphase::query` (halo-sphere pre-check, contact decision, `depth`, `fallback` flag) | 7.2 ("bounding spheres … explicit filter check before the expensive triangle-to-triangle collision detection"); 7.3 ("comparisons … persistent throughout the duration of the collision") | used inside Algorithms 9/10 | Faithful (single deepest contact per pair) |
 | `include/contact/Grid.hpp` — `GridMode::NoGrid` | 6.3 *Multiscale Grid Morphology*, "deteriorated space grid … mono-cell grid … single cell of eight vertices" | Algorithms 9/10 with a 1-cell tree | Faithful (oracle broadphase, all `N(N-1)/2` pairs) |
 | `include/contact/Grid.hpp` — `GridMode::Regular` | 6.3 "recursively refines all spacetree nodes until all children cell lengths are just larger than the smallest particle diameter" | Algorithms 9 + 10 | Approximated: every AMReX `Box` of every level exists (see §4) |
@@ -92,8 +92,8 @@ while the old GJK scaffolding was removed.
 | Contact-point de-duplication "closer than `min(h_A,min, h_B,min)`" and per-contact accumulation over the set `C_A` (2.3.1) | Face-face contacts expand to up to 4 Sutherland-Hodgman manifold points with local anchors/feature identity; edge/vertex/sphere contacts stay single-point; persistent tangential history runs in the serial Engine | Manifold/per-contact accumulation is implemented in delta (`manifold.*`, `contact_cache.*`); the thesis reference tree still returns one contact per pair. Cross-triangle de-duplication is limited to manifold clipping. |
 | Halo radius `r = 1.1 · e` with `e = 0.001` (7.2, 2.3.1) | `halo = radius · (1 + 0.1)` (`halo_epsilon = 0.1`, `Types.hpp` / `GridParams`) | The fixed spec/header choose `ε = 0.1`. The `1.1 · r` *form* is faithful; the magnitude is 100× the thesis'. It only changes the conservative pre-check radius and `dt_local`, not the exact triangle distances. |
 | `dt_max = hmax / (2 · 1.1 · Vmax)` (7.1, where `hmax` is the *maximum* cell length) vs `dt_max = hmin / (2 · inc · Vmax)` (7.2, *minimum* cell length) | `dt_max = h_min / (2 · inc · v_max)` | The thesis contradicts itself between 7.1 and 7.2; the code (and `SPEC.md` §3) follows 7.2, which is the conservative reading and the one the 7.3 results are consistent with (regular grid pinned to its finest cell). |
-| Hybrid-on-batches (Algorithm 7), batch granularity | Hybrid-on-pairs only (Algorithm 6) | Batching is a vectorisation/SIMD concern (5.8); out of scope for a first correct replication. |
-| SIMD vectorisation and memory-layout work (5.4 "cannot be vectorised", 5.6, 5.8 *Loop Footprint Optimisation*) | Scalar C++17 | No explicit SIMD; compiler auto-vectorisation only. |
+| Hybrid-on-batches (Algorithm 7), batch granularity | Hybrid-on-pairs (Algorithm 6) plus `hybrid2d`'s SIMD 2D coplanar/parallel fallback; `hybridWithPerBatchFallBack()` is a legacy duplicate without the gate hoist | General Algorithm 7 batch granularity remains out of scope; batching now exists as the hand-vectorised penalty block and the 2D fallback. |
+| SIMD vectorisation and memory-layout work (5.4 "cannot be vectorised", 5.6, 5.8 *Loop Footprint Optimisation*) | Compiler `omp simd` + explicit SSE2/AVX2 `penaltySolverBlock` (`DELTA_ENABLE_AVX2`) and 4-lane SIMD 2D fallback | Penalty/hybrid lanes are hand-vectorised and benchmarked; bruteforce remains scalar (measured slower under SIMD); full loop-footprint optimisation and general batch lanes remain open. |
 | Manycore concurrency: 8.1 triangle-mesh parallelisation, 8.2 particle-to-particle, 8.3 grid-based producer–consumer, 8.4 grain size, 8.5 many-particle systems; Algorithms 13, 15, 16 | AMReX MPI/OpenMP/GPU execution of the same kernels; no producer–consumer pipeline, no asynchronous exchange | Out of scope for this replication; only the serial algorithmic content of chapters 5–7 is reproduced. |
 | Chapter 3 hopper: funnel + floor geometry, 1000 particles, 10–40 triangles per particle, uniform/non-uniform mass, symmetry metrics `IEx`, `IEmass`, `Mx`, `Mm`, `Varx`, `Varm` (Table 3.1) | Box domain, convex shapes with 4/8/20/≈26–34 faces, no hopper, no floor mesh; symmetry metrics not implemented | The hopper study is a *physics* result about shape-induced asymmetry; it needs triangulated wall geometry (not in `Scenario.hpp`) and a long enough run. `ScenarioSpec::ground_plane` only signals an AABB floor. |
 
@@ -216,7 +216,7 @@ tools/bench/run_all.sh
 * Triangle-mesh parallelisation and particle-pair parallelisation (8.1, 8.2),
   producer–consumer grid parallelisation (8.3), grain-size study (8.4), asynchronous
   data exchange (Algorithms 15/16).
-* SIMD/vectorised kernels and loop-footprint optimisation (5.8).
+* SIMD/vectorised kernels beyond the existing SSE2/AVX2 penalty-block and `hybrid2d` 2D fallback (general Algorithm 7 batching, 5.8 loop-footprint optimisation).
 * Appendix A.4 GJK simplex implementation (Algorithm 14) — the thesis' main
   iterative solver remains Algorithm 5; modern convex GJK/EPA is available as an
   optional `CollisionModel::Convex` path; the old `detection/gjk.cpp` scaffolding was removed.
@@ -241,7 +241,8 @@ the first implementation wave are done; the live open list is `docs/ROADMAP.md`.
 - **Narrowphase**: hybrid A-bounds, Algorithm 5 tuning/certification,
   per-pair brute-force fallback, bit-exact hybrid/bf tests, normalized
   scale-relative degeneracy guard (`sin²θ <= 1e-24`), shared `hardenNormal`,
-  thread-local scratch reuse, GCC `declare simd` declarations.
+  thread-local scratch reuse, GCC `declare simd` declarations, hand-vectorised
+  SSE2/AVX2 penalty-block and `hybrid2d` SIMD 2D fallback.
 - **Physics/integration**: relative-velocity friction with Coulomb cap and
   torque, clamped nonnegative normal force, infinite-mass obstacles, safe
   inverse inertia, energy formulas, SO(3) renormalisation, AABB walls with

@@ -44,6 +44,12 @@ tools/scenarios/run_all.sh                 # 5 scenarios × adaptive
 RENDER_ONLY=1 tools/scenarios/run_all.sh   # only re-encode existing CSV runs
 ```
 
+Hopper solver comparison video (sphere vs GJK/EPA vs hybrid, three panels):
+```sh
+tools/scenarios/run_all_hopper.sh          # -> output/videos/hopper_all.mp4
+```
+`GJK_MODEL=mixed` selects the mixed auto selector instead of explicit `convex`.
+
 Timeline defaults: `floor100` 20 000 steps, `floor1` 20 000, `diagonal2`
 24 000, `hopper_sph10000` 3 600 at `dt=2e-4`, `hopper_gran1000` 6 000 at
 `dt=1e-4`, `spring=2e3`. The hopper benchmark runs render ~500 frames

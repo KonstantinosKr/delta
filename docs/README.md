@@ -1,6 +1,6 @@
 # Documentation index
 
-Summaries of every Markdown guide under `docs/`. Start with
+Summaries of the Markdown guides under `docs/`. Start with
 [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is structured and
 [SOLVER-FINDINGS.md](SOLVER-FINDINGS.md) for the current benchmark story;
 [ROADMAP.md](ROADMAP.md) is the live work list.
@@ -33,7 +33,7 @@ it by hand.
 ### Version scheme
 
 - Version IDs are `vNNNN` (`v0001` is the oldest commit on `master`,
-  `v1179` the newest entry at the time of writing). IDs are assigned
+  the highest `vNNNN` in the file is newest). IDs are assigned
   chronologically as commits enter `master` and are never reused or rewritten.
 - Each entry is immutable once written and carries: version ID, date, short
   label, the full commit SHA, the commit subject, a `changed` summary
