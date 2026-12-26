@@ -227,6 +227,23 @@ Run directory: `<workspace>/output/ui/runs/<run-id>/` containing
 `summary.json` (CLI), `frames/geometry_*.vtu`, `frames/geometry.pvd`,
 `frames/contacts_*.json`, `report.html`.
 
+### API response shapes (binding)
+
+- `GET /api/health` → `{"ok":true,"binary":"/abs/delta","binaryExists":true,"workspace":"/abs/ws","uiDist":true,"version":"1"}`.
+- `GET /api/templates` → `{"templates":[{"name":"spheres","title":"Sphere pile","description":"...","scenario":{...}}]}`.
+- `GET /api/scenarios` → `{"scenarios":[{"name":"...","description":"...","scenario":{...}}]}` (saved JSON under `<workspace>/scenarios/<name>.json`).
+- `GET/PUT /api/scenarios/<name>`: GET returns `{"name":"...","scenario":{...}}`; PUT body `{"scenario":{...}}` validates JSON shape (version 1, objects/arrays) and atomically saves; returns same shape. `DELETE` → `{"ok":true}`.
+- `POST /api/runs` body `{"scenario":{...}}` OR `{"scenarioName":"..."}` OR `{"template":"..."}`, optional `"overrides":{"contact":{...},"solver":{...}}` (shallow-merged into scenario sections) → 202 `{"runId":"...","status":"queued"}`. The server resolves relative mesh `file` paths against the workspace root into absolute paths under the workspace (rejecting escapes) before writing the per-run scenario.
+- `GET /api/runs` → `{"runs":[{"runId":"...","status":"...","scenarioName":"...","createdAt":"ISO","summary":{...}|null}]}` newest first.
+- `GET /api/runs/<id>` → `{"runId":"...","status":"queued|running|succeeded|failed|cancelled","scenarioName":"...","createdAt":"...","startedAt":"...|null","finishedAt":"...|null","exitCode":0|null,"logTail":["line",...],"summary":{...}|null,"files":{"frames":["geometry_0.vtu",...],"pvd":"geometry.pvd|null","contactLogs":["contacts_0.json",...],"report":"report.html"}}`.
+- `POST /api/runs/<id>/cancel` → `{"ok":true,"status":"cancelled"}` (no-op ok if already finished).
+- `GET /api/runs/<id>/files/<path>` serves files inside the run directory only (path-sandboxed); 404 for missing.
+- `GET /api/runs/<id>/report` returns generated HTML report.
+- `POST /api/uploads?name=<safe-filename>` raw request body (max 50 MB) writes `<workspace>/assets/<filename>` and returns `{"ok":true,"path":"assets/<filename>"}`. Filenames restricted to `[A-Za-z0-9._-]+`, extension `.stl` preferred; overwrite allowed; no path components.
+- `POST /api/calibration/fit` body `{"template":"restitution_drop","metric":"restitution","vary":"dashpot","bounds":[0.05,0.95],"samples":5,"target":0.5,"bodyId":0}` → `{"runs":[{"value":0.1,"metric":...,"runId":"...","error":null}],"best":{"value":...,"metric":...,"error":...,"contact":{...}}}`. Server reads `examples/calibration/<template>/calibration.json` when fields omitted; varies `contact.<vary>` across `samples` evenly spaced values, runs the CLI with scenario overrides, extracts metric: named metrics `restitution` (frame velocities of `bodyId`: max upward speed after bounce / initial downward speed), `finalSpeed` (last-frame speed of `bodyId`), `meanX` (last-frame x of `bodyId`), `maxY`; fallback `summary.<dotpath>` supported via `"metric":"summary.maxForce"`. Black-box only (no physics duplicated).
+- `POST /api/validation/run` body optional `{"cases":["name",...]}` → `{"cases":[{"name":"...","passed":true,"checks":[{"path":"...","op":"...","expected":...,"actual":...,"passed":true,"message":""}],"runId":"..."}]}`. Cases live in `examples/validation/<case-name>/case.json` + `expected.json` where `expected.json` is `{"checks":[{"path":"summary.contacts","op":"ge|gt|le|lt|eq|approx","value":1,"tolerance":0.0}]}`. `tools/ui/run_validation_cases.py` uses the same evaluator module and exits 0/1.
+- Any API error: HTTP 4xx/5xx with `{"error":"message"}`.
+
 Frontend: **Vue 3 + Bootstrap 5 + Three.js** (vendored in built `dist/`;
 Vite build; no runtime CDN). Views: Scenario editor (templates, material
 cards, sphere/mesh/lattice bodies, STL drag-drop/upload, solver/contact/output
