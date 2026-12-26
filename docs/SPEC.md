@@ -160,12 +160,39 @@ wide-phase/contact rejection rules are unchanged.
 **Penalty model (2.3).** Normal force magnitude is the clamped linear spring–
 dashpot law `fn = max(0, kn*depth + 2*dashpot*sqrt(kn*ma)*v_n)`; `dashpot = 0`
 gives the pure linear penalty spring `fn = kn*depth` and `dashpot > 0` gives the
-SpringDashpot response. Tangential force uses relative contact velocity,
-`params().friction` as the Coulomb coefficient, magnitude clamped to `mu*fn`,
-and is included in the torque `r x (f + ft)`. Obstacles have zero inverse mass
-(`mass <= 0`), so reduced mass/dashpot uses the finite partner mass. Apply
-equal-and-opposite forces at the contact point; under-relaxation never changes
-the sign of `fn`.
+SpringDashpot response. Over a multi-point face manifold the per-point normal
+stiffness and damping are divided by the active manifold point count
+(`contactpoint::manifoldCount`), so a four-point face contact is not four times
+stiffer than an edge contact. Tangential force follows the selected
+`ContactParams::frictionLaw` (below) with magnitude clamped to the Coulomb cap
+`mu*fn`, and is included in the torque `r x (f + ft)`. Obstacles have zero
+inverse mass (`mass <= 0`), so reduced mass/dashpot uses the finite partner
+mass. Apply equal-and-opposite forces at the contact point; under-relaxation
+never changes the sign of `fn`.
+
+**Friction laws (`ContactParams::frictionLaw`).**
+* `PersistentTangentialSpring` (serial Engine default): a persistent
+  per-pair contact cache (`contact_cache.*`) keyed by canonical `i<j` plus
+  feature identity keeps tangential displacement `xi` in the contact tangent
+  frame and normal-force history across steps. Each step integrates
+  `dxi = vt*dt`, clamps `|xi| <= mu_s*fn/k_t`, and applies the stick force
+  `-k_t*xi` while sticking, the slip force `mu_d*fn` along the slip direction
+  when the cap is exceeded. `k_t = tangentialStiffness` (default `0.5*kn`).
+* `LegacyVelocityDamping`: the historical instantaneous `-mu*fn*vt` damping;
+  selectable for regression parity (AMReX/GPU parity tests pin this law; the
+  AMReX and GPU paths have no persistent per-pair cache).
+
+**Calibration (`ContactParams` Phase-3 inputs).** Sentinels (0 / negative) leave
+the legacy numeric fields in charge, so an unconfigured run is bit-identical to
+the historical law. Setting a physical field changes only that coefficient:
+`youngModulus*characteristicSize -> kn` (`normalStiffnessFromYoung`),
+`restitution <-> dampingRatio` (`dampingRatioFromRestitution`,
+`restitutionFromDampingRatio`), `staticFriction`/`dynamicFriction` (fallback to
+`friction`), and `rollingFriction` for spheres. The shared explicit stability
+bound `dt <= stabilityFraction * sqrt(m_eff/kn)`
+(`core::contactStabilityStep()`) is enforced by the serial Engine and seeded
+into the chapter-7 `DtController` (`DtState::contactStiffness`,
+`minEffectiveMass`, `stabilityFraction`).
 
 **Integration (5.1).** Semi-implicit Euler:
 `v += dt * f/m`, `x += dt * v`, `omega += dt * tau/I`.

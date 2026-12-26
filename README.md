@@ -141,6 +141,37 @@ cmake -S . -B builds/build_main -DCMAKE_BUILD_TYPE=Release
 cmake --build builds/build_main -j && (cd builds/build_main && ctest)   # 41/41 with AMReX MPI (GPU off by default)
 ```
 
+The AMReX install is built by `tools/build_amrex.sh`; it enables AMReX MPI
+automatically when `mpicxx` is on the PATH (override with `AMREX_MPI=ON|OFF`),
+which is what makes the np1/np2/np4 multi-rank ctest entries run:
+
+```sh
+tools/build_amrex.sh                                   # AMReX 25.11, MPI=ON when mpicxx exists
+mpirun -n 4 --allow-run-as-root builds/build_main/delta_dem_amrex_test  # direct multi-rank run
+```
+
+### GPU offload build (separate tree)
+
+The GPU backend is a compile-time switch, default OFF; serial/AMReX behaviour is
+unchanged when OFF:
+
+```sh
+cmake -S . -B builds/build_gpu -DCMAKE_BUILD_TYPE=Release \
+      -DDELTA_ENABLE_GPU=ON -DDELTA_GPU_BACKEND=OPENMP
+cmake --build builds/build_gpu -j
+(cd builds/build_gpu && OMP_TARGET_OFFLOAD=disabled ctest --output-on-failure)
+OMP_TARGET_OFFLOAD=disabled ./builds/build_gpu/delta --backend gpu --scenario diagonal
+```
+
+GNU builds add `-fopenmp -foffload=nvptx-none` to compile and link options
+automatically — no manual `CMAKE_CXX_FLAGS` are needed. The OpenMP target
+backend is portable: with a physical NVIDIA GPU present the target regions run
+on the device; without one (this validation container) set
+`OMP_TARGET_OFFLOAD=disabled` to run them through the OpenMP host fallback. The
+backend is sphere-only (`--backend gpu` rejects mesh/non-sphere scenes). See
+`docs/ARCHITECTURE.md` §6 for the kernel/contract details and remaining GPU
+hardware work.
+
 Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.
 
 `delta` runs either 3D backend from the same binary (`--scenario diagonal` runs
