@@ -9,7 +9,7 @@ Updates are summarised per week (newest first).
   `contactPairs`/`contactPairCount`, and rank-consistent `dynamicDt` controller.
   Added `dem_phase1_amrex_np4` and cross-rank parity/determinism assertions at
   np1/np2/np4 (`--backend amrex --mode adaptive|reluctant` now runs correctly
-  under MPI); combined tree passes 41/41 ctest with AMReX MPI. See
+  under MPI); combined tree passes 42/42 ctest with AMReX MPI. See
   `docs/ARCHITECTURE.md` and `tests/dem_phase1_amrex_test.cpp`.
 - **2026-12-27:** Offloaded sphere-only GPU DEM backend — `DELTA_ENABLE_GPU=ON`
   with validated `DELTA_GPU_BACKEND=OPENMP` compiles OpenMP target regions for
