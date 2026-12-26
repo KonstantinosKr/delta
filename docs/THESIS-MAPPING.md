@@ -256,7 +256,7 @@ the first implementation wave are done; the live open list is `docs/ROADMAP.md`.
 - **Grid/dt (AMReX)**: hierarchy constructed once, half-stencil/stats,
   `minCellEdge`, seed-once `DtController`, `dtMin=1e-4`, dt-source gated to
   adaptive/reluctant.
-- **Tests**: 39/39 ctest pass with AMReX MPI (np1/np2/np4), including narrowphase, broadphase, bvh,
+- **Tests**: 41/41 ctest pass with AMReX MPI (np1/np2/np4; GPU off by default), including narrowphase, broadphase, bvh,
   convex_narrowphase, convex_engine, contact_law_baseline, manifold_*,
   persistent_*, calibration_*, integrated_scene and dt_controller suites.
 

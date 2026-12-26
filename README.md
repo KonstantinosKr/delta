@@ -4,6 +4,25 @@
 
 Updates are summarised per week (newest first).
 
+- **2026-12-27:** AMReX MPI multi-rank Adaptive/Reluctant — global body snapshot,
+  ghost-filled partner views for cross-rank hierarchy pairs, unique global
+  `contactPairs`/`contactPairCount`, and rank-consistent `dynamicDt` controller.
+  Added `dem_phase1_amrex_np4` and cross-rank parity/determinism assertions at
+  np1/np2/np4 (`--backend amrex --mode adaptive|reluctant` now runs correctly
+  under MPI); combined tree passes 41/41 ctest with AMReX MPI. See
+  `docs/ARCHITECTURE.md` and `tests/dem_phase1_amrex_test.cpp`.
+- **2026-12-27:** Offloaded sphere-only GPU DEM backend — `DELTA_ENABLE_GPU=ON`
+  with validated `DELTA_GPU_BACKEND=OPENMP` compiles OpenMP target regions for
+  `nvptx-none` (`-fopenmp -foffload=nvptx-none`), covers GPU-resident particle
+  state, device sphere broadphase/narrowphase, normal spring-dashpot + Coulomb
+  friction force/torque accumulation, persistent contact history and
+  integration/position-orientation update, and wires `delta --backend gpu`
+  (sphere only). Added `gpu_offload` and `gpu_cli_*` ctest coverage (OFF switch
+  unchanged; ON serial-equivalence within 1e-9, deterministic repeated runs,
+  multi-step stability). No physical GPU exists in this container, so runtime
+  validation uses the OpenMP host fallback (`OMP_TARGET_OFFLOAD=disabled`);
+  hardware execution/timing remains open. See `docs/ARCHITECTURE.md` §6/§10/§11
+  and `src/dim3/backends/gpu/`.
 - **2026-12-27:** Contact methodology Phase 4 — verified full triangulated
   inertia-tensor wiring through every body creation path (including the
   `Object::setMesh(x,y,z)` vector overload, `BodySpec::mesh(STL)` and mBFCp
@@ -50,7 +69,7 @@ Updates are summarised per week (newest first).
   1-vs-N thread determinism (`persistent_parallel_determinism`, `parallel`) and
   the new mixed-scene `integrated_scene` smoke test; `docs/ARCHITECTURE.md` and
   `TODO/TODO.md` describe the final contact methodology (the current AMReX MPI
-  tree passes 39/39 ctest, including np1/np2/np4). See
+  combined tree passes 41/41 ctest, including np1/np2/np4). See
   `tests/integrated_scene_test.cpp` and `docs/ARCHITECTURE.md` §5/§7/§11.
 - **Week of 2026-12-21:** Benchmark and hopper performance campaign — AVX2/SSE2
   penalty-block verdicts (`docs/SOLVER-FINDINGS.md`), gate hoist + `hybrid2d`
@@ -119,7 +138,7 @@ output/       generated artefacts, git-ignored
 
 ```sh
 cmake -S . -B builds/build_main -DCMAKE_BUILD_TYPE=Release
-cmake --build builds/build_main -j && (cd builds/build_main && ctest)   # 39/39 with AMReX MPI
+cmake --build builds/build_main -j && (cd builds/build_main && ctest)   # 41/41 with AMReX MPI (GPU off by default)
 ```
 
 Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.

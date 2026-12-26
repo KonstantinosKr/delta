@@ -76,7 +76,7 @@ endpoints are evaluated from their own perspective — the serial engine stores
 every contact twice with the B copy's normal negated, so one-sided accumulation
 would halve the force.
 
-**Recorded limit:** single rank only. AMReX's neighbour list does the cross-rank
+**Historical limit (resolved 2026-12-27):** single rank only at the time. AMReX's neighbour list did the cross-rank
 ghost exchange for the other modes; a hierarchy pair has no notion of a remote
 body.
 
@@ -152,7 +152,7 @@ critical approaches and tightened the step. That is the intended behaviour.
 2. **Two tri-tri implementations became one by deletion, not by decision.** The
    survivor is delta's (`bf`/`penalty`/`hybrid`/`gjk`), which is the less-tested
    one. Port the deleted assertions onto it.
-3. **`adaptive`/`reluctant` are single-rank.** Making them parallel means asking
+3. **`adaptive`/`reluctant` were single-rank (resolved 2026-12-27: multi-rank global snapshot + ghost partner views).** Making them parallel meant asking
    AMReX for the multi-level pair list and keeping `GridHierarchy` only as the
    cell-set constructor (option "A" in the design discussion).
 4. **Contact force direction is still unverified.** An earlier investigation

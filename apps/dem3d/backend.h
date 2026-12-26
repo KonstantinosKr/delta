@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstddef>
+#include <exception>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -23,6 +24,9 @@
 #include "dim3/world/structure/Object.h"
 #ifdef DELTA_USE_AMREX
 #include "dim3/backends/amrex/DemAmrexEngine.h"
+#endif
+#ifdef DELTA_ENABLE_GPU
+#include "dim3/backends/gpu/GpuDemEngine.h"
 #endif
 
 namespace delta {
@@ -111,6 +115,31 @@ private:
 };
 #endif
 
+
+#ifdef DELTA_ENABLE_GPU
+/* Sphere-only OpenMP-target offloaded backend (GPU-resident plain arrays). */
+class GpuBackend : public Backend
+{
+public:
+	GpuBackend(std::vector<delta::world::structure::Object> particles,
+			   const std::array<iREAL, 6>& boundary,
+			   const delta::core::data::Meta::Simulation& meta)
+		: _engine(std::move(particles), boundary, meta) {}
+
+	void step() { _engine.step(); }
+
+	std::vector<delta::core::data::ParticleRecord>& records()
+	{
+		return _engine.getParticleRecords();
+	}
+	std::size_t contacts() { return _engine.contactPairCount(); }
+	iREAL maxForce() { return _engine.maxForceMagnitude(); }
+
+private:
+	delta::gpu::GpuDemEngine _engine;
+};
+#endif
+
 /*
  * Names: "serial" (always), "amrex" (only when configured with
  * -DDELTA_USE_AMREX=ON). Returns nullptr for an unknown or unbuilt name and
@@ -131,6 +160,33 @@ inline std::unique_ptr<Backend> makeBackend(const std::string& name,
 					  << std::endl;
 		}
 		return std::unique_ptr<Backend>(new SerialBackend(std::move(particles), boundary, meta));
+	}
+	if (name == "gpu")
+	{
+#ifdef DELTA_ENABLE_GPU
+		if (gridDt)
+		{
+			std::cerr << "--dt-source grid is only supported by the amrex backend; ignoring"
+					  << std::endl;
+		}
+		(void)gridMode;
+		try
+		{
+			return std::unique_ptr<Backend>(
+				new GpuBackend(std::move(particles), boundary, meta));
+		}
+		catch (const std::exception& e)
+		{
+			std::cerr << "gpu backend: " << e.what() << std::endl;
+			return std::unique_ptr<Backend>();
+		}
+#else
+		(void)gridMode;
+		(void)gridDt;
+		std::cerr << "backend 'gpu' is not compiled in; configure with -DDELTA_ENABLE_GPU=ON "
+				  << "-DDELTA_GPU_BACKEND=OPENMP" << std::endl;
+		return std::unique_ptr<Backend>();
+#endif
 	}
 	if (name == "amrex")
 	{
@@ -168,7 +224,7 @@ inline std::unique_ptr<Backend> makeBackend(const std::string& name,
 		return std::unique_ptr<Backend>();
 #endif
 	}
-	std::cerr << "unknown --backend '" << name << "' (serial|amrex)" << std::endl;
+	std::cerr << "unknown --backend '" << name << "' (serial|amrex|gpu)" << std::endl;
 	return std::unique_ptr<Backend>();
 }
 

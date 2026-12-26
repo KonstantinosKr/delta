@@ -25,7 +25,8 @@ using namespace std;
 static void printUsage(const char* program)
 {
 	std::cout << "usage: " << program << " [options]\n"
-		  << "  --backend serial|amrex   engine to run (default serial)\n"
+		  << "  --backend serial|amrex|gpu\n"
+		  << "                           engine to run (default serial; gpu sphere-only, needs DELTA_ENABLE_GPU)\n"
 		  << "  --mode nogrid|regular|adaptive|reluctant\n"
 		  << "                           broadphase grid (applies to serial and amrex)\n"
 		  << "  --collision-model sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybrid2d\n"
@@ -33,6 +34,7 @@ static void printUsage(const char* program)
 		  << "  --dt-source fixed|grid  fixed meta.dt or chapter-7 controller (default fixed)\n"
 		  << "  --scenario auto|diagonal|two-particles-crash-diagonal\n"
 		  << "                           auto: hopper.mbfcp if present else 10^3 sphere pile;\n"
+		  << "                           gpu auto is sphere-only and uses the 10^3 sphere pile;\n"
 		  << "                           diagonal: thesis 7.3 two-body diagonal collision;\n"
 		  << "                           two-particles-crash-diagonal: accepted alias of diagonal\n"
 		  << "  --apply-scenario-contact\n"
@@ -159,9 +161,9 @@ int main(int argc, const char *argv[]) {
 		return 2;
 	}
 
-	if(backendName != "serial" && backendName != "amrex")
+	if(backendName != "serial" && backendName != "amrex" && backendName != "gpu")
 	{
-		std::cerr << "unknown --backend '" << backendName << "' (serial|amrex)" << std::endl;
+		std::cerr << "unknown --backend '" << backendName << "' (serial|amrex|gpu)" << std::endl;
 		return 2;
 	}
 	if(gridMode != "nogrid" && gridMode != "regular" &&
@@ -223,11 +225,12 @@ int main(int argc, const char *argv[]) {
 				  << "' (sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybrid2d)" << std::endl;
 		return 2;
 	}
-	if(backendName == "amrex" && modelScheme != delta::core::data::Meta::CollisionModel::Sphere)
+	if((backendName == "amrex" || backendName == "gpu") &&
+	   modelScheme != delta::core::data::Meta::CollisionModel::Sphere)
 	{
-		//DemAmrexEngine ignores modelScheme and always runs the sphere contact
-		//path, so reject every other model instead of silently substituting it.
-		std::cerr << "--backend amrex supports only --collision-model sphere" << std::endl;
+		//Both offloaded backends always run the sphere contact path, so reject
+		//every other model instead of silently substituting it.
+		std::cerr << "--backend " << backendName << " supports only --collision-model sphere" << std::endl;
 		return 2;
 	}
 
@@ -250,12 +253,19 @@ int main(int argc, const char *argv[]) {
 	const std::string hopperFile = delta::core::io::inputPath("hopper.mbfcp");
 	const bool diagonalScenario =
 		(scenarioName == "diagonal" || scenarioName == "two-particles-crash-diagonal");
+	//The sphere-only GPU backend cannot represent the hopper's meshed obstacle
+	//walls, so its auto scenario uses the built-in sphere pile instead.
+	const bool gpuSpherePile = (backendName == "gpu" && !diagonalScenario);
+	if(gpuSpherePile)
+	{
+		std::cout << "gpu backend: sphere-only; using 10^3 sphere pile instead of hopper.mbfcp" << std::endl;
+	}
 	std::ifstream hopper;
-	if(!diagonalScenario)
+	if(!diagonalScenario && !gpuSpherePile)
 	{
 		hopper.open(hopperFile.c_str());
 	}
-	if(!diagonalScenario && hopper.good())
+	if(!diagonalScenario && !gpuSpherePile && hopper.good())
 	{
 		hopper.close();
 		//The mbfcp file carries no contact epsilon. The contact model's rest gap
