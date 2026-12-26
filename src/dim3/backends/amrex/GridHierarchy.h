@@ -16,13 +16,12 @@
  *   Regular   full levels 0..L_max with downward virtual inheritance;
  *   Adaptive  only active levels/cells, same virtual inheritance;
  *   Reluctant adaptive refinement gated on approaching pairs (chapter 7).
- * The AMReX engine still uses its uniform neighbour list for NoGrid/Regular;
- * see the contract-mismatch note in DemAmrexEngine.h.
- *
- * shortcut: single rank only. AMReX's neighbour list does the cross-rank ghost
- * exchange for the other modes; a hierarchy pair has no notion of a remote
- * body. Upgrade by asking AMReX for the multi-level pair list and keeping this
- * class only as the cell-set constructor.
+ * GridHierarchy is a serial builder over the body vector it is given and has no
+ * rank concept of its own. The AMReX engine still uses its uniform neighbour
+ * list for NoGrid/Regular (see the contract-mismatch note in DemAmrexEngine.h).
+ * For Adaptive/Reluctant it feeds this class an identical global body snapshot
+ * on every rank and evaluates the resulting pairs against local real plus
+ * ghost-filled partner views, so hierarchy pairs work across ranks.
  */
 #ifndef DELTA_CORE_PARALLEL_GRIDHIERARCHY_H_
 #define DELTA_CORE_PARALLEL_GRIDHIERARCHY_H_

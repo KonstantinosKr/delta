@@ -35,6 +35,9 @@
 #include <AMReX.H>
 #include <AMReX_MFIter.H>
 #include <AMReX_ParallelDescriptor.H>
+#ifdef AMREX_USE_MPI
+#include <mpi.h>
+#endif
 
 #include "dim3/io/write.h"
 #include "dim3/contact/detection/sphere.h"
@@ -231,7 +234,6 @@ void delta::core::parallel::DemAmrexEngine::initFrom(
   _recordToFree.clear();
   _gidOfFree.clear();
   _pairList.clear();
-  _contactPairs = 0;
   _maxForce = 0.0;
   _maxTorque = 0.0;
   _reach = 0.0;
@@ -520,7 +522,6 @@ void delta::core::parallel::DemAmrexEngine::forcePassNeighborList(iREAL dt)
 {
   _maxForce = 0.0;
   _maxTorque = 0.0;
-  _contactPairs = 0;
   _pairList.clear();
 
   /* Two loops on purpose. Serial deriveForces computes every particle's force
@@ -638,7 +639,6 @@ void delta::core::parallel::DemAmrexEngine::forcePassNeighborList(iREAL dt)
 
   /* Every pair is recorded exactly once globally (smaller global id wins), so
    * summing this over ranks is the unique global pair count. */
-  _contactPairs = static_cast<long long>(_pairList.size());
 
   applyForceCache(dt);
 }
@@ -647,48 +647,97 @@ void delta::core::parallel::DemAmrexEngine::forcePassByPairs(iREAL dt)
 {
   _maxForce = 0.0;
   _maxTorque = 0.0;
-  _contactPairs = 0;
   _pairList.clear();
   _forceCache.clear();
 
   struct Slot {int grid; int tile; int local;};
 
   const int freeCount = static_cast<int>(_freeRecord.size());
-  std::vector<ParticleView> views(static_cast<std::size_t>(freeCount));
+  std::vector<ParticleView> localViews(static_cast<std::size_t>(freeCount));
+  std::vector<ParticleView> ghostViews(static_cast<std::size_t>(freeCount));
+  std::vector<char> isLocal(static_cast<std::size_t>(freeCount), 0);
+  std::vector<char> hasGhost(static_cast<std::size_t>(freeCount), 0);
   std::vector<Slot> slots(static_cast<std::size_t>(freeCount), Slot{-1, -1, -1});
-  std::vector<GridBody> bodies(static_cast<std::size_t>(freeCount));
 
-  /* Snapshot the tile state once: a pair list is indexed by particle, not by
-   * tile, so the views must be addressable in both directions. */
+  auto freeOrdinalOf = [&](long long gid) -> int {
+    const std::map<int, int>::const_iterator rec =
+        _indexOfGlobalId.find(static_cast<int>(gid));
+    if (rec == _indexOfGlobalId.end()) {return -1;}
+    return _recordToFree[static_cast<std::size_t>(rec->second)];
+  };
+
+  /* Snapshot local real particles and their ghost copies. AMReX appends ghost
+   * partners after the real segment of each tile, so the same ParticleView
+   * loader covers both. Globals not owned here but within the halo are then
+   * available as the B endpoint of cross-rank pairs. */
   for (amrex::MFIter mfi = _pc->MakeMFIter(0); mfi.isValid(); ++mfi)
   {
     auto& ptile = _pc->ParticlesAt(0, mfi);
     auto ptd = ptile.getConstParticleTileData();
     const int npReal = static_cast<int>(ptile.numRealParticles());
+    const int npTotal = static_cast<int>(ptile.numTotalParticles());
 
     for (int i = 0; i < npReal; ++i)
     {
       ParticleView v;
       loadView(ptd, i, v);
-      const std::map<int, int>::const_iterator rec =
-          _indexOfGlobalId.find(static_cast<int>(v.gid));
-      if (rec == _indexOfGlobalId.end()) {continue;}
-      const std::size_t o = static_cast<std::size_t>(_recordToFree[static_cast<std::size_t>(rec->second)]);
-      if (_recordToFree[static_cast<std::size_t>(rec->second)] < 0) {continue;}
+      const int o = freeOrdinalOf(v.gid);
+      if (o < 0) {continue;}
 
-      views[o] = v;
-      slots[o].grid  = mfi.index();
-      slots[o].tile  = mfi.LocalTileIndex();
-      slots[o].local = i;
-      bodies[o].pos[0] = v.pos[0];
-      bodies[o].pos[1] = v.pos[1];
-      bodies[o].pos[2] = v.pos[2];
-      bodies[o].vel[0] = v.linVel[0];
-      bodies[o].vel[1] = v.linVel[1];
-      bodies[o].vel[2] = v.linVel[2];
-      bodies[o].diameter = v.diameter;
-      bodies[o].reach    = 0.5 * v.diameter + v.epsilon;
+      localViews[static_cast<std::size_t>(o)] = v;
+      isLocal[static_cast<std::size_t>(o)] = 1;
+      slots[static_cast<std::size_t>(o)].grid  = mfi.index();
+      slots[static_cast<std::size_t>(o)].tile  = mfi.LocalTileIndex();
+      slots[static_cast<std::size_t>(o)].local = i;
     }
+
+    for (int i = npReal; i < npTotal; ++i)
+    {
+      ParticleView v;
+      loadView(ptd, i, v);
+      const int o = freeOrdinalOf(v.gid);
+      if (o < 0) {continue;}
+      ghostViews[static_cast<std::size_t>(o)] = v;
+      hasGhost[static_cast<std::size_t>(o)] = 1;
+    }
+  }
+
+  /* Gather the global body snapshot: every rank owns exactly one copy of each
+   * real particle, so the zero-padded sum is exact and identical on all ranks.
+   * Building the hierarchy on the same global body list gives every rank the
+   * same candidate pairs, stats, hMin and DtController decision (rank-consistent
+   * dynamicDt). */
+  const int bodyFields = 8;
+  std::vector<iREAL> bodyBuffer(
+      static_cast<std::size_t>(bodyFields) * static_cast<std::size_t>(freeCount), 0.0);
+  for (int o = 0; o < freeCount; ++o)
+  {
+    if (isLocal[static_cast<std::size_t>(o)] == 0) {continue;}
+    const ParticleView& v = localViews[static_cast<std::size_t>(o)];
+    iREAL* dst = &bodyBuffer[static_cast<std::size_t>(bodyFields) * static_cast<std::size_t>(o)];
+    for (int d = 0; d < 3; ++d) {
+      dst[d]     = v.pos[d];
+      dst[3 + d] = v.linVel[d];
+    }
+    dst[6] = v.diameter;
+    dst[7] = 0.5 * v.diameter + v.epsilon;
+  }
+  if (freeCount > 0) {
+    amrex::ParallelDescriptor::ReduceRealSum(
+        bodyBuffer.data(), bodyFields * freeCount);
+  }
+
+  std::vector<GridBody> bodies(static_cast<std::size_t>(freeCount));
+  for (int o = 0; o < freeCount; ++o)
+  {
+    const iREAL* src = &bodyBuffer[static_cast<std::size_t>(bodyFields) * static_cast<std::size_t>(o)];
+    GridBody& b = bodies[static_cast<std::size_t>(o)];
+    for (int d = 0; d < 3; ++d) {
+      b.pos[d] = src[d];
+      b.vel[d] = src[3 + d];
+    }
+    b.diameter = src[6];
+    b.reach    = src[7];
   }
 
   const iREAL lo[3] = {_geom.ProbLo(0), _geom.ProbLo(1), _geom.ProbLo(2)};
@@ -705,54 +754,91 @@ void delta::core::parallel::DemAmrexEngine::forcePassByPairs(iREAL dt)
   _bodies = bodies;
   _hierarchyPairs = pairs;
   _hMin = _hierarchy.minCellEdge();
+
+  auto viewOf = [&](int o, ParticleView*& out) -> bool {
+    if (isLocal[static_cast<std::size_t>(o)]) {
+      out = &localViews[static_cast<std::size_t>(o)];
+      return true;
+    }
+    if (hasGhost[static_cast<std::size_t>(o)]) {
+      out = &ghostViews[static_cast<std::size_t>(o)];
+      return true;
+    }
+    return false;
+  };
+
   for (std::size_t k = 0; k < pairs.size(); ++k)
   {
     const int ia = pairs[k].first;
     const int ib = pairs[k].second;
+    const bool localA = isLocal[static_cast<std::size_t>(ia)] != 0;
+    const bool localB = isLocal[static_cast<std::size_t>(ib)] != 0;
+    if (!localA && !localB) {continue;}
+
+    ParticleView* aView = nullptr;
+    ParticleView* bView = nullptr;
+    if (!viewOf(ia, aView) || !viewOf(ib, bView)) {continue;}
 
     /* Both endpoints, exactly as the serial engine stores each contact twice
      * (its B copy carries the negated normal): the force a body feels is the
-     * one computed with it in the A slot. */
-    std::vector<delta::contact::contactpoint> pts = delta::contact::detection::sphere(
-        views[ia].pos[0], views[ia].pos[1], views[ia].pos[2],
-        views[ia].diameter, views[ia].epsilon, views[ia].friction,
-        static_cast<int>(views[ia].gid),
-        views[ib].pos[0], views[ib].pos[1], views[ib].pos[2],
-        views[ib].diameter, views[ib].epsilon, views[ib].friction,
-        static_cast<int>(views[ib].gid));
-
-    if (!pts.empty())
+     * one computed with it in the A slot. Each rank evaluates only its own real
+     * endpoints; the remote owner evaluates the opposite endpoint from its own
+     * ghost copy. */
+    bool contactA = false;
+    bool contactB = false;
+    if (localA)
     {
-      accumulateContacts(views[ia], views[ib], pts,
-                         &frc[3 * static_cast<std::size_t>(ia)],
-                         &trq[3 * static_cast<std::size_t>(ia)]);
-      const long long gidA = _gidOfFree[static_cast<std::size_t>(ia)];
-      const long long gidB = _gidOfFree[static_cast<std::size_t>(ib)];
-      _pairList.push_back(gidA < gidB ? std::make_pair(gidA, gidB)
-                                      : std::make_pair(gidB, gidA));
+      std::vector<delta::contact::contactpoint> pts = delta::contact::detection::sphere(
+          aView->pos[0], aView->pos[1], aView->pos[2],
+          aView->diameter, aView->epsilon, aView->friction,
+          static_cast<int>(aView->gid),
+          bView->pos[0], bView->pos[1], bView->pos[2],
+          bView->diameter, bView->epsilon, bView->friction,
+          static_cast<int>(bView->gid));
+      if (!pts.empty()) {
+        accumulateContacts(*aView, *bView, pts,
+                           &frc[3 * static_cast<std::size_t>(ia)],
+                           &trq[3 * static_cast<std::size_t>(ia)]);
+        contactA = true;
+      }
+    }
+    if (localB)
+    {
+      std::vector<delta::contact::contactpoint> pts = delta::contact::detection::sphere(
+          bView->pos[0], bView->pos[1], bView->pos[2],
+          bView->diameter, bView->epsilon, bView->friction,
+          static_cast<int>(bView->gid),
+          aView->pos[0], aView->pos[1], aView->pos[2],
+          aView->diameter, aView->epsilon, aView->friction,
+          static_cast<int>(aView->gid));
+      if (!pts.empty()) {
+        accumulateContacts(*bView, *aView, pts,
+                           &frc[3 * static_cast<std::size_t>(ib)],
+                           &trq[3 * static_cast<std::size_t>(ib)]);
+        contactB = true;
+      }
     }
 
-    pts = delta::contact::detection::sphere(
-        views[ib].pos[0], views[ib].pos[1], views[ib].pos[2],
-        views[ib].diameter, views[ib].epsilon, views[ib].friction,
-        static_cast<int>(views[ib].gid),
-        views[ia].pos[0], views[ia].pos[1], views[ia].pos[2],
-        views[ia].diameter, views[ia].epsilon, views[ia].friction,
-        static_cast<int>(views[ia].gid));
-
-    if (!pts.empty())
-    {
-      accumulateContacts(views[ib], views[ia], pts,
-                         &frc[3 * static_cast<std::size_t>(ib)],
-                         &trq[3 * static_cast<std::size_t>(ib)]);
+    /* Report the pair only on the rank owning its smaller global id, so the
+     * union over ranks is the unique global contact set. */
+    if (contactA || contactB) {
+      const long long gidA = _gidOfFree[static_cast<std::size_t>(ia)];
+      const long long gidB = _gidOfFree[static_cast<std::size_t>(ib)];
+      if (localA && gidA < gidB && contactA) {
+        _pairList.push_back(std::make_pair(gidA, gidB));
+      } else if (localB && gidB < gidA && contactB) {
+        _pairList.push_back(std::make_pair(gidB, gidA));
+      }
     }
   }
 
   /* Static obstacles: replicated read-only records, sphere x mesh scan. Same as
-   * the neighbour-list path, independent of the broadphase. */
+   * the neighbour-list path, independent of the broadphase. Only local real
+   * particles exist here, so each obstacle pair is still resolved once. */
   for (int o = 0; o < freeCount; ++o)
   {
-    const ParticleView& a = views[static_cast<std::size_t>(o)];
+    if (isLocal[static_cast<std::size_t>(o)] == 0) {continue;}
+    const ParticleView& a = localViews[static_cast<std::size_t>(o)];
     iREAL force[3]  = {frc[3 * static_cast<std::size_t>(o)],
                        frc[3 * static_cast<std::size_t>(o) + 1],
                        frc[3 * static_cast<std::size_t>(o) + 2]};
@@ -814,9 +900,7 @@ void delta::core::parallel::DemAmrexEngine::forcePassByPairs(iREAL dt)
     acc.assign(6 * static_cast<std::size_t>(npReal), 0.0);
     const int* gids = ptd.idata(DemIntComp::globalId);
     for (int i = 0; i < npReal; ++i) {
-      const std::map<int, int>::const_iterator rec = _indexOfGlobalId.find(gids[i]);
-      if (rec == _indexOfGlobalId.end()) {continue;}
-      const int ordinal = _recordToFree[static_cast<std::size_t>(rec->second)];
+      const int ordinal = freeOrdinalOf(gids[i]);
       if (ordinal < 0) {continue;}
       for (int d = 0; d < 3; ++d) {
         acc[6 * static_cast<std::size_t>(i) + d]           = frc[3 * static_cast<std::size_t>(ordinal) + d];
@@ -825,7 +909,6 @@ void delta::core::parallel::DemAmrexEngine::forcePassByPairs(iREAL dt)
     }
   }
 
-  _contactPairs = static_cast<long long>(_pairList.size());
   applyForceCache(dt);
 
   if (_config.dynamicDt) {
@@ -990,16 +1073,57 @@ void delta::core::parallel::DemAmrexEngine::syncTo(std::vector<Record>& out) con
 
 long long delta::core::parallel::DemAmrexEngine::contactPairCount() const
 {
-  amrex::Long n = static_cast<amrex::Long>(_contactPairs);
-  amrex::ParallelDescriptor::ReduceLongSum(n);
-  return static_cast<long long>(n);
+  std::vector<std::pair<long long, long long> > pairs;
+  contactPairs(pairs);
+  return static_cast<long long>(pairs.size());
 }
 
 void delta::core::parallel::DemAmrexEngine::contactPairs(
     std::vector<std::pair<long long, long long> >& out) const
 {
-  std::set<std::pair<long long, long long> > unique(_pairList.begin(), _pairList.end());
-  out.assign(unique.begin(), unique.end());
+  std::set<std::pair<long long, long long> > local;
+  for (std::size_t k = 0; k < _pairList.size(); ++k) {
+    const long long a = std::min(_pairList[k].first, _pairList[k].second);
+    const long long b = std::max(_pairList[k].first, _pairList[k].second);
+    local.insert(std::make_pair(a, b));
+  }
+
+  std::vector<long long> send;
+  send.reserve(2 * local.size());
+  for (std::set<std::pair<long long, long long> >::const_iterator it = local.begin();
+       it != local.end(); ++it) {
+    send.push_back(it->first);
+    send.push_back(it->second);
+  }
+
+#ifdef AMREX_USE_MPI
+  const int nProcs = static_cast<int>(amrex::ParallelDescriptor::NProcs());
+  const int localCount = static_cast<int>(send.size());
+  std::vector<int> counts(static_cast<std::size_t>(nProcs), 0);
+  MPI_Allgather(&localCount, 1, MPI_INT, counts.empty() ? nullptr : counts.data(), 1,
+                MPI_INT, amrex::ParallelDescriptor::Communicator());
+
+  std::vector<int> displs(static_cast<std::size_t>(nProcs), 0);
+  int total = 0;
+  for (int r = 0; r < nProcs; ++r) {
+    displs[static_cast<std::size_t>(r)] = total;
+    total += counts[static_cast<std::size_t>(r)];
+  }
+  std::vector<long long> gathered(static_cast<std::size_t>(total), 0);
+  MPI_Allgatherv(send.empty() ? nullptr : send.data(), localCount, MPI_LONG_LONG,
+                 gathered.empty() ? nullptr : gathered.data(),
+                 counts.empty() ? nullptr : counts.data(),
+                 displs.empty() ? nullptr : displs.data(), MPI_LONG_LONG,
+                 amrex::ParallelDescriptor::Communicator());
+  local.clear();
+  for (int i = 0; i + 1 < total; i += 2) {
+    const long long a = std::min(gathered[i], gathered[i + 1]);
+    const long long b = std::max(gathered[i], gathered[i + 1]);
+    local.insert(std::make_pair(a, b));
+  }
+#endif
+
+  out.assign(local.begin(), local.end());
 }
 
 iREAL delta::core::parallel::DemAmrexEngine::maxForceMagnitude() const
