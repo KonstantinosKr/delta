@@ -163,6 +163,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::sphere(
   newContactPoint.normal[1] = n[1];
   newContactPoint.normal[2] = n[2];
   newContactPoint.depth      = (gap < 0.0) ? -gap : 0.0;
+  newContactPoint.featureTypeA = delta::contact::ContactFeatureSphere;
+  newContactPoint.featureTypeB = delta::contact::ContactFeatureSphere;
 
   result.push_back( newContactPoint );
   return result;
@@ -237,6 +239,10 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::sphereWithB
 	out.normal[1] = cn[1];
 	out.normal[2] = cn[2];
 	out.depth     = (gap < 0.0) ? -gap : 0.0;
+	out.featureTypeA  = delta::contact::ContactFeatureSphere;
+	out.featureTypeB  = delta::contact::ContactFeatureFace;
+	out.featureIndexB = i / 3;
+	out.triangleB     = i / 3;
 	return true;
   };
 
@@ -284,7 +290,6 @@ int 	  			particleA)
   auto testTriangle = [&](int i, contactpoint& out) -> bool
   {
 	iREAL P[3], Q[3];
-	iREAL xPA, yPA, zPA, xPB, yPB, zPB;
 
 	iREAL TP1[3], TP2[3], TP3[3];
 	TP1[0] = xCoordinatesOfPointsOfGeometryA[i];
@@ -303,38 +308,38 @@ int 	  			particleA)
 	P[1] = yCoordinatesOfPointsOfGeometryB;
 	P[2] = zCoordinatesOfPointsOfGeometryB;
 
-	/* Same construction as sphereWithBarrierAB; see the comment there. This
-	 * variant only differs in the argument order of the contactpoint, which
-	 * records the sphere as the master. */
+	/* Same geometry construction as sphereWithBarrierAB; here the candidate
+	 * roles are A = mesh, B = sphere. P/master must stay with body A (triangle
+	 * point on the mesh) and Q/slave with body B (sphere surface point) so the
+	 * shared manifold builder derives body-local anchors for the right bodies. */
 	const iREAL radius = diameterB / 2.0;
 	iREAL cn[3], gap;
 	if (!sphereTriangleContact(TP1, TP2, TP3, P, radius, epsilonA + epsilonB, cn, Q, gap))
 	  return false;
 
-	xPA = P[0] - radius * cn[0];
-	yPA = P[1] - radius * cn[1];
-	zPA = P[2] - radius * cn[2];
+	const iREAL xSphere = P[0] - radius * cn[0];
+	const iREAL ySphere = P[1] - radius * cn[1];
+	const iREAL zSphere = P[2] - radius * cn[2];
+	const iREAL xTri = Q[0];
+	const iREAL yTri = Q[1];
+	const iREAL zTri = Q[2];
 
-	xPB = Q[0];
-	yPB = Q[1];
-	zPB = Q[2];
-
-	/* Master must be the SPHERE and slave the triangle, matching
-	 * sphereWithBarrierAB. The old order paired the triangle's point with the
-	 * sphere's id, so deriveForces applied the separating force to the wrong
-	 * side and drove the sphere into the wall. */
-	out = contactpoint(xPA, yPA, zPA, epsilonB, particleB,
-	                   xPB, yPB, zPB, epsilonA, particleA,
+	out = contactpoint(xTri, yTri, zTri, epsilonA, particleA,
+	                   xSphere, ySphere, zSphere, epsilonB, particleB,
 	                   frictionA & frictionB);
 
 	/* addCollision() negates the normal for the second party, and here the
 	 * sphere IS that second party (the obstacle is A). Its stored copy must end
 	 * up pointing away from the wall, so return -cn and let the negation flip it
-	 * back to +cn. */
+	 * back to +cn; this is also the force direction on mesh body A. */
 	out.normal[0] = -cn[0];
 	out.normal[1] = -cn[1];
 	out.normal[2] = -cn[2];
 	out.depth     = (gap < 0.0) ? -gap : 0.0;
+	out.featureTypeA  = delta::contact::ContactFeatureFace;
+	out.featureIndexA = i / 3;
+	out.triangleA     = i / 3;
+	out.featureTypeB  = delta::contact::ContactFeatureSphere;
 	return true;
   };
 

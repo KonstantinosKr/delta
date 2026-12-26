@@ -38,14 +38,215 @@ inline iREAL reducedMassOf(iREAL mA, iREAL mB)
  * the undamped linear penalty spring of SPEC 3; otherwise the damping ratio
  * gives the SpringDashpot variant. The clamp removes any adhesive pull from a
  * separating dashpot inside the epsilon shell. */
-inline iREAL normalForce(iREAL depth, iREAL ma, iREAL closingVelocity)
+inline iREAL normalForce(iREAL depth, iREAL ma, iREAL closingVelocity,
+                         int manifoldCount)
 {
-  const iREAL kn = (delta::contact::forces::params().spring > 0.0) ? delta::contact::forces::params().spring : 0.0;
-  const iREAL damping = (delta::contact::forces::params().dashpot > 0.0) ? delta::contact::forces::params().dashpot : 0.0;
-  iREAL fn = kn * depth + 2.0 * damping * std::sqrt(kn * ma) * closingVelocity;
+  const delta::core::ContactParams& p = delta::contact::forces::params();
+  const iREAL kn = p.resolvedNormalStiffness();
+  const iREAL damping = p.resolvedDampingRatio();
+  /* A manifold's points share the load: normalise both the per-point spring
+   * stiffness and the per-point damping ratio by the active point count so an
+   * N-point flat contact is not N times stiffer than a single-point contact.
+   * Normalising before the coefficient is formed gives the stiffness term the
+   * exact 1/N per point (total unchanged) and the damping term 1/sqrt(N) total,
+   * which keeps a flat face from also being over-damped as N grows. */
+  const iREAL scale = 1.0 / (iREAL)(manifoldCount > 0 ? manifoldCount : 1);
+  const iREAL knPoint = kn * scale;
+  const iREAL dampingPoint = damping * scale;
+  iREAL fn = knPoint * depth +
+             2.0 * dampingPoint * std::sqrt(knPoint * ma) * closingVelocity;
   if (!(fn > 0.0)) fn = 0.0;
   return fn;
 }
+
+inline iREAL dot3(const iREAL a[3], const iREAL b[3])
+{
+  return a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+}
+
+inline void cross3(const iREAL a[3], const iREAL b[3], iREAL out[3])
+{
+  out[0] = a[1]*b[2] - a[2]*b[1];
+  out[1] = a[2]*b[0] - a[0]*b[2];
+  out[2] = a[0]*b[1] - a[1]*b[0];
+}
+
+inline void normalize3(const iREAL in[3], iREAL out[3])
+{
+  const iREAL len2 = dot3(in, in);
+  if (len2 > 1e-30)
+  {
+    const iREAL inv = 1.0 / std::sqrt(len2);
+    out[0] = in[0] * inv;
+    out[1] = in[1] * inv;
+    out[2] = in[2] * inv;
+  }
+  else
+  {
+    out[0] = 0.0;
+    out[1] = 0.0;
+    out[2] = 1.0;
+  }
+}
+
+/* Deterministic orthonormal tangent frame (t1,t2) perpendicular to unit n. */
+inline void tangentBasis(const iREAL n[3], iREAL t1[3], iREAL t2[3])
+{
+  iREAL r[3];
+  if (std::fabs(n[0]) <= 0.9) { r[0] = 1.0; r[1] = 0.0; r[2] = 0.0; }
+  else { r[0] = 0.0; r[1] = 1.0; r[2] = 0.0; }
+  iREAL raw1[3], raw2[3];
+  cross3(n, r, raw1);
+  normalize3(raw1, t1);
+  cross3(n, t1, raw2);
+  normalize3(raw2, t2);
+}
+
+/* Friction from the cached tangential spring state. Returns false when the
+ * contact point carries no persistent state (direct callers / legacy law) so
+ * the caller falls back to the instantaneous velocity-damping law. */
+inline bool persistentFrictionForce(const delta::contact::contactpoint& cp,
+                                    iREAL normalForceMagnitude,
+                                    iREAL friction[3])
+{
+  const delta::core::ContactParams& p = delta::contact::forces::params();
+  if (!cp.persistent.active || p.frictionLaw != delta::core::ContactLaw::PersistentTangentialSpring)
+    return false;
+
+  const int manifoldCount = cp.manifoldCount > 0 ? cp.manifoldCount : 1;
+  const iREAL kt = p.resolvedTangentialStiffness() / (iREAL)manifoldCount;
+  const iREAL mu = cp.persistent.slipping ? p.resolvedDynamicFriction()
+                                          : p.resolvedStaticFriction();
+  const iREAL x0 = cp.persistent.xi[0];
+  const iREAL x1 = cp.persistent.xi[1];
+  iREAL xiWorld[3];
+  for (int d = 0; d < 3; ++d)
+    xiWorld[d] = x0 * cp.persistent.t1[d] + x1 * cp.persistent.t2[d];
+  const iREAL sign = (cp.persistent.canonicalSign < 0) ? -1.0 : 1.0;
+  for (int d = 0; d < 3; ++d)
+    friction[d] = -sign * kt * xiWorld[d];
+
+  const iREAL cap = mu * (normalForceMagnitude > 0.0 ? normalForceMagnitude : 0.0);
+  const iREAL mag = std::sqrt(friction[0]*friction[0] +
+                              friction[1]*friction[1] +
+                              friction[2]*friction[2]);
+  if (mag > cap && mag > 0.0)
+  {
+    const iREAL scale = cap / mag;
+    friction[0] *= scale;
+    friction[1] *= scale;
+    friction[2] *= scale;
+  }
+  return true;
+}
+}
+
+void delta::contact::forces::updatePersistentContact(
+    delta::contact::contactpoint& cp,
+    const iREAL positionASpatial[3],
+    const iREAL angularA[3],
+    const iREAL linearA[3],
+    iREAL massA,
+    const iREAL positionBSpatial[3],
+    const iREAL angularB[3],
+    const iREAL linearB[3],
+    iREAL massB,
+    iREAL dt)
+{
+  iREAL unitN[3];
+  normalize3(cp.normal, unitN);
+
+  /* Contact-point velocities, same cross-product convention as
+   * getContactsForces(): v = linear + omega x (contact - centre). */
+  iREAL rA[3] = {cp.x[0] - positionASpatial[0],
+                 cp.x[1] - positionASpatial[1],
+                 cp.x[2] - positionASpatial[2]};
+  iREAL rB[3] = {cp.x[0] - positionBSpatial[0],
+                 cp.x[1] - positionBSpatial[1],
+                 cp.x[2] - positionBSpatial[2]};
+  iREAL wA[3], wB[3];
+  cross3(angularA, rA, wA);
+  cross3(angularB, rB, wB);
+  iREAL vA[3] = {wA[0] + linearA[0], wA[1] + linearA[1], wA[2] + linearA[2]};
+  iREAL vB[3] = {wB[0] + linearB[0], wB[1] + linearB[1], wB[2] + linearB[2]};
+
+  /* Spring uses vij = vB - vA dotted with the normal pointing B -> A. */
+  iREAL vij[3] = {vB[0] - vA[0], vB[1] - vA[1], vB[2] - vA[2]};
+  const iREAL closing = dot3(vij, unitN);
+  const int manifoldCount = cp.manifoldCount > 0 ? cp.manifoldCount : 1;
+  const iREAL fn = normalForce(cp.depth, reducedMassOf(massA, massB),
+                               closing, manifoldCount);
+
+  iREAL t1[3], t2[3];
+  tangentBasis(unitN, t1, t2);
+
+  delta::contact::PersistentContactState& st = cp.persistent;
+  iREAL oldWorld[3] = {0.0, 0.0, 0.0};
+  if (st.active)
+  {
+    for (int d = 0; d < 3; ++d)
+      oldWorld[d] = st.xi[0] * st.t1[d] + st.xi[1] * st.t2[d];
+  }
+  iREAL xi0 = dot3(oldWorld, t1);
+  iREAL xi1 = dot3(oldWorld, t2);
+
+  /* Tangential relative velocity of body A with respect to body B. */
+  iREAL vrel[3] = {vA[0] - vB[0], vA[1] - vB[1], vA[2] - vB[2]};
+  const iREAL vn = dot3(vrel, unitN);
+  iREAL vt[3] = {vrel[0] - unitN[0] * vn,
+                 vrel[1] - unitN[1] * vn,
+                 vrel[2] - unitN[2] * vn};
+  xi0 += dot3(vt, t1) * dt;
+  xi1 += dot3(vt, t2) * dt;
+
+  const delta::core::ContactParams& p = delta::contact::forces::params();
+  const iREAL kt = p.resolvedTangentialStiffness() / (iREAL)manifoldCount;
+  const iREAL muStatic = cp.friction ? p.resolvedStaticFriction() : 0.0;
+  const iREAL muDynamic = cp.friction ? p.resolvedDynamicFriction() : 0.0;
+  const iREAL mag = std::sqrt(xi0 * xi0 + xi1 * xi1);
+  bool slipping = st.slipping;
+  iREAL cap = 0.0;
+  if (kt > 0.0)
+  {
+    if (!slipping)
+    {
+      const iREAL staticCap = (muStatic * fn) / kt;
+      if (mag > staticCap) {slipping = true;}
+      else {cap = staticCap;}
+    }
+    if (slipping)
+    {
+      const iREAL dynamicCap = (muDynamic * fn) / kt;
+      if (mag <= dynamicCap)
+      {
+        slipping = false;
+        cap = (muStatic * fn) / kt;
+      }
+      else
+      {
+        cap = dynamicCap;
+      }
+    }
+  }
+  if (mag > cap && mag > 0.0)
+  {
+    const iREAL scale = cap / mag;
+    xi0 *= scale;
+    xi1 *= scale;
+  }
+
+  st.previousNormalForce = st.normalForce;
+  st.normalForce = fn;
+  st.slipping = slipping;
+  st.xi[0] = xi0;
+  st.xi[1] = xi1;
+  for (int d = 0; d < 3; ++d)
+  {
+    st.t1[d] = t1[d];
+    st.t2[d] = t2[d];
+    st.normal[d] = unitN[d];
+  }
+  st.active = true;
 }
 
 void delta::contact::forces::spring(
@@ -64,7 +265,8 @@ void delta::contact::forces::spring(
     iREAL inverseA[9],
     iREAL inverseB[9],
     iREAL f[3],
-    iREAL &forc)
+    iREAL &forc,
+    int manifoldCount)
 {
   //RefConPoint = Rotation^T *(spatial contact point - spatial centre) + RefCentre;
   iREAL refconptA[3], refconptB[3], conptSubPosition[3];
@@ -240,7 +442,7 @@ void delta::contact::forces::spring(
 
   iREAL velocity = (vij[0]*normal[0]) + (vij[1]*normal[1]) + (vij[2]*normal[2]);
 
-  iREAL force = normalForce(depth, ma, velocity);
+  iREAL force = normalForce(depth, ma, velocity, manifoldCount);
 
   f[0] = force*normal[0];
   f[1] = force*normal[1];
@@ -263,13 +465,14 @@ void delta::contact::forces::springSphere(
     iREAL massA,
     iREAL massB,
     iREAL f[3],
-    iREAL &forc)
+    iREAL &forc,
+    int manifoldCount)
 {
   iREAL ma = reducedMassOf(massA, massB);
 
   iREAL velocity = (relativeVelocity[0]*normal[0]) + (relativeVelocity[1]*normal[1]) + (relativeVelocity[2]*normal[2]);
 
-  iREAL force = normalForce(depth, ma, velocity);
+  iREAL force = normalForce(depth, ma, velocity, manifoldCount);
 
   f[0] = force*normal[0];
   f[1] = force*normal[1];
@@ -304,7 +507,7 @@ void delta::contact::forces::friction(
     vi[2] - normal[2]*vn
   };
 
-  const iREAL mu = (params().friction > 0.0) ? params().friction : 0.0;
+  const iREAL mu = params().resolvedDynamicFriction();
   const iREAL fn = (force > 0.0) ? force : 0.0;
   const iREAL cap = mu * fn;
 
@@ -384,21 +587,28 @@ void delta::contact::forces::getContactsForces(
 
     iREAL f[] = {0.0, 0.0, 0.0}, friction[] = {0.0, 0.0, 0.0}, forc;
 
+    const int manifoldCount = conpnt[k].manifoldCount > 0 ? conpnt[k].manifoldCount : 1;
     if(isSphere)
     {
-      delta::contact::forces::springSphere(conpnt[k].normal, conpnt[k].depth, vij, massA, massB, f, forc);
+      delta::contact::forces::springSphere(conpnt[k].normal, conpnt[k].depth, vij, massA, massB, f, forc, manifoldCount);
     } else {
       delta::contact::forces::spring(conpnt[k].normal, conpnt[k].x, conpnt[k].depth, vij,
                                   positionASpatial, positionBSpatial,
                                   positionAReferential, positionBReferential, massA, massB,
-                                  rotationA, rotationB, inverseA, inverseB, f, forc);
+                                  rotationA, rotationB, inverseA, inverseB, f, forc, manifoldCount);
     }
 
     // Friction acts on the relative contact velocity of this body w.r.t. the
-    // partner, not on this body's absolute contact velocity.
+    // partner, not on this body's absolute contact velocity. Persistent mode
+    // reads the canonical tangential spring state prepared once per step; the
+    // legacy velocity-damping law remains available for direct callers and
+    // regression comparisons.
     iREAL vAB[3] = {vi[0] - vj[0], vi[1] - vj[1], vi[2] - vj[2]};
     if(conpnt[k].friction)
-      delta::contact::forces::friction(conpnt[k].normal, vAB, forc, friction, materialA, materialB, isSphere);
+    {
+      if(!persistentFrictionForce(conpnt[k], forc, friction))
+        delta::contact::forces::friction(conpnt[k].normal, vAB, forc, friction, materialA, materialB, isSphere);
+    }
 
     //accumulate force
     force[0] += f[0] + friction[0];
@@ -418,19 +628,23 @@ void delta::contact::forces::getContactsForces(
 
     if(isSphere)
     {
-      //relative angular velocities
-      /*vij[0] = angularA[0] - angularB[0];
-      vij[1] = angularA[1] - angularB[1];
-      vij[2] = angularA[2] - angularB[2];
-       */
-      iREAL w = std::abs(sqrt(vij[0]*vij[0]+vij[1]*vij[1]+vij[2]*vij[2]));
-      //printf("W:%f | wij: %f %f %f\n", w, vij[0], vij[1], vij[2]);
-
-      if(w>0.0)
+      const iREAL muRoll = params().rollingFriction;
+      if(muRoll > 0.0 && forc > 0.0)
       {
-        /*torque[0] += -(vij[0]/w)*SFRICTIONROLLING*forc;
-        torque[1] += -(vij[1]/w)*SFRICTIONROLLING*forc;
-        torque[2] += -(vij[2]/w)*SFRICTIONROLLING*forc;*/
+        const iREAL wRel[3] = {angularA[0] - angularB[0],
+                               angularA[1] - angularB[1],
+                               angularA[2] - angularB[2]};
+        const iREAL w = std::sqrt(wRel[0]*wRel[0] + wRel[1]*wRel[1] +
+                                  wRel[2]*wRel[2]);
+        if(w > 1e-30)
+        {
+          const iREAL radius = std::sqrt(arm[0]*arm[0] + arm[1]*arm[1] +
+                                         arm[2]*arm[2]);
+          const iREAL tauRoll = muRoll * radius * forc;
+          torque[0] -= (wRel[0]/w) * tauRoll;
+          torque[1] -= (wRel[1]/w) * tauRoll;
+          torque[2] -= (wRel[2]/w) * tauRoll;
+        }
       }
     }
   }
@@ -492,9 +706,10 @@ void delta::contact::forces::getContactForce(
 
   iREAL f[] = {0.0, 0.0, 0.0}, friction[] = {0.0, 0.0, 0.0}, forc;
 
+  const int manifoldCount = conpnt.manifoldCount > 0 ? conpnt.manifoldCount : 1;
   if(isSphere)
   {
-    delta::contact::forces::springSphere(conpnt.normal, conpnt.depth, vij, massA, massB, f, forc);
+    delta::contact::forces::springSphere(conpnt.normal, conpnt.depth, vij, massA, massB, f, forc, manifoldCount);
     #ifdef CONTACTSTATS
     std::cout << "id=" << std::fixed << std::setprecision(10) << 0.0 << ", SDAMPER=" << std::fixed << std::setprecision(10) << params().dashpot << ", SSPRING=" << std::fixed << std::setprecision(10) << params().spring << std::endl
               << "vij[0]=" << std::fixed << std::setprecision(10) << vij[0] << ", vij[1]=" << std::fixed << std::setprecision(10) << vij[1] << ", vij[2]" << std::fixed << std::setprecision(10) << vij[2] << std::endl
@@ -511,11 +726,14 @@ void delta::contact::forces::getContactForce(
     delta::contact::forces::spring(conpnt.normal,conpnt.x, conpnt.depth, vij,
                                 positionASpatial, positionBSpatial,
                                 positionAReferential, positionBReferential, massA, massB,
-                                rotationA, rotationB, inverseA, inverseB, f, forc);
+                                rotationA, rotationB, inverseA, inverseB, f, forc, manifoldCount);
   }
   iREAL vAB[3] = {vi[0] - vj[0], vi[1] - vj[1], vi[2] - vj[2]};
   if(conpnt.friction)
-    delta::contact::forces::friction(conpnt.normal, vAB, forc, friction, materialA, materialB, isSphere);
+  {
+    if(!persistentFrictionForce(conpnt, forc, friction))
+      delta::contact::forces::friction(conpnt.normal, vAB, forc, friction, materialA, materialB, isSphere);
+  }
 
   //accumulate force
   force[0] += f[0] + friction[0];
@@ -539,19 +757,23 @@ void delta::contact::forces::getContactForce(
 
   if(isSphere)
   {
-    //relative angular velocities
-    vij[0] = angularA[0] - angularB[0];
-    vij[1] = angularA[1] - angularB[1];
-    vij[2] = angularA[2] - angularB[2];
-
-    iREAL w = std::abs(sqrt(vij[0]*vij[0]+vij[1]*vij[1]+vij[2]*vij[2]));
-    //printf("W:%f | wij: %f %f %f\n", w, vij[0], vij[1], vij[2]);
-
-    if(w>0.0)
+    const iREAL muRoll = params().rollingFriction;
+    if(muRoll > 0.0 && forc > 0.0)
     {
-      //torque[0] += -(vij[0]/w)*SFRICTIONROLLING*forc;
-      //torque[1] += -(vij[1]/w)*SFRICTIONROLLING*forc;
-      //torque[2] += -(vij[2]/w)*SFRICTIONROLLING*forc;
+      const iREAL wRel[3] = {angularA[0] - angularB[0],
+                             angularA[1] - angularB[1],
+                             angularA[2] - angularB[2]};
+      const iREAL w = std::sqrt(wRel[0]*wRel[0] + wRel[1]*wRel[1] +
+                                wRel[2]*wRel[2]);
+      if(w > 1e-30)
+      {
+        const iREAL radius = std::sqrt(arm[0]*arm[0] + arm[1]*arm[1] +
+                                       arm[2]*arm[2]);
+        const iREAL tauRoll = muRoll * radius * forc;
+        torque[0] -= (wRel[0]/w) * tauRoll;
+        torque[1] -= (wRel[1]/w) * tauRoll;
+        torque[2] -= (wRel[2]/w) * tauRoll;
+      }
     }
   }
 }

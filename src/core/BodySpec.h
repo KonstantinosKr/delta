@@ -31,6 +31,7 @@
 #include "core/delta.h"
 #include "core/io/read.h"
 #include "dim3/geometry/material.h"
+#include "dim3/geometry/operators/physics.h"
 #include "dim3/geometry/structure/Mesh.h"
 #include "dim3/world/structure/Object.h"
 
@@ -129,21 +130,36 @@ public:
     return *this;
   }
 
-  /* Rotational kick from an angular impulse: w0 = tau * duration / inertia. */
+  /* Rotational kick from an angular impulse: w0 = I^-1 * (tau * duration),
+   * using the full triangulated inertia tensor (or the exact solid-sphere
+   * tensor), not a scalar isotropic approximation. */
   BodySpec& angularImpulse(std::array<iREAL, 3> tau, iREAL duration)
   {
     if (_obstacle)
     {
       throw std::logic_error("BodySpec::angularImpulse: body is an obstacle");
     }
-    const iREAL I = inertia();
-    if (!(I > 0.0))
+    const std::array<iREAL, 9> tensor = inertiaTensor();
+    iREAL inverse[9];
+    iREAL raw[9];
+    for (int k = 0; k < 9; ++k) raw[k] = tensor[k];
+    delta::geometry::operators::physics::computeInverseInertia(
+        raw, inverse, false);
+    if (!(inverse[0] > 0.0 || inverse[4] > 0.0 || inverse[8] > 0.0) &&
+        !(inverse[1] != 0.0 || inverse[2] != 0.0 || inverse[3] != 0.0 ||
+          inverse[5] != 0.0 || inverse[6] != 0.0 || inverse[7] != 0.0))
     {
       throw std::logic_error("BodySpec::angularImpulse: body has zero inertia");
     }
-    _omega = {{ tau[0] * duration / I,
-                tau[1] * duration / I,
-                tau[2] * duration / I }};
+    const iREAL scaled[3] = {tau[0] * duration, tau[1] * duration,
+                             tau[2] * duration};
+    /* Column-major 3x3 storage matches dynamics/properties. */
+    _omega = {{ inverse[0] * scaled[0] + inverse[3] * scaled[1] +
+                    inverse[6] * scaled[2],
+                inverse[1] * scaled[0] + inverse[4] * scaled[1] +
+                    inverse[7] * scaled[2],
+                inverse[2] * scaled[0] + inverse[5] * scaled[1] +
+                    inverse[8] * scaled[2] }};
     return *this;
   }
 
@@ -170,22 +186,31 @@ public:
     return mesh->computeMass(_material) * (_density / materialDensity());
   }
 
-  /* Scalar mean moment of inertia for angularImpulse(). Spheres use the
-   * exact solid-sphere 2/5 m r^2; meshes use the mean diagonal of the mesh
-   * tensor. The engine itself applies the full tensor stored on the Object. */
-  iREAL inertia() const
+  /* Full inertia tensor (column-major) from physics::computeInertia for
+   * meshes, scaled to this BodySpec's density; exact solid-sphere tensor for
+   * spheres. */
+  std::array<iREAL, 9> inertiaTensor() const
   {
     if (_shape == Sphere)
     {
-      return 0.4 * mass() * _radius * _radius;
+      const iREAL I = 0.4 * mass() * _radius * _radius;
+      return {{ I, 0.0, 0.0, 0.0, I, 0.0, 0.0, 0.0, I }};
     }
-
     std::unique_ptr<delta::geometry::mesh::Mesh> owned;
     delta::geometry::mesh::Mesh* mesh = meshForRead(owned);
     iREAL geomMass = 0.0, centre[3], tensor[9];
     mesh->computeInertia(_material, geomMass, centre, tensor);
     const iREAL ratio = _density / materialDensity();
-    return ((tensor[0] + tensor[4] + tensor[8]) * ratio) / 3.0;
+    std::array<iREAL, 9> out;
+    for (int k = 0; k < 9; ++k) out[k] = tensor[k] * ratio;
+    return out;
+  }
+
+  /* Scalar mean moment of inertia for callers that still ask for one. */
+  iREAL inertia() const
+  {
+    const std::array<iREAL, 9> t = inertiaTensor();
+    return (t[0] + t[4] + t[8]) / 3.0;
   }
 
   /* Convert to the type the engine consumes. Reads the mesh file here. */

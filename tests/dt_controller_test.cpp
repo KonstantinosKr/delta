@@ -189,7 +189,64 @@ int main()
     CHECK(std::fabs(controller.update(bodies, pairs, 1.0).dtNext - 1.331e-5) < 1e-12);
   }
 
+  // ---- 7. explicit contact-stability cap (dynamic and fixed mode) -------
+  {
+    std::vector<GridBody> bodies;
+    bodies.push_back(body(0.0, 0.0));
+    bodies.push_back(body(100.0, 0.0));
+    std::vector<std::pair<int, int> > pairs;
+
+    const iREAL kn = 1.0e5;
+    const iREAL mEff = 2.0;
+    const iREAL fraction = 0.1;
+    const iREAL bound = fraction * std::sqrt(mEff / kn);
+
+    /* Dynamic mode: growth is capped by the contact bound. */
+    DtState state;
+    state.dt = 1.0e-3;
+    state.dtMin = 1.0e-7;
+    state.dtMax = 1.0;          /* do not hide the cap behind dtMax */
+    state.dynamic = true;
+    state.contactStiffness = kn;
+    state.minEffectiveMass = mEff;
+    state.stabilityFraction = fraction;
+    DtController controller(state);
+    DtDecision decision = controller.update(bodies, pairs, 1.0);
+    CHECK(std::fabs(decision.dtNext - bound) < 1e-15);
+
+    /* Fixed mode: the same explicit cap still applies. */
+    state.dynamic = false;
+    DtController fixed(state);
+    decision = fixed.update(bodies, pairs, 1.0);
+    CHECK(std::fabs(decision.dtNext - bound) < 1e-15);
+
+    /* Zero / disabled stability inputs leave the controller unchanged. */
+    const iREAL variants[4][3] = {
+        {0.0, mEff, fraction},   /* no stiffness */
+        {kn, 0.0, fraction},     /* no mass */
+        {kn, mEff, 0.0},         /* disabled fraction */
+        {-1.0, -1.0, -1.0}};     /* invalid inputs */
+    for (int v = 0; v < 4; ++v) {
+      DtState off;
+      off.dt = 1.0e-5;
+      off.dtMin = 1.0e-7;
+      off.dtMax = 2.0e-5;
+      off.dynamic = true;
+      off.contactStiffness = variants[v][0];
+      off.minEffectiveMass = variants[v][1];
+      off.stabilityFraction = variants[v][2];
+      DtController dynamicOff(off);
+      decision = dynamicOff.update(bodies, pairs, 1.0);
+      CHECK(std::fabs(decision.dtNext - 1.1e-5) < 1e-12);
+
+      off.dynamic = false;
+      DtController fixedOff(off);
+      decision = fixedOff.update(bodies, pairs, 1.0);
+      CHECK(std::fabs(decision.dtNext - 1.0e-5) < 1e-15);
+    }
+  }
+
   std::printf("delta_dt_controller_test OK: gap bound, overlap guard, tunnel rule, "
-              "growth cap, separation, defaults, compounding\n");
+              "growth cap, separation, defaults, compounding, stability cap\n");
   return 0;
 }

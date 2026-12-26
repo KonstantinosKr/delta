@@ -8,6 +8,27 @@
 
 delta::world::structure::Object::Object()
 {
+  _component = "";
+  _globalParticleID = 0;
+  _localParticleID = 0;
+  _rad = 0.0;
+  _haloDiameter = 0.0;
+  _diameter = 0.0;
+  _mass = 0.0;
+  _epsilon = 0.0;
+  _wx = _wy = _wz = 0.0;
+  _mesh = nullptr;
+  _material = delta::geometry::material::MaterialType::WOOD;
+  _isObstacle = false;
+  _isFriction = true;
+  _isConvex = true;
+  for (int k = 0; k < 9; ++k) { _inertia[k] = 0.0; _inverse[k] = 0.0; }
+  _centre = {{0.0, 0.0, 0.0}};
+  _centreOfMass = {{0.0, 0.0, 0.0}};
+  _linearVelocity = {{0.0, 0.0, 0.0}};
+  _angularVelocity = {{0.0, 0.0, 0.0}};
+  _minBoundBox = {{0.0, 0.0, 0.0}};
+  _maxBoundBox = {{0.0, 0.0, 0.0}};
 }
 
 delta::world::structure::Object::Object(
@@ -54,6 +75,10 @@ delta::world::structure::Object::Object(
 
   _mesh	= nullptr;
   _mass	= 0;
+  for (int k = 0; k < 9; ++k) { _inertia[k] = 0.0; _inverse[k] = 0.0; }
+  _centreOfMass[0] = _centre[0];
+  _centreOfMass[1] = _centre[1];
+  _centreOfMass[2] = _centre[2];
 
   _wx = 0;
   _wy = 0;
@@ -191,6 +216,7 @@ delta::world::structure::Object::Object(
   _mass				= 0;
   _isConvex 		= isConvex;
   _mesh				= nullptr;
+  for (int k = 0; k < 9; ++k) { _inertia[k] = 0.0; _inverse[k] = 0.0; }
 
   _minBoundBox 	= {centre[0] - _rad, centre[1] - _rad, centre[2] - _rad};
   _maxBoundBox 	= {centre[0] + _rad, centre[1] + _rad, centre[2] + _rad};
@@ -217,6 +243,15 @@ void delta::world::structure::Object::setMesh(
 	  std::vector<iREAL> zCoordinates)
 {
   _mesh = new delta::geometry::mesh::Mesh(xCoordinates, yCoordinates, zCoordinates);
+  /* Same full-tensor wiring as the Mesh& overload: a vector-soup body is a
+   * normal mesh body, not an inertia-less placeholder. */
+  iREAL mass, centerOfMass[3], inertia[9], inverse[9];
+  _mesh->computeInertia(_material, mass, centerOfMass, inertia);
+  _mesh->computeInverseInertia(inertia, inverse, _isObstacle);
+  setMass(mass);
+  setInertia(inertia);
+  setInverse(inverse);
+  setCentreOfMass(centerOfMass);
 }
 
 delta::geometry::mesh::Mesh delta::world::structure::Object::getMesh()
@@ -349,6 +384,19 @@ iREAL delta::world::structure::Object::getMass()
 void delta::world::structure::Object::setMass(iREAL mass)
 {
   _mass = mass;
+  /* Analytic solid-sphere tensor: diag(2/5 m r^2). A mesh keeps the tensor
+   * integrated from its triangulated geometry by the mesh ctor/setMesh. */
+  if (_mesh == nullptr && _rad > 0.0)
+  {
+    const iREAL I = 0.4 * mass * _rad * _rad;
+    for (int k = 0; k < 9; ++k) { _inertia[k] = 0.0; _inverse[k] = 0.0; }
+    _inertia[0] = _inertia[4] = _inertia[8] = I;
+    if (!_isObstacle && I > 0.0)
+    {
+      const iREAL inv = 1.0 / I;
+      _inverse[0] = _inverse[4] = _inverse[8] = inv;
+    }
+  }
 }
 
 delta::geometry::material::MaterialType delta::world::structure::Object::getMaterial()
@@ -457,9 +505,14 @@ void delta::world::structure::Object::computeInertia(
 	iREAL center[3],
 	iREAL inertia[9])
 {
-  getMesh().computeInertia(material, mass, center, inertia);
+  if (_mesh == nullptr) { return; }
+  _mesh->computeInertia(material, mass, center, inertia);
   setInertia(inertia);
+  setCentreOfMass(center);
   setMass(mass);
+  iREAL inverse[9];
+  _mesh->computeInverseInertia(inertia, inverse, _isObstacle);
+  setInverse(inverse);
 }
 
 iREAL delta::world::structure::Object::computeMass(

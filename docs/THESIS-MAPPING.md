@@ -87,9 +87,9 @@ while the old GJK scaffolding was removed.
 | Thesis | Code | Reason / consequence |
 |---|---|---|
 | Peano spacetree + space-filling-curve linearisation (6.1/6.2), vertex-based particle association | AMReX `BoxArray` + `DistributionMapping` + `MultiFab`, cell-based association | AMReX is the substrate; a spacetree is emulated by a stack of `BoxArray` levels with `refine_factor = 3`. Consequences: cells, not vertices, are the bucket; the 28 vertex-to-vertex comparisons per cell of 6.4.2 become cell-pair stencils; lexicographic `MFIter` order replaces Peano order, so *traversal order* (and hence floating-point accumulation order) differs. |
-| Full inertia tensor from the triangulated geometry (5.1: "construct the inertia matrix … adding up a series of simplices") | Scalar `inertia = 0.4 · m · r²` (`inv_inertia` scalar) | The header fixes a scalar inertia ("solid sphere approximation"). Consequence: torque response is isotropic; a non-spherical body spins up too easily about its long axis. Documented in `Types.hpp` and here. |
+| Full inertia tensor from the triangulated geometry (5.1: "construct the inertia matrix … adding up a series of simplices") | `physics::computeInertia` full tensor on every delta mesh path (`Object`, `setMesh`, `BodySpec`, mBFCp, `ParticleRecord`), exact solid-sphere tensor for spheres; the thesis reference tree still uses scalar `0.4·m·r²` | Implemented in delta (pinned by `contact_law_baseline`); the reference experiment tree keeps the historical scalar approximation. |
 | Hertzian / spring-dashpot normal force with `ks`, `kd`, `ε = 0.001` (2.3.1) | Linear penalty `fn = kn · depth` clamped at 0, `kn = 1e5`, `kt = 2e5`, `mu = 0.5`; `SpringDashpot` variant uses `fn = kn·depth - gamma_n·v_n` | Coefficients are exposed in `Material`; the thesis' specific constants are not reproduced because the replication targets the *contact detection / broadphase* claims (chapters 5–7), not the constitutive law. Absolute penetration depths are therefore not comparable to the thesis. |
-| Contact-point de-duplication "closer than `min(h_A,min, h_B,min)`" and per-contact accumulation over the set `C_A` (2.3.1) | One contact per body pair (the deepest), accumulated pairwise | The narrowphase contract returns a single `ContactPoint` per pair; multi-point manifolds (needed for stable stacking of flat faces) are out of scope. |
+| Contact-point de-duplication "closer than `min(h_A,min, h_B,min)`" and per-contact accumulation over the set `C_A` (2.3.1) | Face-face contacts expand to up to 4 Sutherland-Hodgman manifold points with local anchors/feature identity; edge/vertex/sphere contacts stay single-point; persistent tangential history runs in the serial Engine | Manifold/per-contact accumulation is implemented in delta (`manifold.*`, `contact_cache.*`); the thesis reference tree still returns one contact per pair. Cross-triangle de-duplication is limited to manifold clipping. |
 | Halo radius `r = 1.1 · e` with `e = 0.001` (7.2, 2.3.1) | `halo = radius · (1 + 0.1)` (`halo_epsilon = 0.1`, `Types.hpp` / `GridParams`) | The fixed spec/header choose `ε = 0.1`. The `1.1 · r` *form* is faithful; the magnitude is 100× the thesis'. It only changes the conservative pre-check radius and `dt_local`, not the exact triangle distances. |
 | `dt_max = hmax / (2 · 1.1 · Vmax)` (7.1, where `hmax` is the *maximum* cell length) vs `dt_max = hmin / (2 · inc · Vmax)` (7.2, *minimum* cell length) | `dt_max = h_min / (2 · inc · v_max)` | The thesis contradicts itself between 7.1 and 7.2; the code (and `SPEC.md` §3) follows 7.2, which is the conservative reading and the one the 7.3 results are consistent with (regular grid pinned to its finest cell). |
 | Hybrid-on-batches (Algorithm 7), batch granularity | Hybrid-on-pairs only (Algorithm 6) | Batching is a vectorisation/SIMD concern (5.8); out of scope for a first correct replication. |
@@ -200,9 +200,9 @@ what chapters 5–7 measure.
 Reproduction commands (current tree):
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
-(cd build && ctest)
+cmake -S . -B builds/build_main -DCMAKE_BUILD_TYPE=Release
+cmake --build builds/build_main -j
+(cd builds/build_main && ctest)
 
 tools/bench/run_all.sh
 ```
@@ -220,7 +220,7 @@ tools/bench/run_all.sh
 * Appendix A.4 GJK simplex implementation (Algorithm 14) — the thesis' main
   iterative solver remains Algorithm 5; modern convex GJK/EPA is available as an
   optional `CollisionModel::Convex` path; the old `detection/gjk.cpp` scaffolding was removed.
-* Multi-contact manifolds, contact-point de-duplication, full inertia tensors.
+* Cross-triangle contact-point de-duplication beyond the 4-point manifold clipping.
 * Chapter 3's 1000-particle study, 10–40-triangle particle distribution and
   symmetry metrics (`IEx`, `IEmass`, `Mx`, `Mm`, `Varx`, `Varm`). Triangulated
   hopper/floor meshes themselves already exist in `mesh/hopper.cpp` and
@@ -256,8 +256,9 @@ the first implementation wave are done; the live open list is `docs/ROADMAP.md`.
 - **Grid/dt (AMReX)**: hierarchy constructed once, half-stencil/stats,
   `minCellEdge`, seed-once `DtController`, `dtMin=1e-4`, dt-source gated to
   adaptive/reluctant.
-- **Tests**: 15/15 serial ctest pass including new narrowphase, broadphase,
-  bvh, convex_narrowphase, convex_engine suites.
+- **Tests**: 35/35 serial ctest pass, including narrowphase, broadphase, bvh,
+  convex_narrowphase, convex_engine, contact_law_baseline, manifold_*,
+  persistent_*, calibration_*, integrated_scene and dt_controller suites.
 
 ### Open (P1/P2)
 
@@ -271,15 +272,13 @@ the first implementation wave are done; the live open list is `docs/ROADMAP.md`.
    `--dt-source grid` default where safe once verified.
 4. **Benchmark gate**: use `tools/bench/run_all.sh` to generate reproducible
    ms/step/contact/fallback tables, gate CI.
-5. **Manifolds / persistent contacts**: multi-point contact manifold clipping,
-   warm-start contact cache; one contact per pair remains.
-6. **Other thesis gaps**: full inertia tensor from mesh on all paths, offline
-   convex decomposition for concave STL seams, chapter 3 hopper study + symmetry
+5. **Other thesis gaps**: offline convex decomposition for concave STL seams,
+   AMReX persistent-contact/calibration parity, chapter 3 hopper study + symmetry
    metrics, manycore producer–consumer/GPU.
 
 ### Ordering
 
 Done: P0 correctness + docs, narrowphase semantics, physics, broadphase cache,
-convex/BVH integration. Next: measure on a benchmark machine → SIMD/batching →
-remaining serial bottlenecks / multi-rank AMReX → manifolds/persistent contacts →
-thesis studies and GPU.
+convex/BVH integration, contact-law methodology (manifolds, persistent contacts,
+calibration, full inertia). Next: measure on a benchmark machine → SIMD/batching →
+remaining serial bottlenecks / multi-rank AMReX → thesis studies and GPU.

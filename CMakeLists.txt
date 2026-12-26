@@ -54,9 +54,10 @@ file(GLOB_RECURSE DELTA2D_SOURCES CONFIGURE_DEPENDS
 file(GLOB_RECURSE DELTA3D_SOURCES CONFIGURE_DEPENDS
   "${PROJECT_SOURCE_DIR}/src/*.cpp")
 if(NOT DELTA_USE_AMREX)
-  # AMReX-only engine files stay out of the serial build; GridHierarchy.h/.cpp
-  # has no AMReX dependency and is the serial grid-mode broadphase.
-  list(FILTER DELTA3D_SOURCES EXCLUDE REGEX "/dim3/backends/amrex/(DemAmrexEngine|DtController)\\.cpp$")
+  # AMReX-only engine file stays out of the serial build; GridHierarchy.h/.cpp
+  # (serial grid-mode broadphase) and DtController.h/.cpp (pure arithmetic,
+  # also exercised by the serial dt_controller ctest) have no AMReX dependency.
+  list(FILTER DELTA3D_SOURCES EXCLUDE REGEX "/dim3/backends/amrex/DemAmrexEngine\\.cpp$")
 endif()
 list(REMOVE_ITEM DELTA3D_SOURCES ${DELTA2D_SOURCES})
 # The writer is VTK-dependent and is compiled into delta2d_io below; the
@@ -217,6 +218,56 @@ if(VTK_FOUND)
 endif()
 add_test(NAME regression COMMAND delta_regression_test)
 
+# Phase 0 contact-law baseline: pins the core spring/dashpot/friction law and
+# full triangulated inertia wiring across body creation paths.
+add_executable(delta_contact_law_baseline_test "${PROJECT_SOURCE_DIR}/tests/contact_law_baseline_test.cpp")
+target_link_libraries(delta_contact_law_baseline_test PRIVATE delta3d_core)
+add_test(NAME contact_law_baseline COMMAND delta_contact_law_baseline_test)
+
+# Phase 1 multi-point contact manifolds: cube-on-floor 4-point manifold, cube
+# stack settling, convex cube pair and face-normal continuity.
+add_executable(delta_manifold_test "${PROJECT_SOURCE_DIR}/tests/manifold_test.cpp")
+target_link_libraries(delta_manifold_test PRIVATE delta3d_core)
+add_test(NAME manifold_cube_floor COMMAND delta_manifold_test cube_floor)
+add_test(NAME manifold_cube_stack COMMAND delta_manifold_test cube_stack)
+add_test(NAME manifold_convex_cube_pair COMMAND delta_manifold_test convex_cube_pair)
+add_test(NAME manifold_normal_continuity COMMAND delta_manifold_test normal_continuity)
+add_test(NAME manifold_filtered_obstacle COMMAND delta_manifold_test filtered_obstacle)
+add_test(NAME manifold_convex_inward_winding COMMAND delta_manifold_test convex_inward_winding)
+add_test(NAME manifold_sphere_mesh_anchors COMMAND delta_manifold_test sphere_mesh_anchors)
+
+# Phase 2 persistent contacts and static friction: slope stick/slip, cache
+# pruning on rebuild/recontact, 1-vs-N determinism with history, legacy law.
+add_executable(delta_persistent_contact_test "${PROJECT_SOURCE_DIR}/tests/persistent_contact_test.cpp")
+target_link_libraries(delta_persistent_contact_test PRIVATE delta3d_core)
+add_test(NAME persistent_slope_stick_slip COMMAND delta_persistent_contact_test slope_stick_slip)
+add_test(NAME persistent_no_history_leak COMMAND delta_persistent_contact_test no_history_leak)
+add_test(NAME persistent_parallel_determinism COMMAND delta_persistent_contact_test parallel_determinism)
+add_test(NAME persistent_shared_global_ids COMMAND delta_persistent_contact_test shared_global_ids)
+add_test(NAME persistent_legacy_law COMMAND delta_persistent_contact_test legacy_law)
+
+# Phase 3 contact-law calibration: physical E/L and restitution mapping,
+# static/dynamic friction inclined plane, rolling-friction surrogate, and the
+# explicit dt <= fraction*sqrt(m_eff/k_n) stability bound.
+add_executable(delta_calibration_test "${PROJECT_SOURCE_DIR}/tests/calibration_test.cpp")
+target_link_libraries(delta_calibration_test PRIVATE delta3d_core)
+add_test(NAME calibration_restitution_drop COMMAND delta_calibration_test restitution_drop)
+add_test(NAME calibration_inclined_plane COMMAND delta_calibration_test inclined_plane)
+add_test(NAME calibration_angle_of_repose COMMAND delta_calibration_test angle_of_repose)
+add_test(NAME calibration_dt_stability COMMAND delta_calibration_test dt_stability)
+
+# Phase 5 integrated scene smoke test: calibrated ContactParams, persistent
+# friction history, convex support manifolds, stacked cubes on a floor and a
+# dropped sphere in one serial run; 1-vs-N thread determinism included.
+add_executable(delta_integrated_scene_test "${PROJECT_SOURCE_DIR}/tests/integrated_scene_test.cpp")
+target_link_libraries(delta_integrated_scene_test PRIVATE delta3d_core)
+add_test(NAME integrated_scene COMMAND delta_integrated_scene_test)
+
+# Chapter-7 step controller: pure arithmetic, no AMReX initialisation needed.
+add_executable(delta_dt_controller_test "${PROJECT_SOURCE_DIR}/tests/dt_controller_test.cpp")
+target_link_libraries(delta_dt_controller_test PRIVATE delta3d_core)
+add_test(NAME dt_controller COMMAND delta_dt_controller_test)
+
 # The native STL reader, checked against the meshes actually in input/dim3.
 add_executable(delta_stl_read_test "${PROJECT_SOURCE_DIR}/tests/stl_read_test.cpp")
 target_link_libraries(delta_stl_read_test PRIVATE delta3d_core)
@@ -297,12 +348,6 @@ if(DELTA_USE_AMREX)
 endif()
   add_test(NAME grid_modes COMMAND delta_grid_modes_test)
   set_tests_properties(grid_modes PROPERTIES ENVIRONMENT "AMREX_VERBOSE=0")
-
-  # Chapter-7 step controller: pure arithmetic, no AMReX initialisation needed,
-  # but the types live in the amrex backend.
-  add_executable(delta_dt_controller_test "${PROJECT_SOURCE_DIR}/tests/dt_controller_test.cpp")
-  target_link_libraries(delta_dt_controller_test PRIVATE delta3d_core)
-  add_test(NAME dt_controller COMMAND delta_dt_controller_test)
 endif()
 
 # The AMReX test reads amrex::ParallelDescriptor's communicator, so it needs an

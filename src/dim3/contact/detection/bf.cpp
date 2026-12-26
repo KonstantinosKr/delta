@@ -165,6 +165,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::bf(
 		             xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
 		             xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
 		             d[iB]);
+		cp.triangleA = iA / 3;
+		cp.triangleB = iB / 3;
 		nearestContactPoint[next++] = cp;
 	  }
     }

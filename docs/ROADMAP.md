@@ -26,14 +26,14 @@ Completed rows are removed; see `docs/ARCHITECTURE.md` for the detailed open lis
 
 | # | Goal | Notes |
 |---|---|---|
-| 11 | Multi-point contact manifolds | One contact per pair makes flat-face stacking unstable. |
 | 12 | Chapter 3 hopper study | Hopper meshes exist; 1000-particle / 10–40-triangle symmetry metrics (`IEx/IEmass/Mx/Mm/Varx/Varm`) do not. |
 | 13 | Cross-rank ghost exchange for the hierarchy | Other half of item 7. |
 | 14 | SIMD batching (thesis 5.8 / Algorithm 7) | Compiler `omp simd` only; explicit AVX2/AVX-512 batch path and benchmarks still open. |
 | 15 | GPU / partitioned contact (8.3) | Only after 7/13 give a correct parallel baseline. |
 
-Additional open items (persistent contacts, offline convex decomposition,
-dynamic-dt subcycling, threading/NUMA) are tracked in `docs/ARCHITECTURE.md`.
+Additional open items (offline convex decomposition, AMReX persistent-contact/
+calibration parity, dynamic-dt subcycling, threading/NUMA) are tracked in
+`docs/ARCHITECTURE.md`.
 
 ## Explicitly not planned
 

@@ -8,7 +8,11 @@ Delta is a discrete-element (DEM) rigid-body code with two solvers:
 
 Contacts are soft: bodies are detected with tolerance `epsilon`, and overlap
 depth drives a linear spring–dashpot normal law plus Coulomb-limited friction.
-The build currently passes **18/18 ctest** on the serial build
+Multi-point face manifolds, a persistent tangential-spring contact cache,
+physical calibration mappings (E/L normal stiffness, restitution/damping,
+static/dynamic/rolling friction) and the explicit stability cap form the final
+contact methodology described in §5 and §7. The build currently passes
+**35/35 ctest** on the serial build
 (`DELTA_USE_AMREX=OFF`, OpenMP enabled). Benchmarks are not published; see
 `docs/ROADMAP.md` for open work.
 
@@ -17,9 +21,9 @@ The build currently passes **18/18 ctest** on the serial build
 ## 1. Quick start
 
 ```sh
-cmake -S . -B builds/build -DCMAKE_BUILD_TYPE=Release
-cmake --build builds/build -j
-(cd builds/build && ctest --output-on-failure)
+cmake -S . -B builds/build_main -DCMAKE_BUILD_TYPE=Release
+cmake --build builds/build_main -j
+(cd builds/build_main && ctest --output-on-failure)
 
 # Serial 3D app (default: hopper.mbfcp if present, otherwise 10^3 sphere pile)
 ./builds/build_main/delta --help
@@ -48,7 +52,7 @@ emitter is built; without assimp the native STL reader handles meshes.
 ```
 src/core/                 shared types and IO plumbing
   algo.h                  iREAL, small math/macros (DOT, INVERT, ...)
-  ContactParams.h         global spring/dashpot/friction parameters
+  ContactParams.h         spring/dashpot/friction, calibration inputs and stability cap
   BodySpec.h              validated named body builder -> Object
   State.{h,cpp}           iteration counter, dt, comparison/collision stats
   Parallel.h              OpenMP/SIMD macros + fork/join grain thresholds
@@ -64,10 +68,12 @@ src/dim2/                 plane DEM solver
 
 src/dim3/
   contact/
-    contactpoint.{h,cpp}  contact representation and normal conventions
+    contactpoint.{h,cpp}  contact representation, manifold metadata, persistent state
+    contact_cache.{h,cpp} persistent per-pair contact history (serial Engine)
     filter.{h,cpp}        legacy contact filter helpers
-    forces/forces.*       spring/dashpot, friction, contact torque
+    forces/forces.*       calibrated spring/dashpot, persistent/static Coulomb friction, rolling resistance, contact torque
     detection/
+      manifold.{h,cpp}    post-narrowphase 4-point face manifold clipping + metadata
       sphere.*            sphere-sphere and sphere-barrier kernels
       bf.*                brute-force triangle-triangle distance (15 primitives)
       penalty.*           Algorithm 5 penalty triangle distance
@@ -104,7 +110,7 @@ src/dim3/
 
 apps/dem3d/               `delta` CLI (serial or amrex via Backend adapter)
 apps/dem2d/               `delta2d` CLI
-tests/                    15 ctest executables (see §11)
+tests/                    ctest suites (see §11)
 tests/thesis/             opt-in thesis reference implementation (not linked)
 tools/                    build_amrex.sh, bench/, report/
 input/dim3/               hopper.mbfcp and STL assets
@@ -283,7 +289,9 @@ remove or actually implement — do not rely on it for different behaviour.
 ### `contactpoint` and normals
 
 Fields: midpoint `x`, unit `normal`, `depth`, closest points `P` (on body A) and
-`Q` (on body B), `friction`, `epsilonTotal`, `master`, `slave`, `penetration`.
+`Q` (on body B), `friction`, `epsilonTotal`, `master`, `slave`, `penetration`,
+manifold metadata (`localAnchorA/B`, `featureType/IndexA/B`, `triangleA/B`,
+`manifoldId`, `manifoldCount`) and persistent state (`PersistentContactState`).
 
 **Convention**: the contact-point normal is oriented from body B toward body A
 (`(P−Q)/distance`, master-A convention). `addCollision()` stores the point once
@@ -294,6 +302,35 @@ impulses without double counting.
 At coincident points (`distance == 0`), `hardenNormal()` derives a normal from
 real triangle vertices/centroids (A winding, then B, oriented B→A), or centroid
 fallback for degenerate triangles.
+
+### Multi-point contact manifolds (`detection/manifold.*`)
+
+`Engine::evaluateCandidates()` expands every candidate's non-empty narrowphase
+points through `buildContactManifolds()` before the serial replay:
+- **mesh/mixed sources**: coplanar face clusters are grouped from the contact's
+triangle and adjacent face triangles; edge/vertex/sphere contacts stay
+single-point;
+- **convex support source**: GJK/EPA's support direction selects each body's
+support face (`extractSupportFeature`, outward normals oriented from signed
+volume so consistently inward-wound hulls work), and a face-face pair becomes a
+clipped polygon;
+- **clipping**: Sutherland-Hodgman clips the incident convex face polygon to the
+reference face in the plane perpendicular to the reference normal, then
+`reduceManifold2D` keeps at most four well-spread points (duplicates removed);
+- **reference face**: largest face area wins, ties break on the lower global
+body id (body A on an exact id tie), keeping feature identity and face normals
+continuous under small pose perturbations;
+- **metadata**: each point carries body-local anchors (`P−COM` rotated to the
+body frame), feature type/index (whole coplanar face identified by its smallest
+triangle index), shared `manifoldId`, and `manifoldCount`; clipped points share
+the face-plane signed gap depth (or the given convex EPA depth), while
+sphere/edge single contacts keep their existing depth;
+- **normalisation**: `normalForce()` divides per-point stiffness and damping by
+`manifoldCount` so an N-point flat manifold is not N times stiffer than one
+point; `updatePersistentContact()` divides `k_t` by the same count;
+- **filtered obstacles**: compacted BVH triangle lists are remapped back to
+original full-mesh triangle indices before manifold clustering, so feature
+identity matches unfiltered scans.
 
 ### Brute force (`bf`)
 
@@ -344,9 +381,10 @@ At first use, `Engine::prepareConvexCache()`:
 
 For candidate pairs:
 - **convex mesh–mesh**: `convexContact()` runs support-mapped GJK distance, then
-  EPA on overlap for penetration normal/depth; result is converted to one
-  `contactpoint` (midpoint, B→A normal, EPA depth if intersecting else zero inside
-  the epsilon margin).
+  EPA on overlap for penetration normal/depth; the seed `contactpoint` (midpoint,
+  B→A normal, EPA depth if intersecting else zero inside the epsilon margin) is
+  then expanded by `buildContactManifolds(ConvexSupport)` into a face-face
+  manifold of up to four support-plane points.
 - **non-convex/mixed mesh–mesh**: whole-body expanded AABB precheck, then
   `TriBvh` candidate triangle pairs (raw AABB overlap + triangles whose AABB
   expanded by `epsTotal` overlaps, bounded pair materialisation with `bf()`
@@ -357,6 +395,56 @@ For candidate pairs:
   count changes or `invalidateObstacleBvh()`), filtered triangle arrays preserve
   ascending full-scan order.
 - **sphere/sphere**: existing `sphere()` kernel.
+- **collision partner identity**: `CollisionPartner` stores both the partner's
+  global body ID and its local particle index, and `Engine::addCollision()`
+  matches existing entries on both, so distinct partners sharing a global ID
+  (default-ID bodies or decomposition pieces sharing their body ID) get
+  separate collision entries; missing endpoint entries are created per side.
+- **seam double-contact guard**: in `Engine::evaluateCandidates()`, a candidate
+  pair where both bodies are meshes with the same assigned nonzero global body
+  ID is skipped before narrowphase. Convex-decomposition pieces that belong to
+  one rigid body use the same global ID, so their internal seam cannot produce
+  self-contact or double-count a contact in any model (Convex, BruteForce,
+  hybrid, ...). Global ID 0 is the unassigned default and does not trigger the
+  guard, so distinct default-ID mesh bodies keep colliding normally.
+
+### Optional load-time convex decomposition (blocked)
+
+Concave STL bodies currently stay on the non-convex triangle-soup path: a whole
+mesh that `classifyConvexMesh()` rejects uses the per-body `TriBvh` candidate
+triangle pairs plus `bfSolver()`/EPA-free triangle contact policy, or the
+`BruteForce`/`Hybrid*` triangle kernels. No built-in decomposition runs.
+
+**Exact blocker in this environment:** no reliable convex-decomposition
+library or header is installed or vendored (VHACD/CoACD/HACD/Qhull/Bullet
+absent, no CMake package), so a decomposer cannot be linked without adding an
+unverified dependency. A heuristic approximator (voxel/plane splitting) would
+emit wrong hulls and change mass/inertia, so it is intentionally not shipped.
+Even with an external decomposer, the runtime cannot yet consume pieces as one
+rigid body: `ParticleRecord` is integrated independently per particle, there is
+no body-level pose/COM/aggregate-inertia coupling for pieces sharing a global
+ID, and broadphase contact storage/`ContactCache` keys use the global body ID
+for partner matching, which is ambiguous when several pieces of one body touch
+the same external body.
+
+**Contract for a future optional hook:** the hook belongs at load time on the
+path that turns a loaded `Mesh`/`readPartGeometry` result into `Object`s (and
+`BodySpec::mesh`), only when the mesh is classified concave under the convex
+collision model. A caller-supplied callback
+`bool decompose(const Mesh&, std::vector<ConvexPiece>&)` (each `ConvexPiece`
+is interleaved xyz vertices plus 3-index triangles forming a closed,
+consistently wound convex solid) must be optional, default-unset, and free of
+undeclared dependencies or geometric heuristics. Before pieces are accepted,
+the loader must validate that every piece passes `classifyConvexMesh()` with
+`convex && !degenerate`, that pieces cover the original surface without
+overlapping volumes, and that their volume-weighted mass and full inertia
+tensors sum to the original body's values within tolerance. Enabling the hook
+also requires a body assemblage that rigidly drives all pieces from one
+body pose/COM (single aggregate inverse inertia) and contact feature/cache keys
+that distinguish piece local indices as well as global IDs; the existing seam
+guard then suppresses intra-body contacts. If the hook is unset, returns false,
+or fails validation, the loader must fall back to the current non-convex
+triangle-soup/BVH path without emitting partial pieces.
 
 ---
 
@@ -447,7 +535,9 @@ filters cached pairs.
   `approachGap·h`; rest counts as approaching via `restEps`; coarsenings/refinements
   measure pass-to-pass level changes.
 
-`DtController` implements chapter-7 step control:
+`DtController` implements chapter-7 step control (always built and exercised by
+`dt_controller`; `DemAmrexEngine::seedDtController()` fills the optional
+contact-stability fields from `ContactParams` when `dynamicDt` is on):
 - `inc=1.1`, `dtMin=1e-4`, `dtMax` from explicit cap;
 - `stateOf` uses `GridBody::reach` (halo radius), closing `<0`, critical when
   extrapolated probe overlaps halos;
@@ -474,19 +564,104 @@ built with `AMReX_MPI=OFF`; `--collision-model` non-sphere is rejected for
 
 ## 7. Contact forces and integration
 
+### Final contact methodology
+
+Phases 0–5 compose into the contact path used by the serial Engine:
+
+1. **Phase 0 baseline / inertia** — `contact_law_baseline` pins the default
+   spring/dashpot/friction law, `contactpoint` conventions and full triangulated
+   inertia-tensor wiring on every body-creation path.
+2. **Phase 1 manifolds** — shared post-narrowphase `buildContactManifolds()`
+   (§5) turns flat face contacts into up to four points with local anchors,
+   feature identities and normal-load normalisation (`manifold_*` ctests).
+3. **Phase 2 persistent contacts** — `ContactCache` stores per-pair tangential
+   displacement and normal-force history across steps and drives a tangential
+   spring with Coulomb `mu_s` stick / `mu_d` slip; the legacy instantaneous
+   damping law remains selectable (`persistent_*` ctests).
+4. **Phase 3 calibration / stability** — physical E/L, restitution,
+   static/dynamic/rolling friction and the explicit dt cap map onto the same
+   linear law without changing legacy defaults when unset (`calibration_*`
+   ctests).
+5. **Phase 4 completeness** — seam double-contact guard for mesh pieces sharing
+   a nonzero global body ID; convex decomposition remains blocked and its
+   validation/assemblage contract is documented in §5.
+6. **Phase 5 validation** — consolidated ctest coverage: analytical restitution
+   (`calibration_restitution_drop`), friction/inclined plane
+   (`calibration_inclined_plane`), cube-stack settling (`manifold_cube_stack`),
+   manifold continuity (`manifold_normal_continuity`), 1-vs-N thread
+   determinism (`persistent_parallel_determinism`, `parallel`), cache pair
+   identity under shared global IDs (`persistent_shared_global_ids`), the
+   chapter-7 stability controller in dynamic/fixed/disabled modes
+   (`dt_controller`) and an integrated mixed-scene smoke test
+   (`integrated_scene`, combining calibrated params, persistent friction,
+   convex manifolds, a cube stack and a falling sphere with 1-vs-N
+   determinism). The AMReX backend keeps the legacy instantaneous friction law
+   and has no persistent cache.
+
 `ContactParams` (global process-wide store via `forces::setParams/params`, also
 configurable from scenario mBFCp with `--apply-scenario-contact`):
-- `spring`, `dashpot`, `friction`; defaults in `src/core/ContactParams.h`.
+- `spring`, `dashpot`, `friction`, `tangentialStiffness` (default 0 derives
+  `0.5·resolvedKn`), `frictionLaw` (`PersistentTangentialSpring` default,
+  `LegacyVelocityDamping` selectable for old-behavior regression).
+- Phase 3 calibration inputs (sentinels leave the legacy fields in charge):
+  - `youngModulus × characteristicSize` derives `k_n` (`normalStiffnessFromYoung`);
+  - `restitution` (linear 1-DOF `e = exp(-ζπ/sqrt(1-ζ²))` and inverse
+    `dampingRatioFromRestitution`) overrides `dashpot`;
+  - `staticFriction`/`dynamicFriction` split the Coulomb cone (`mu_s` sticks,
+    `mu_d` caps sliding; either falls back to `friction` when unset);
+  - `rollingFriction` (`μ_r`) adds a sphere rolling-resistance torque
+    `-μ_r·R·f_n·unit(ω_A − ω_B)` in the `isSphere` force path;
+  - `stabilityFraction` (default 0.2) enforces
+    `dt <= fraction·sqrt(m_eff/k_n)` via shared
+    `core::contactStabilityStep()` from `Engine::applyContactStabilityLimit()`
+    and the optional `DtState::contactStiffness`/`minEffectiveMass` fields
+    (populated in `DemAmrexEngine::seedDtController()` from
+    `ContactParams::resolvedNormalStiffness()`, `stabilityFraction` and half the
+    minimum free-particle mass as a lower bound on pair reduced mass).
+- mBFCp `SURFACE_MATERIALS` accepts optional `STATIC_FRICTION` / `MU_S`,
+  `DYNAMIC_FRICTION` / `MU_D`, `ROLLING_FRICTION` / `ROLLING`, and
+  `RESTITUTION` keys; `apps/dem3d` maps them (and `YOUNG` when `SPRING <= 0`
+  using the smallest body diameter) under `--apply-scenario-contact`.
 - `normalForce(depth, reducedMass, closingVelocity)`:
-  `fn = max(0, kn·depth + 2·dashpot·sqrt(kn·m_red)·v_n)`; `dashpot <= 0` gives
-  pure penalty spring. Normal is clamped non-negative so separating contacts do
-  not pull.
+  `fn = max(0, kn·depth + 2·ζ·sqrt(kn·m_red)·v_n)` with `kn`/`ζ` resolved from
+  the calibration fields; `dashpot <= 0` gives pure penalty spring. Normal is
+  clamped non-negative so separating contacts do not pull.
 - `reducedMass = 1/(1/mA + 1/mB)`, with `mass <= 0` treated as infinite mass
   (inverse mass 0) so sphere/mesh obstacles damp against the free body.
-- `friction()` uses relative contact-point velocity (`vi − vj`), removes normal
-  component, computes `-μ·fn·vt` and rescales to Coulomb cap `μ·fn`.
+- Persistent contact cache (`src/dim3/contact/contact_cache.*`):
+  - per-body-pair history keyed by canonical global ids `i<j`, canonical local
+    particle indices (disambiguating duplicate global IDs) plus the canonical
+    feature identity on each body (`type/index/triangle`), with a
+    separation threshold (scale + per-step surface motion) and normal-agreement
+    check; entries that do not survive the next detection pass are pruned so
+    history cannot leak across separation, recontact or rebuilds;
+  - per contact stores tangential displacement `xi` (two components in the
+    deterministic contact tangent frame `(t1,t2)`), normal-force history
+    (`normalForce`, `previousNormalForce`), a canonical endpoint sign so the
+    two active-collision copies share one physical state, and a `slipping` flag
+    for the calibrated `mu_s` -> `mu_d` transition;
+  - `updatePersistentContact()` integrates `xi` from tangential relative
+    surface velocity, caps stick at `mu_s·fn/k_t` (or `mu_d·fn/k_t` while
+    slipping) and records `fn`; the stick force is `-k_t·xi` (opposed on the
+    partner endpoint) capped at the active Coulomb limit;
+  - cache matching (`preparePair`) runs serially in deterministic candidate
+    order during the detection replay; history integration runs serially before
+    the parallel force pass and copies the updated state onto immutable contact
+    point copies, so the OpenMP force loop reads only its own data and 1-vs-N
+    threads remain bit-identical;
+  - direct `getContactsForces()` calls without cache state, and the selectable
+    `LegacyVelocityDamping` law, use the old instantaneous `-μ·fn·vt` damping.
 - Torque `arm × (fn + ft)` is accumulated for both force trajectories
   (`getContactsForces`, `getContactForce`).
+- **AMReX gap:** `DemAmrexEngine` reuses `getContactsForces()` on sphere contacts
+  but has no persistent per-pair cache/static-friction state (pairs span MPI
+  ranks/tiles and redistribute every step). It therefore evaluates the legacy
+  instantaneous Coulomb law via contact points with no persistent state; only
+  the serial Engine implements Phase 2 stick/slip. The AMReX/serial parity
+  test pins `ContactParams::frictionLaw = LegacyVelocityDamping` and
+  `stabilityFraction = 0` so the two backends are compared with matching
+  friction/dt semantics. `DemAmrexEngine` seeds the chapter-7 controller's
+  contact-stability cap from `ContactParams` when `dynamicDt` is enabled.
 
 Dynamics (`dynamics.cpp`):
 - Semi-implicit Euler: forces/contacts update linear velocity; gravity adds;
@@ -575,7 +750,7 @@ Tools:
 
 ---
 
-## 11. Tests (current serial ctest: 15)
+## 11. Tests (current serial ctest: 35)
 
 | ctest | source | covers |
 |---|---|---|
@@ -587,8 +762,27 @@ Tools:
 | `broadphase` | `tests/broadphase_test.cpp` | Verlet cache superset/reuse/rebuild/invalidation, obstacle pairing, counts |
 | `bvh` | `tests/bvh_test.cpp` | triangle AABB BVH, pair traversal, obstacle index vs brute force |
 | `convex_narrowphase` | `tests/convex_narrowphase_test.cpp` | convexity classification, GJK/EPA oracle, touching/degenerate, near-floor scaling, split-face witnesses |
-| `convex_engine` | `tests/convex_engine_test.cpp` | Engine Convex dispatch, cache refresh, TriBvh nonconvex, ObstacleBvh filtering/order, mixed pairs |
+| `convex_engine` | `tests/convex_engine_test.cpp` | Engine Convex dispatch, cache refresh, TriBvh nonconvex, ObstacleBvh filtering/order, mixed pairs, same-ID mesh-piece seam guard |
 | `regression` | `tests/regression_test.cpp` | latent mesh/bounds/scenario/force regressions |
+| `contact_law_baseline` | `tests/contact_law_baseline_test.cpp` | pinned spring/dashpot/friction law, contactpoint baseline, full inertia tensor wiring (Object ctor/setMesh/vector overload, BodySpec withMesh/mesh(STL)/sphere, mBFCp convex/sphere, ParticleRecord) |
+| `manifold_cube_floor` | `tests/manifold_test.cpp` | cube-on-floor 4-point Sutherland-Hodgman manifold, normal-force normalisation |
+| `manifold_cube_stack` | `tests/manifold_test.cpp` | two-cube stack settles on a floor without sinking/tipping |
+| `manifold_convex_cube_pair` | `tests/manifold_test.cpp` | convex GJK/EPA cube pair support-face manifold and total force |
+| `manifold_normal_continuity` | `tests/manifold_test.cpp` | face normal continuity and stable reference-face selection under pose perturbations |
+| `manifold_filtered_obstacle` | `tests/manifold_test.cpp` | BVH-filtered obstacle triangle-index remap and 4-point face manifold |
+| `manifold_convex_inward_winding` | `tests/manifold_test.cpp` | inward-wound convex support face orientation and unequal-cube manifold plane |
+| `manifold_sphere_mesh_anchors` | `tests/manifold_test.cpp` | sphere-vs-mesh BA P/Q roles and body-local anchor reconstruction |
+| `persistent_slope_stick_slip` | `tests/persistent_contact_test.cpp` | block on slope sticks below static mu and slides above |
+| `persistent_no_history_leak` | `tests/persistent_contact_test.cpp` | cache pruning across separation/broadphase rebuild and recontact |
+| `persistent_parallel_determinism` | `tests/persistent_contact_test.cpp` | 1-vs-N OpenMP bit-identical results with persistent history |
+| `persistent_shared_global_ids` | `tests/persistent_contact_test.cpp` | distinct local pairs sharing global ID 0 keep separate cache keys/entries |
+| `persistent_legacy_law` | `tests/persistent_contact_test.cpp` | selectable legacy velocity-damping law reproduces old Coulomb damping |
+| `calibration_restitution_drop` | `tests/calibration_test.cpp` | E/L→k_n, restitution↔damping mapping, calibrated drop ball rebound, scenario calibration keys |
+| `calibration_inclined_plane` | `tests/calibration_test.cpp` | calibrated mu_s/mu_d static stick vs disturbed dynamic slip and deceleration |
+| `calibration_angle_of_repose` | `tests/calibration_test.cpp` | deterministic rolling-friction surrogate: spin-down torque/simulation at mu_r vs 0 |
+| `calibration_dt_stability` | `tests/calibration_test.cpp` | shared stability helper and Engine dt <= fraction·sqrt(m_eff/k_n) cap |
+| `integrated_scene` | `tests/integrated_scene_test.cpp` | mixed calibrated/persistent/convex scene: floor + 2-cube stack + falling sphere, 4-point manifold/cache assertions and 1-vs-N thread determinism |
+| `dt_controller` | `tests/dt_controller_test.cpp` | chapter-7 step bounds, contact-stability cap in dynamic/fixed/disabled modes |
 | `stl_read` | `tests/stl_read_test.cpp` | native STL ASCII/binary parsing/truncation |
 | `hopper` | `tests/hopper_test.cpp` | mbfcp/hopper short run |
 | `hopper_fall` | `tests/hopper_fall_test.cpp` | spheres into meshed hopper + floor |
@@ -596,7 +790,7 @@ Tools:
 | `frame_staging` | `tests/frame_staging_test.cpp` | FrameStaging validation/ASCII round-trip |
 
 AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
-`dt_controller`, `dem_phase1_amrex` (MPI gated). Opt-in thesis reference:
+`dem_phase1_amrex` (MPI gated). Opt-in thesis reference:
 `thesis_grid`, `thesis_physics`.
 
 ---
@@ -611,7 +805,9 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
    dashpot pushes approaching bodies), convex uses EPA depth.
 4. **Determinism with OpenMP**: driver `evaluateCandidates` uses per-candidate
    slots then serial replay; broadphase uses deterministic cell ordering/counting
-   sort; `parallel_test` requires bit-identical 1 vs N threads. Nested kernel
+   sort; persistent-cache matching/history integration runs serially around the
+   parallel force pass; `parallel_test`, `persistent_parallel_determinism` and
+   `integrated_scene` require bit-identical 1 vs N threads. Nested kernel
    parallel regions are suppressed by `omp_set_max_active_levels(1)`.
 5. **Global ContactParams**: `params()` is process-wide; reset/change via
    `forces::setParams`. Scenario contact values are opt-in CLI.
@@ -630,13 +826,23 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
    count changes and relative-reference motion beyond `skin/2`; external flag
    or halo edits outside those checks require recreating the engine.
    Convex cache detects geometry hashes/pose changes but not all external
-   metadata changes.
+   metadata changes. Mesh pieces sharing a global body ID are never paired
+   against each other (seam guard); decomposition itself is documented as
+   blocked above.
 10. **TBB/ISPC removed**: OpenMP + scalar fallback are the only shared-memory
     paths; dead `.ispc` prototypes were deleted (git history keeps them).
-11. **Known approximations**: one contact per pair (no manifolds), triangle
-    contact zero-depth policy, scalar sphere inertia approximation remains on
-    some sphere paths. Dead legacy helpers (HumanInterface, OctTree, filter,
-    box/point/gjk/tune detection, blender, MultiBodyObject) were removed.
+11. **Known approximations**: contact manifolds clip flat face-face pairs to at
+    most four points (edge/vertex/sphere contacts remain single-point), mesh
+    triangle contacts keep the zero-depth acceptance policy (manifold points
+    derive depth from the clipped face-plane gap or convex EPA depth), and
+    sphere inertia uses the exact analytic solid-sphere tensor. Flat manifold
+    points share one face-plane depth (no normal-pressure redistribution), so
+    robust static-friction tests pin translation with a zero inverse inertia;
+    persistent history lives only in the serial Engine (the AMReX backend keeps
+    the legacy instantaneous friction law). Rolling resistance uses the contact
+    arm length as the sphere radius and the `isSphere` model flag. Dead legacy helpers
+    (HumanInterface, OctTree, filter, box/point/gjk/tune detection, blender,
+    MultiBodyObject) were removed.
 
 ---
 
@@ -655,9 +861,9 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
   mass/radius/spacing in `configuration.cpp`.
 - **New IO format**: `core/io/read.*` or `FrameStaging.*`; keep validation and
   failure throwing.
-- **Performance work**: profile first; see `docs/ROADMAP.md` (SIMD batching, manifolds,
-  persistent contacts, dynamic dt subcycling, GPU, AMReX multi-rank hierarchy).
-  Keep benchmarks off dev containers; run on a benchmark machine.
+- **Performance work**: profile first; see `docs/ROADMAP.md` (SIMD batching,
+  dynamic dt subcycling, GPU, AMReX multi-rank hierarchy). Keep benchmarks off
+  dev containers; run on a benchmark machine.
 
 See also `docs/SPEC.md` (contract), `docs/THESIS-MAPPING.md` (thesis coverage),
 `docs/HISTORY.md` (historical OpenMP baseline), `docs/ROADMAP.md` (open work).

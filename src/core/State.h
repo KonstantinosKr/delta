@@ -63,6 +63,7 @@ class delta::core::State {
 	int 		getCollisions();
 	void 	setNumberOfCollisions(int n);
 	iREAL 	getStepSize();
+	void 	setStepSize(iREAL dt);
 
 	void 	incNumberOfTriangleComparisons(int n);
 	void 	incNumberOfParticleComparisons(int n);

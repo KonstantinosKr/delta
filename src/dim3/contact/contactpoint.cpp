@@ -56,6 +56,22 @@ delta::contact::contactpoint::contactpoint(const contactpoint& copy) {
   master = copy.master;
   slave = copy.slave;
   penetration = copy.penetration;
+
+  localAnchorA[0] = copy.localAnchorA[0];
+  localAnchorA[1] = copy.localAnchorA[1];
+  localAnchorA[2] = copy.localAnchorA[2];
+  localAnchorB[0] = copy.localAnchorB[0];
+  localAnchorB[1] = copy.localAnchorB[1];
+  localAnchorB[2] = copy.localAnchorB[2];
+  featureTypeA = copy.featureTypeA;
+  featureTypeB = copy.featureTypeB;
+  featureIndexA = copy.featureIndexA;
+  featureIndexB = copy.featureIndexB;
+  triangleA = copy.triangleA;
+  triangleB = copy.triangleB;
+  manifoldId = copy.manifoldId;
+  manifoldCount = copy.manifoldCount;
+  persistent = copy.persistent;
 }
 
 #if defined(OMPProcess) || defined(OMPTriangle)
@@ -89,6 +105,13 @@ delta::contact::contactpoint::contactpoint(
   Q[0] = xQB;
   Q[1] = yQB;
   Q[2] = zQB;
+
+  localAnchorA[0] = xPA;
+  localAnchorA[1] = yPA;
+  localAnchorA[2] = zPA;
+  localAnchorB[0] = xQB;
+  localAnchorB[1] = yQB;
+  localAnchorB[2] = zQB;
 
   epsilonTotal = epsilonA+epsilonB;
 
@@ -173,6 +196,13 @@ delta::contact::contactpoint::contactpoint(
   Q[0] = xQB;
   Q[1] = yQB;
   Q[2] = zQB;
+
+  localAnchorA[0] = xPA;
+  localAnchorA[1] = yPA;
+  localAnchorA[2] = zPA;
+  localAnchorB[0] = xQB;
+  localAnchorB[1] = yQB;
+  localAnchorB[2] = zQB;
 
   epsilonTotal = epsilonA+epsilonB;
 

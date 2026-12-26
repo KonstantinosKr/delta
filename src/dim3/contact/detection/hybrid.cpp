@@ -399,6 +399,8 @@ std::vector<contactpoint> hybridImpl(
                      xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
                      xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
                      d[j]);
+        cp.triangleA = iA / 3;
+        cp.triangleB = iB / 3;
 
         nearestContactPoint[next++] = cp;
       }
@@ -590,6 +592,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridTrian
                      xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
                      xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
                      d[iB]);
+        nearestContactPoint.triangleA = iA / 3;
+        nearestContactPoint.triangleB = iB / 3;
         #ifdef OMPTriangle
           #pragma omp critical
         #endif
@@ -734,6 +738,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridWithP
                      xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
                      xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
                      d[iB]);
+        cp.triangleA = iA / 3;
+        cp.triangleB = iB / 3;
 
         nearestContactPoint[next++] = cp;
       }
@@ -876,6 +882,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::hybridBatch
                      xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
                      xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
                      d[iB]);
+        nearestContactPoint.triangleA = iA / 3;
+        nearestContactPoint.triangleB = iB / 3;
         #ifdef OMPTriangle
           #pragma omp critical
         #endif

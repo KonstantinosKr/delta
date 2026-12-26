@@ -40,8 +40,10 @@
 #include <AMReX_ParallelDescriptor.H>
 
 #include "dim3/backends/serial/Engine.h"
+#include "core/ContactParams.h"
 #include "core/data/Meta.h"
 #include "dim3/backends/amrex/DemAmrexEngine.h"
+#include "dim3/contact/forces/forces.h"
 
 #include <mpi.h>
 #include "dim3/geometry/material.h"
@@ -369,6 +371,16 @@ int main(int argc, char** argv)
 {
   amrex::Initialize(argc, argv);
   {
+    /* This suite compares serial Engine against the AMReX backend. The
+     * backend intentionally keeps the legacy instantaneous friction law and
+     * has no contact-stability dt cap, so pin the shared serial reference to
+     * the same semantics while comparing. */
+    const delta::core::ContactParams savedParams = delta::contact::forces::params();
+    delta::core::ContactParams parityParams = savedParams;
+    parityParams.frictionLaw = delta::core::ContactLaw::LegacyVelocityDamping;
+    parityParams.stabilityFraction = 0.0;
+    delta::contact::forces::setParams(parityParams);
+
     const iREAL radius = 0.02;
     const iREAL epsilon = 0.01;
     const iREAL dt = 1.0e-4;
@@ -711,6 +723,7 @@ int main(int argc, char** argv)
     }
 
     say("OK dem_phase1_amrex_test: all checks passed\n");
+    delta::contact::forces::setParams(savedParams);
   }
   amrex::Finalize();
   return 0;

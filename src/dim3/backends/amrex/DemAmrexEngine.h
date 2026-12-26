@@ -26,6 +26,7 @@
 #define DELTA_CORE_PARALLEL_DEM_AMREX_ENGINE_H_
 
 #include <array>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -233,6 +234,8 @@ private:
   long long _expectedParticles = 0;
   iREAL     _reach = 0.0;
   iREAL     _minReach = 0.0;
+  /* Minimum free-particle mass; half of it bounds any pair reduced mass. */
+  iREAL     _minFreeMass = 0.0;
   iREAL     _dxMin = 0.0;
   iREAL     _maxHalo = 0.0;
   iREAL     _maxForce = 0.0;

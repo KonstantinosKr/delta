@@ -328,21 +328,42 @@ delta::core::io::Scenario delta::core::io::readmbfcp(
         */
         if (line.find("SURFACE_MATERIALS:") != std::string::npos) {
             surfaceMaterials = static_cast<int>(numberAfterColon(line));
-            getline(file, line); //SURF1
-            getline(file, line); //SURF2
-            getline(file, line); //MODEL
-            getline(file, line);
-            scenario.surface.friction = numberAfterColon(line);
-            getline(file, line);
-            scenario.surface.cohesion = numberAfterColon(line);
-            getline(file, line);
-            scenario.surface.spring = numberAfterColon(line);
-            getline(file, line);
-            scenario.surface.dashpot = numberAfterColon(line);
+            /* Read key/value lines up to the blank separator, so scenarios may
+             * carry the optional calibration keys (STATIC_FRICTION /
+             * DYNAMIC_FRICTION / ROLLING_FRICTION / RESTITUTION) without
+             * breaking the fixed historical layout. */
+            bool sawBulkHeader = false;
+            while (getline(file, line))
+            {
+                if (line.empty()) {break;}
+                if (line.find("BULK_MATERIALS:") != std::string::npos)
+                {
+                    sawBulkHeader = true;
+                    break;
+                }
+                if (startsWith(line, "FRICTION:"))
+                    scenario.surface.friction = numberAfterColon(line);
+                else if (startsWith(line, "COHESION:"))
+                    scenario.surface.cohesion = numberAfterColon(line);
+                else if (startsWith(line, "SPRING:"))
+                    scenario.surface.spring = numberAfterColon(line);
+                else if (startsWith(line, "DASHPOT:"))
+                    scenario.surface.dashpot = numberAfterColon(line);
+                else if (startsWith(line, "STATIC_FRICTION:") ||
+                         startsWith(line, "MU_S:"))
+                    scenario.surface.staticFriction = numberAfterColon(line);
+                else if (startsWith(line, "DYNAMIC_FRICTION:") ||
+                         startsWith(line, "MU_D:"))
+                    scenario.surface.dynamicFriction = numberAfterColon(line);
+                else if (startsWith(line, "ROLLING_FRICTION:") ||
+                         startsWith(line, "ROLLING:"))
+                    scenario.surface.rollingFriction = numberAfterColon(line);
+                else if (startsWith(line, "RESTITUTION:"))
+                    scenario.surface.restitution = numberAfterColon(line);
+            }
             //////////////////////////////////////////
 
-            getline(file, line); //blank
-            getline(file, line); //BULK_MATERIALS:
+            if (!sawBulkHeader) {getline(file, line);} //BULK_MATERIALS:
             getline(file, line);
             scenario.bulk.label = valueAfterColon(line);
             getline(file, line);

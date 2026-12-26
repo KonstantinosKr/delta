@@ -290,10 +290,51 @@ int main(int argc, const char *argv[]) {
 				params.dashpot = scenario.surface.dashpot;
 			}
 			if(scenario.surface.friction > 0.0) {params.friction = scenario.surface.friction;}
+			/* Phase 3 optional calibrated inputs. A scenario without them is
+			 * byte-for-byte the old behavior; Young's modulus derives k_n only
+			 * when SPRING is absent (<= 0) and a body size is available. */
+			if(scenario.surface.staticFriction >= 0.0)
+			{
+				params.staticFriction = scenario.surface.staticFriction;
+			}
+			if(scenario.surface.dynamicFriction >= 0.0)
+			{
+				params.dynamicFriction = scenario.surface.dynamicFriction;
+			}
+			if(scenario.surface.rollingFriction > 0.0)
+			{
+				params.rollingFriction = scenario.surface.rollingFriction;
+			}
+			if(scenario.surface.restitution >= 0.0)
+			{
+				params.restitution = scenario.surface.restitution;
+			}
+			if(!(scenario.surface.spring > 0.0) && scenario.bulk.young > 0.0)
+			{
+				iREAL characterSize = 0.0;
+				for(std::size_t i=0; i<particles.size(); ++i)
+				{
+					const iREAL d = particles[i].getDiameter();
+					if(d > 0.0 && (characterSize <= 0.0 || d < characterSize))
+					{
+						characterSize = d;
+					}
+				}
+				if(characterSize > 0.0)
+				{
+					params.youngModulus = scenario.bulk.young;
+					params.characteristicSize = characterSize;
+				}
+			}
 			delta::contact::forces::setParams(params);
 			std::cout << "contact: using scenario values -> spring=" << params.spring
 					  << " dashpot=" << params.dashpot
-					  << " friction=" << params.friction << std::endl;
+					  << " friction=" << params.friction
+					  << " resolvedKn=" << params.resolvedNormalStiffness()
+					  << " resolvedRatio=" << params.resolvedDampingRatio()
+					  << " muS=" << params.resolvedStaticFriction()
+					  << " muD=" << params.resolvedDynamicFriction()
+					  << " rolling=" << params.rollingFriction << std::endl;
 		}
 	}
 	else if(diagonalScenario)

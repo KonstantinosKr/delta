@@ -46,6 +46,12 @@ struct DtState
   iREAL inc     = 1.1;    /* constant growth factor (Algorithm 12) */
   iREAL safety  = 0.9;
   bool  dynamic = true;
+  /* Optional explicit contact-stability cap dt <= fraction*sqrt(m_eff/kn).
+   * Zero (the default) leaves the controller's historical behavior unchanged;
+   * callers with a calibrated contact law set both physical values. */
+  iREAL contactStiffness   = 0.0;
+  iREAL minEffectiveMass   = 0.0;
+  iREAL stabilityFraction  = 0.2;
 };
 
 struct DtDecision

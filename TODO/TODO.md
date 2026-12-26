@@ -1,6 +1,6 @@
 # TODO
 
-Status: **15/15 ctest pass** on the serial build (`DELTA_USE_AMREX=OFF`, OpenMP
+Status: **35/35 ctest pass** on the serial build (`DELTA_USE_AMREX=OFF`, OpenMP
 on). Benchmarks were not run in this dev container; speedup is unmeasured.
 
 ## Implemented (kept for reference, not active work)
@@ -20,21 +20,41 @@ on). Benchmarks were not run in this dev container; speedup is unmeasured.
   `tests/convex_narrowphase_test.cpp`, `tests/convex_engine_test.cpp`, and
   baseline test fixes (`dem_phase0`, `dem2d_viz`, `regression`).
 - TBB and dead ISPC prototype code/text removed.
+- Contact-law baseline and full triangulated inertia-tensor wiring on every
+  body path (`contact_law_baseline`).
+- Multi-point contact manifolds (face/SAT clipping to 4 points, convex
+  support-face and mesh face clusters, local anchors/feature identity,
+  normal-force normalisation; `manifold_*` ctests).
+- Persistent per-pair contact cache with tangential spring and static/dynamic
+  Coulomb stick/slip in the serial Engine, plus selectable legacy velocity
+  damping (`persistent_*` ctests).
+- Contact-law calibration (E/L→k_n, restitution↔damping, static/dynamic/rolling
+  friction) and shared explicit `dt <= fraction·sqrt(m_eff/k_n)` cap in the
+  serial Engine and chapter-7 `DtController` (`calibration_*` ctests).
+- Seam double-contact guard for convex/mesh pieces sharing a nonzero global
+  body ID (`convex_engine`).
+- Phase 5 validation consolidation: new `integrated_scene` mixed-scene smoke
+  test (calibrated params, persistent friction, convex manifolds, cube stack,
+  falling sphere, 1-vs-N determinism), cache pair identity under shared global
+  IDs (`persistent_shared_global_ids`) and chapter-7 stability-cap coverage
+  (`dt_controller`, also built/run in the serial suite).
 
 ## Open
 
 ### Correctness / thesis completeness
-- [ ] Multi-point contact manifolds (face/SAT clipping) for flat-face stacking;
-      current models emit one contact per pair.
-- [ ] Persistent contact cache / warm start across steps.
-- [ ] Offline convex decomposition for concave STL; keep triangle-soup/BVH path
-      for non-convex assets and guard seam double contacts.
-- [ ] Full inertia tensor from triangulated geometry (current BodySpec/scalar
-      approximation remains on some paths).
+- [ ] Offline convex decomposition for concave STL — blocked in this
+      environment: no reliable decomposition library/vendored dependency, and
+      pieces sharing a body ID are not yet rigidly coupled in the solver.
+      Keep the triangle-soup/BVH path for non-convex assets; exact blocker and
+      validation/assemblage contract are documented in
+      `docs/ARCHITECTURE.md` §5 ("Optional load-time convex decomposition").
 - [ ] Chapter 3 hopper study: 1000 particles, 10–40 triangles, symmetry metrics
       `IEx/IEmass/Mx/Mm/Varx/Varm`.
 - [ ] AMReX multi-rank adaptive/reluctant ghost exchange and cross-rank
       hierarchy pairs.
+- [ ] AMReX parity for the persistent contact cache/static friction (serial
+      Engine only; AMReX parity tests pin the legacy law) — the DtController
+      stability cap is seeded from ContactParams when dynamicDt is enabled.
 
 ### Performance (single machine)
 - [ ] Offline/scheduled SIMD batching for Algorithm 7 hybrid/penalty lanes

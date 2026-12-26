@@ -28,6 +28,7 @@
 #include "core/Parallel.h"
 #include "dim3/contact/detection/convexity.h"
 #include "dim3/contact/detection/hardennormal.h"
+#include "dim3/contact/detection/manifold.h"
 #include "dim3/contact/detection/penalty_boundary_aware.h"
 #include "dim3/backends/amrex/GridHierarchy.h"
 
@@ -352,6 +353,11 @@ inline delta::contact::detection::BvhAabb expandedTriangleAabb(
   return box;
 }
 
+void remapFilteredTriangleIndices(
+  std::vector<delta::contact::contactpoint>& contacts,
+  const std::vector<int>& mapA,
+  const std::vector<int>& mapB);
+
 /* Sphere against a mesh, optionally restricted to the obstacle triangles whose
  * AABB overlaps the sphere's expanded AABB. The filtered arrays are passed to
  * the existing sphereWithBarrierAB/BA kernels in ascending triangle order, so
@@ -372,6 +378,7 @@ std::vector<delta::contact::contactpoint> sphereMeshContacts(
   const iREAL* mz = mesh._zCoordinates.data();
   int count = numTriangles;
   std::vector<iREAL> fx, fy, fz;
+  std::vector<int> filteredToOriginal;
 
   if (obstacleBvh != nullptr && meshId >= 0 && !obstacleBvh->empty())
   {
@@ -399,6 +406,7 @@ std::vector<delta::contact::contactpoint> sphereMeshContacts(
     std::sort(local.begin(), local.end());
     local.erase(std::unique(local.begin(), local.end()), local.end());
 
+    filteredToOriginal = local;
     fx.reserve(3 * local.size());
     fy.reserve(3 * local.size());
     fz.reserve(3 * local.size());
@@ -418,29 +426,79 @@ std::vector<delta::contact::contactpoint> sphereMeshContacts(
     count = (int)local.size();
   }
 
+  std::vector<delta::contact::contactpoint> result;
   if (sphereIsA)
   {
-    return delta::contact::detection::sphereWithBarrierAB(
+    result = delta::contact::detection::sphereWithBarrierAB(
       sphere._centre[0], sphere._centre[1], sphere._centre[2],
       sphere.getDiameter(), sphere.getEpsilon(),
       sphere.getIsFriction(), sphere.getGlobalParticleID(),
       mx, my, mz, count,
       mesh.getEpsilon(), mesh.getIsFriction(), mesh.getGlobalParticleID());
+    if (!filteredToOriginal.empty())
+    {
+      const std::vector<int> emptyMap;
+      remapFilteredTriangleIndices(result, emptyMap, filteredToOriginal);
+    }
   }
-  return delta::contact::detection::sphereWithBarrierBA(
-    sphere._centre[0], sphere._centre[1], sphere._centre[2],
-    sphere.getDiameter(), sphere.getEpsilon(),
-    sphere.getIsFriction(), sphere.getGlobalParticleID(),
-    mx, my, mz, count,
-    mesh.getEpsilon(), mesh.getIsFriction(), mesh.getGlobalParticleID());
+  else
+  {
+    result = delta::contact::detection::sphereWithBarrierBA(
+      sphere._centre[0], sphere._centre[1], sphere._centre[2],
+      sphere.getDiameter(), sphere.getEpsilon(),
+      sphere.getIsFriction(), sphere.getGlobalParticleID(),
+      mx, my, mz, count,
+      mesh.getEpsilon(), mesh.getIsFriction(), mesh.getGlobalParticleID());
+    if (!filteredToOriginal.empty())
+    {
+      const std::vector<int> emptyMap;
+      remapFilteredTriangleIndices(result, filteredToOriginal, emptyMap);
+    }
+  }
+  return result;
+}
+
+/* Rewrite triangle-derived contact metadata from compacted filtered-kernel
+ * indices back to the original full-mesh triangle indices. Only triangleA/B
+ * and a Face featureIndex that mirrors the triangle index are remapped;
+ * vertex/edge feature indexes are local to the triangle and stay unchanged. */
+void remapFilteredTriangleIndices(
+  std::vector<delta::contact::contactpoint>& contacts,
+  const std::vector<int>& mapA,
+  const std::vector<int>& mapB)
+{
+  for (std::size_t i = 0; i < contacts.size(); ++i)
+  {
+    delta::contact::contactpoint& cp = contacts[i];
+    if (!mapA.empty() && cp.triangleA >= 0 &&
+        cp.triangleA < (int)mapA.size())
+    {
+      const int local = cp.triangleA;
+      if (cp.featureTypeA == delta::contact::ContactFeatureFace &&
+          cp.featureIndexA == local)
+        cp.featureIndexA = mapA[local];
+      cp.triangleA = mapA[local];
+    }
+    if (!mapB.empty() && cp.triangleB >= 0 &&
+        cp.triangleB < (int)mapB.size())
+    {
+      const int local = cp.triangleB;
+      if (cp.featureTypeB == delta::contact::ContactFeatureFace &&
+          cp.featureIndexB == local)
+        cp.featureIndexB = mapB[local];
+      cp.triangleB = mapB[local];
+    }
+  }
 }
 
 /* Filter an obstacle mesh's triangles to those whose AABB overlaps the other
  * body's mesh AABB expanded by the contact margin. Keeps ascending local
- * triangle order, matching sphereMeshContacts and the full-scan kernel order. */
+ * triangle order, matching sphereMeshContacts and the full-scan kernel order.
+ * `original` maps each compacted local triangle index back to the full mesh. */
 struct FilteredTriangles
 {
   std::vector<iREAL> x, y, z;
+  std::vector<int> original;
   int count = 0;
 };
 
@@ -452,12 +510,15 @@ void filterObstacleTriangles(
   iREAL epsTotal,
   FilteredTriangles& out)
 {
-  out.x.clear(); out.y.clear(); out.z.clear(); out.count = 0;
+  out.x.clear(); out.y.clear(); out.z.clear(); out.original.clear();
+  out.count = 0;
   const int numTriangles = obstacle.getNumberOfTriangles();
   if (meshId < 0 || numTriangles <= 0 || bvh.empty()) {
     out.x = obstacle._xCoordinates;
     out.y = obstacle._yCoordinates;
     out.z = obstacle._zCoordinates;
+    out.original.resize(numTriangles);
+    for (int t = 0; t < numTriangles; ++t) out.original[t] = t;
     out.count = numTriangles;
     return;
   }
@@ -477,6 +538,7 @@ void filterObstacleTriangles(
   if (local.empty()) {return;}
   std::sort(local.begin(), local.end());
   local.erase(std::unique(local.begin(), local.end()), local.end());
+  out.original = local;
   out.x.reserve(3 * local.size());
   out.y.reserve(3 * local.size());
   out.z.reserve(3 * local.size());
@@ -506,6 +568,7 @@ void filterObstacleTriangles(
   _obstacleBvhObstacleCount = 0;
   _obstacleBvhTriangleCount = 0;
   _obstacleMetaHash = 0;
+  _configuredDt = 0.0;
 }
 
 delta::core::Engine::Engine(
@@ -529,6 +592,7 @@ delta::core::Engine::Engine(
   _obstacleBvhObstacleCount = 0;
   _obstacleBvhTriangleCount = 0;
   _obstacleMetaHash = 0;
+  _configuredDt = meta.dt;
   _boundary			= world.getBoundary();
   _data				= delta::core::data::Structure(world.getObjects());
   _state			= delta::core::State(_data, meta);
@@ -555,6 +619,7 @@ delta::core::Engine::Engine(
   _obstacleBvhObstacleCount = 0;
   _obstacleBvhTriangleCount = 0;
   _obstacleMetaHash = 0;
+  _configuredDt     = meta.dt;
   _boundary         = boundary;
 
   if(meta.maxPrescribedRefinement > 0.0) {
@@ -584,6 +649,9 @@ delta::core::Engine::gridHierarchy() const
 
 void delta::core::Engine::iterate()
 {
+  /* Start from the configured step; deriveForces() applies the contact-law
+   * stability cap for the active pairs before integrating. */
+  if(_configuredDt > 0.0) {_state.setStepSize(_configuredDt);}
   delta::core::Engine::plot("../output/");
   double t0 = nowSeconds();
   if(_resolveContacts)
@@ -607,10 +675,11 @@ void delta::core::Engine::iterate()
 
 namespace {
 delta::core::data::Meta::CollisionPartner makePartnerSnapshot(
-    delta::core::data::ParticleRecord& p)
+    delta::core::data::ParticleRecord& p, int localIndex)
 {
   delta::core::data::Meta::CollisionPartner c;
   c.globalParticleID = p.getGlobalParticleID();
+  c.localParticleIndex = localIndex;
   c.mass = p.getMass();
   c.centreOfMass = p._centreOfMass;
   c.refCentreOfMass = p._refCentreOfMass;
@@ -649,13 +718,15 @@ void delta::core::Engine::addCollision(
          _collisionsOfNextTraversal[localA].begin();
        p != _collisionsOfNextTraversal[localA].end(); p++)
   {
-    if (p->_partner.globalParticleID == idB) { dataSetA = &(*p); }
+    if (p->_partner.globalParticleID == idB &&
+        p->_partner.localParticleIndex == localB) { dataSetA = &(*p); }
   }
   for (std::vector<delta::core::data::Meta::Collisions>::iterator p =
          _collisionsOfNextTraversal[localB].begin();
        p != _collisionsOfNextTraversal[localB].end(); p++)
   {
-    if (p->_partner.globalParticleID == idA) { dataSetB = &(*p); }
+    if (p->_partner.globalParticleID == idA &&
+        p->_partner.localParticleIndex == localA) { dataSetB = &(*p); }
   }
 
   if((dataSetA!=nullptr && dataSetB!=nullptr)) {
@@ -664,26 +735,26 @@ void delta::core::Engine::addCollision(
   }
   //END
 
-  //START if dataset A and B is empty
-  if(dataSetA==nullptr)
+  /* Create each missing endpoint entry independently. Matching by both global
+   * ID and local index means partners with duplicate global IDs stay distinct;
+   * handling the two sides separately avoids a null pointer when one side was
+   * already staged earlier in the candidate replay. */
+  const bool needA = (dataSetA == nullptr);
+  const bool needB = (dataSetB == nullptr);
+  if(needA)
   {
-	//START push_back collisions object into corresponding both A and B particle index collision list
-	//The point list is filled once, by the two inserts below; seeding it with a
-	//copy here would double the force on A and cancel it on B.
 	delta::core::data::Meta::Collisions collisionA;
-	collisionA._partner = makePartnerSnapshot(particleB);
+	collisionA._partner = makePartnerSnapshot(particleB, localB);
 	_collisionsOfNextTraversal[localA].push_back(collisionA);
-	delta::core::data::Meta::Collisions collisionB;
-	collisionB._partner = makePartnerSnapshot(particleA);
-	_collisionsOfNextTraversal[localB].push_back(collisionB);
-	//END push_back
-
-	//START reference of vector to data A and B ready to used
-	dataSetA = &(_collisionsOfNextTraversal[localA].back());
-	dataSetB = &(_collisionsOfNextTraversal[localB].back());
-	//END
   }
-  //END
+  if(needB)
+  {
+	delta::core::data::Meta::Collisions collisionB;
+	collisionB._partner = makePartnerSnapshot(particleA, localA);
+	_collisionsOfNextTraversal[localB].push_back(collisionB);
+  }
+  if(needA) {dataSetA = &(_collisionsOfNextTraversal[localA].back());}
+  if(needB) {dataSetB = &(_collisionsOfNextTraversal[localB].back());}
 
   /*
    * Problem here was:
@@ -694,6 +765,11 @@ void delta::core::Engine::addCollision(
    * D. we don't care about normal of obstacle.
    */
 
+  /* Serial replay is already the only place new contacts are merged, so the
+   * persistent history is matched here in deterministic candidate order. */
+  _contactCache.preparePair(localA, localB, particleA, particleB,
+                            newContactPoints, _state.getStepSize());
+
   dataSetA->_contactPoints.insert(dataSetA->_contactPoints.end(), newContactPoints.begin(), newContactPoints.end());
 
   for (std::vector<delta::contact::contactpoint>::iterator p = newContactPoints.begin(); p != newContactPoints.end(); p++)
@@ -702,6 +778,7 @@ void delta::core::Engine::addCollision(
 	p->normal[0] = -1.0 * p->normal[0];
 	p->normal[1] = -1.0 * p->normal[1];
 	p->normal[2] = -1.0 * p->normal[2];
+	p->persistent.canonicalSign = -p->persistent.canonicalSign;
   }
 
   dataSetB->_contactPoints.insert(dataSetB->_contactPoints.end(), newContactPoints.begin(), newContactPoints.end());
@@ -710,6 +787,27 @@ void delta::core::Engine::addCollision(
 delta::core::State delta::core::Engine::getState()
 {
   return _state;
+}
+
+const std::vector<std::vector<delta::core::data::Meta::Collisions> >&
+delta::core::Engine::getActiveCollisions() const
+{
+  return _activeCollisions;
+}
+
+void delta::core::Engine::clearContactCache()
+{
+  _contactCache.clear();
+}
+
+std::size_t delta::core::Engine::getContactCacheSize() const
+{
+  return _contactCache.size();
+}
+
+const delta::contact::ContactCache& delta::core::Engine::getContactCache() const
+{
+  return _contactCache;
 }
 
 int delta::core::Engine::getNumberOfCollisions()
@@ -1007,6 +1105,16 @@ void delta::core::Engine::evaluateCandidates(
 		delta::core::data::ParticleRecord& particleA = _data.getParticle(indexA);
 		delta::core::data::ParticleRecord& particleB = _data.getParticle(indexB);
 
+		/* Convex-decomposition seam guard: mesh pieces belonging to the same
+		 * rigid body share its assigned nonzero global ID. They must not generate
+		 * self-contact across the internal seam. ID 0 is the unassigned default,
+		 * so distinct default-ID mesh bodies still collide normally. */
+		if(particleA.getIsMesh() && particleB.getIsMesh() &&
+		   particleA.getGlobalParticleID() != 0 &&
+		   particleA.getGlobalParticleID() == particleB.getGlobalParticleID()) {
+			continue;
+		}
+
 			if(_overlapCheck)
 			{
 				bool overlap = delta::contact::detection::isSphereOverlayInContact(
@@ -1026,6 +1134,10 @@ void delta::core::Engine::evaluateCandidates(
 			resolved[p].evaluated = true;
 
 			std::vector<delta::contact::contactpoint> newContactPoints;
+			delta::contact::detection::ManifoldSource manifoldSource =
+				delta::contact::detection::ManifoldSource::MeshTriangles;
+			const delta::contact::detection::ConvexBody* convexA = nullptr;
+			const delta::contact::detection::ConvexBody* convexB = nullptr;
 			switch (_collisionModel)
 			{
 			case CollisionModel::Sphere:
@@ -1201,6 +1313,8 @@ void delta::core::Engine::evaluateCandidates(
 							particleB.getEpsilon(),
 							particleB.getIsFriction(),
 							particleB.getGlobalParticleID());
+						remapFilteredTriangleIndices(newContactPoints,
+						                            fa.original, fb.original);
 					}
 					}
 				}
@@ -1265,6 +1379,9 @@ void delta::core::Engine::evaluateCandidates(
 					if (cacheA.convex && cacheB.convex &&
 					    !cacheA.body.vertices.empty() && !cacheB.body.vertices.empty())
 					{
+						convexA = &cacheA.body;
+						convexB = &cacheB.body;
+						manifoldSource = delta::contact::detection::ManifoldSource::ConvexSupport;
 						const delta::contact::detection::ConvexContact r =
 							delta::contact::detection::convexContact(cacheA.body, cacheB.body);
 						if (r.intersecting || r.distance <= epsTotal)
@@ -1360,6 +1477,8 @@ void delta::core::Engine::evaluateCandidates(
 											xPB, yPB, zPB, particleB.getEpsilon(),
 											particleB.getGlobalParticleID(), friction);
 										hardenNormal(cp, ax, ay, az, bx, by, bz, d);
+										cp.triangleA = pairs[pi].triangleA;
+										cp.triangleB = pairs[pi].triangleB;
 										newContactPoints.push_back(cp);
 									}
 								}
@@ -1430,12 +1549,36 @@ void delta::core::Engine::evaluateCandidates(
 			// The replay below throws for the first such candidate.
 			resolved[p].unsupportedModel = true;
 			}
+			if (!newContactPoints.empty())
+			{
+				delta::contact::detection::ContactBodyView viewA;
+				viewA.x = particleA.getIsMesh() ? particleA._xCoordinates.data() : nullptr;
+				viewA.y = particleA.getIsMesh() ? particleA._yCoordinates.data() : nullptr;
+				viewA.z = particleA.getIsMesh() ? particleA._zCoordinates.data() : nullptr;
+				viewA.numTriangles = particleA.getIsMesh() ? particleA.getNumberOfTriangles() : 0;
+				viewA.globalId = particleA.getGlobalParticleID();
+				viewA.convex = convexA;
+				viewA.centreOfMass = particleA._centreOfMass.data();
+				viewA.orientation = particleA._orientation.data();
+				delta::contact::detection::ContactBodyView viewB;
+				viewB.x = particleB.getIsMesh() ? particleB._xCoordinates.data() : nullptr;
+				viewB.y = particleB.getIsMesh() ? particleB._yCoordinates.data() : nullptr;
+				viewB.z = particleB.getIsMesh() ? particleB._zCoordinates.data() : nullptr;
+				viewB.numTriangles = particleB.getIsMesh() ? particleB.getNumberOfTriangles() : 0;
+				viewB.globalId = particleB.getGlobalParticleID();
+				viewB.convex = convexB;
+				viewB.centreOfMass = particleB._centreOfMass.data();
+				viewB.orientation = particleB._orientation.data();
+				delta::contact::detection::buildContactManifolds(
+						newContactPoints, viewA, viewB, manifoldSource);
+			}
 			resolved[p].triangleComparisons = particleA.getNumberOfTriangles() * particleB.getNumberOfTriangles();
 			resolved[p].contactPoints.swap(newContactPoints);
   }
 
   // Serial replay, in candidate order: the same calls in the same sequence the
   // loop above used to make inline.
+  _contactCache.beginStep(_data.getNumberOfParticles());
   for(unsigned p=0; p<numberOfCandidates; p++)
   {
 	if(resolved[p].unsupportedModel) {
@@ -1453,6 +1596,7 @@ void delta::core::Engine::evaluateCandidates(
 	  delta::core::Engine::addCollision(resolved[p].contactPoints, particleA, particleB, _collisionModel == CollisionModel::Sphere);
 	}
   }
+  _contactCache.finishStep();
 
   // Promote this pass' collisions to the active set consumed by deriveForces().
   _activeCollisions.swap(_collisionsOfNextTraversal);
@@ -2103,13 +2247,55 @@ int delta::core::Engine::getBroadphaseRebuildCount()
   return _broadphaseRebuildCount;
 }
 
+void delta::core::Engine::applyContactStabilityLimit()
+{
+  const delta::core::ContactParams& p = delta::contact::forces::params();
+  iREAL dt = (_configuredDt > 0.0) ? _configuredDt : _state.getStepSize();
+  const iREAL kn = p.resolvedNormalStiffness();
+  const iREAL fraction = p.stabilityFraction;
+  if(kn > 0.0 && fraction > 0.0)
+  {
+    iREAL bound = std::numeric_limits<iREAL>::infinity();
+    for(int i=0; i<(int)_activeCollisions.size(); i++)
+    {
+      if(_activeCollisions[i].empty()) {continue;}
+      const iREAL massA = _data.getParticle(i).getMass();
+      const iREAL invA = (std::isfinite(massA) && massA > 0.0) ? 1.0 / massA : 0.0;
+      for(std::size_t c=0; c<_activeCollisions[i].size(); c++)
+      {
+        const iREAL massB = _activeCollisions[i][c]._partner.mass;
+        const iREAL invB = (std::isfinite(massB) && massB > 0.0) ? 1.0 / massB : 0.0;
+        const iREAL invSum = invA + invB;
+        if(!(invSum > 0.0)) {continue;}
+        const iREAL mEff = 1.0 / invSum;
+        const iREAL localBound = delta::core::contactStabilityStep(kn, mEff, fraction);
+        if(std::isfinite(localBound) && localBound < bound) {bound = localBound;}
+      }
+    }
+    if(std::isfinite(bound) && bound > 0.0 && bound < dt) {dt = bound;}
+  }
+  _state.setStepSize(dt);
+}
+
 void delta::core::Engine::deriveForces()
 {
   //Reported max is per force pass, otherwise it stays at the widest value ever
   //seen and a diverging step is masked.
   _maxForceMagnitude = 0.0;
 
+  applyContactStabilityLimit();
+
   const int numberOfParticles = _data.getNumberOfParticles();
+
+  /* Persistent tangential history is advanced once per contact, serially in
+   * cache order, before the parallel force loop reads it. The force loop then
+   * never writes the cache, so thread count cannot affect the result. */
+  if (delta::contact::forces::params().frictionLaw ==
+      delta::core::ContactLaw::PersistentTangentialSpring)
+  {
+    _contactCache.updateHistory(_data.getAll(), _state.getStepSize());
+    _contactCache.applyToActiveCollisions(_activeCollisions);
+  }
 
   // Forces are parallel over particles: a thread writes only its own particle's
   // velocities, and the partner data it reads is the snapshot the collision

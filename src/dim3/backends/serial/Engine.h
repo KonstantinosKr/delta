@@ -34,6 +34,7 @@
 #include "dim3/contact/detection/tri_bvh.h"
 #include "dim3/contact/detection/obstacle_bvh.h"
 #include "dim3/contact/forces/forces.h"
+#include "dim3/contact/contact_cache.h"
 
 #include "core/data/Structure.h"
 #include "core/data/ParticleRecord.h"
@@ -102,6 +103,11 @@ class delta::core::Engine
 		void 	invalidateObstacleBvh();
 
 		CollisionModel	_collisionModel;
+
+		/* Step size passed in Meta::Simulation::dt; the contact law may cap
+		 * the effective step for explicit stability without permanently
+		 * modifying the configured value. */
+		iREAL			_configuredDt = 0.0;
 		
 		/* Accumulated wall-clock seconds per simulation section. */
 		struct SectionTimes
@@ -118,8 +124,18 @@ class delta::core::Engine
 		int 											getNumberOfCollisions();
 		std::vector<delta::core::data::ParticleRecord>& getParticleRecords();
 		delta::core::State 								getState();
+		/* Contact lists from the last detection pass, indexed by local particle
+		 * index. Read-only view for diagnostics/tests. */
+		const std::vector<std::vector<Collisions> >&	getActiveCollisions() const;
+		/* Persistent per-pair contact cache used by the default friction law. */
+		void 											clearContactCache();
+		std::size_t								getContactCacheSize() const;
+		const delta::contact::ContactCache&		getContactCache() const;
 
   private:
+		/* Enforce dt <= fraction*sqrt(m_eff/k_n) over active contact pairs. */
+		void applyContactStabilityLimit();
+
 		void addCollision(
 			std::vector<delta::contact::contactpoint>& 	newContactPoints,
 			delta::core::data::ParticleRecord&        	particleA,
@@ -233,6 +249,7 @@ class delta::core::Engine
 		};
 		std::vector<ResolvedCandidate>          _resolvedCandidates;
 		std::vector<std::pair<int,int> >        _candidateScratch;
+		delta::contact::ContactCache            _contactCache;
 };
 
 #endif

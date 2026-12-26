@@ -177,7 +177,12 @@ void loadObstacleView(const delta::core::data::ParticleRecord& o, ParticleView& 
  * produced them: serial stores every contact twice with the B copy's normal
  * negated, and sphere(A,B) is the bit-exact mirror of sphere(B,A), so this
  * reproduces serial's per-endpoint force without exchanging ghost forces.
- */
+ *
+ * Phase 2 gap: this backend has no persistent per-pair contact cache/static
+ * friction state (pairs span tiles/ranks and redistribute every step), so the
+ * contact points carry no persistent history and getContactsForces() falls back
+ * to the legacy instantaneous Coulomb damping law. Only the serial Engine
+ * implements Phase 2 stick/slip; see docs/ARCHITECTURE.md. */
 void accumulateContacts(ParticleView& a, ParticleView& b,
                         std::vector<delta::contact::contactpoint>& pts,
                         iREAL* force, iREAL* torque)
@@ -244,6 +249,7 @@ void delta::core::parallel::DemAmrexEngine::initFrom(
                                                               : HierarchyMode::Adaptive;
   _hierarchy = GridHierarchy(hierarchyParams);
   _minReach = std::numeric_limits<iREAL>::max();
+  _minFreeMass = std::numeric_limits<iREAL>::max();
   _maxHalo = 0.0;
 
   std::vector<const Record*> freeParticles;
@@ -261,12 +267,17 @@ void delta::core::parallel::DemAmrexEngine::initFrom(
     }
     _freeRecord.push_back(static_cast<int>(k));
     freeParticles.push_back(&r);
+    const iREAL bodyMass = rr.getMass();
+    if (std::isfinite(bodyMass) && bodyMass > 0.0) {
+      _minFreeMass = std::min(_minFreeMass, bodyMass);
+    }
     const iREAL bodyReach = 0.5 * rr.getDiameter() + rr.getEpsilon();
     _reach = std::max(_reach, bodyReach);
     _minReach = std::min(_minReach, bodyReach);
     _maxHalo = std::max(_maxHalo, rr.getHaloDiameter());
   }
   if (freeParticles.empty()) {_minReach = 0.0;}
+  if (_minFreeMass == std::numeric_limits<iREAL>::max()) {_minFreeMass = 0.0;}
   _reach *= 2.0;
   _minReach *= 2.0;
 
@@ -446,6 +457,15 @@ void delta::core::parallel::DemAmrexEngine::seedDtController()
   /* Align the controller with the actual current step; the caller may pass a
    * dt different from the config default on its first step. */
   if (_currentDt > 0.0) {state.dt = _currentDt;}
+  /* Populate the optional contact-stability cap from the shared calibrated
+   * ContactParams and the smallest free mass. Half the minimum mass is a lower
+   * bound on any pair reduced mass (min mA*mB/(mA+mB) = minMass/2 for two
+   * equal minimum-mass bodies), so the cap is never looser than a per-pair
+   * reduced-mass cap. */
+  const delta::core::ContactParams& cp = delta::contact::forces::params();
+  state.contactStiffness = cp.resolvedNormalStiffness();
+  state.minEffectiveMass = 0.5 * _minFreeMass;
+  state.stabilityFraction = cp.stabilityFraction;
   _dtController.setState(state);
   _dtControllerSeeded = true;
 }

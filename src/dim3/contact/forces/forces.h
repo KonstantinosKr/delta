@@ -38,6 +38,27 @@ namespace delta {
 		void setParams(const delta::core::ContactParams& p);
 
 		/*
+		 * Update the persistent tangential state of one canonical contact point
+		 * (normal points from body B toward body A) from the current body state
+		 * and step size: computes the normal force, integrates xi from the
+		 * tangential relative velocity in the contact tangent frame, clamps it
+		 * to the Coulomb cone mu*fn/k_t and records normal-force history.
+		 * Called once per contact and step (serially in the Engine);
+		 * getContactsForces() then only reads the resulting state.
+		 */
+	  void updatePersistentContact(
+		  delta::contact::contactpoint& cp,
+		  const iREAL positionASpatial[3],
+		  const iREAL angularA[3],
+		  const iREAL linearA[3],
+		  iREAL massA,
+		  const iREAL positionBSpatial[3],
+		  const iREAL angularB[3],
+		  const iREAL linearB[3],
+		  iREAL massB,
+		  iREAL dt);
+
+		/*
 		* Spring Force
 		*
 		* Returns the single force vector at the contact point between two interacting particles.
@@ -77,7 +98,8 @@ namespace delta {
 		  iREAL inverseA[9],
 		  iREAL inverseB[9],
 		  iREAL f[3],
-		  iREAL &forc);
+		  iREAL &forc,
+		  int manifoldCount = 1);
 
 
 	  /*
@@ -123,7 +145,8 @@ namespace delta {
 		  iREAL massA,
 		  iREAL massB,
 		  iREAL f[3],
-		  iREAL &forc);
+		  iREAL &forc,
+		  int manifoldCount = 1);
 
 	  /**
 	   * Get Contact Forces

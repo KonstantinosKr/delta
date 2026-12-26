@@ -50,6 +50,11 @@ namespace delta {
 	  	    iREAL cohesion = 0.0;
 	  	    iREAL spring = 0.0;
 	  	    iREAL dashpot = 0.0;
+		    /* Phase 3 calibration fields; sentinels mean "not specified". */
+		    iREAL staticFriction = -1.0;
+		    iREAL dynamicFriction = -1.0;
+		    iREAL rollingFriction = 0.0;
+		    iREAL restitution = -1.0;
 	  	  };
 
 	  	  struct BulkMaterial

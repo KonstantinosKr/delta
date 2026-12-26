@@ -1170,6 +1170,8 @@ std::vector<contactpoint> delta::contact::detection::penaltyBoundaryAware(
                      yCoordinatesOfPointsOfGeometryB + iB,
                      zCoordinatesOfPointsOfGeometryB + iB,
                      d);
+        cp.triangleA = iA / 3;
+        cp.triangleB = iB / 3;
         result.push_back(cp);
       }
     }

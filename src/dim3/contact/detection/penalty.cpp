@@ -178,6 +178,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penaltyStat
 		            xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
 		            xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
 		            d[iB]);
+		cp.triangleA = iA / 3;
+		cp.triangleB = iB / 3;
 		nearestContactPoint.push_back(cp);
 	  }
     }
@@ -285,6 +287,8 @@ std::vector<delta::contact::contactpoint> delta::contact::detection::penalty(
                      xCoordinatesOfPointsOfGeometryA+(iA), yCoordinatesOfPointsOfGeometryA+(iA), zCoordinatesOfPointsOfGeometryA+(iA),
                      xCoordinatesOfPointsOfGeometryB+(iB), yCoordinatesOfPointsOfGeometryB+(iB), zCoordinatesOfPointsOfGeometryB+(iB),
                      d[iB]);
+        cp.triangleA = iA / 3;
+        cp.triangleB = iB / 3;
         nearestContactPoint[next++] = cp;
       }
     }

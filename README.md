@@ -4,6 +4,54 @@
 
 Updates are summarised per week (newest first).
 
+- **2026-12-27:** Contact methodology Phase 4 — verified full triangulated
+  inertia-tensor wiring through every body creation path (including the
+  `Object::setMesh(x,y,z)` vector overload, `BodySpec::mesh(STL)` and mBFCp
+  convex/sphere loaders) and added an engine-level seam double-contact guard
+  suppressing contacts between mesh/convex pieces that share a body ID.
+  Built-in convex decomposition for concave STL remains blocked (no reliable
+  decomposition dependency and no rigid multi-piece assemblage); the exact
+  blocker and future hook/validation contract are documented in
+  `docs/ARCHITECTURE.md` §5 and `TODO/TODO.md`. See `tests/contact_law_baseline_test.cpp`
+  and `tests/convex_engine_test.cpp`.
+- **2026-12-26:** Contact methodology Phase 3 — contact-law calibration:
+  `ContactParams` now maps physical inputs (Young's modulus × characteristic
+  size → normal stiffness, restitution ↔ damping ratio, separate
+  `staticFriction`/`dynamicFriction`, `rollingFriction` for spheres) onto the
+  unchanged linear spring-dashpot law, with legacy defaults preserved when the
+  sentinel fields are unset. The serial Engine and chapter-7 `DtController`
+  enforce the explicit stability cap `dt <= fraction·sqrt(m_eff/k_n)` through
+  shared `core::contactStabilityStep()`, and mBFCp scenario blocks accept
+  optional `STATIC_FRICTION`, `DYNAMIC_FRICTION`, `ROLLING_FRICTION` and
+  `RESTITUTION` keys. Added `calibration_restitution_drop`,
+  `calibration_inclined_plane`, `calibration_angle_of_repose` (deterministic
+  rolling-friction surrogate) and `calibration_dt_stability` ctests (32/32
+  passing). See `src/core/ContactParams.h`.
+- **2026-12-25:** Contact methodology Phase 2 — persistent per-body-pair
+  contact cache in the serial Engine (canonical `i<j` + feature key, tangential
+  displacement in the contact tangent frame and normal-force history),
+  persistent tangential spring with Coulomb stick/slip replacing velocity-only
+  Coulomb damping by default, selectable legacy law (`ContactLaw::LegacyVelocityDamping`),
+  `ContactParams::tangentialStiffness`, and `persistent_*` ctest cases; also
+  inward-wound convex support-face orientation and sphere-on-mesh BA P/Q anchor
+  regressions (28/28 passing). The AMReX path remains on the legacy
+  instantaneous friction law; see `docs/ARCHITECTURE.md`. See
+  `src/dim3/contact/contact_cache.h`.
+- **2026-12-25:** Contact methodology Phases 0–1 — contact-law baseline and
+  full triangulated inertia wiring, shared post-narrowphase multi-point
+  contact manifolds (Sutherland-Hodgman face-face clipping up to 4 points,
+  local anchors/feature identity/manifold grouping, stable reference-face
+  selection, per-point stiffness/damping normalisation) and new `contact_law_baseline`
+  plus `manifold_*` ctest cases (22/22 passing). See `src/dim3/contact/detection/manifold.h`.
+- **2026-12-23:** Contact methodology Phase 5 — consolidated validation suite:
+  analytical restitution (`calibration_restitution_drop`), calibrated
+  friction/inclined plane (`calibration_inclined_plane`), cube-stack settling
+  (`manifold_cube_stack`), manifold continuity (`manifold_normal_continuity`),
+  1-vs-N thread determinism (`persistent_parallel_determinism`, `parallel`) and
+  the new mixed-scene `integrated_scene` smoke test; `docs/ARCHITECTURE.md` and
+  `TODO/TODO.md` now describe the final contact methodology (35/35 ctest
+  passing). See `tests/integrated_scene_test.cpp` and `docs/ARCHITECTURE.md`
+  §5/§7/§11.
 - **Week of 2026-12-21:** Benchmark and hopper performance campaign — AVX2/SSE2
   penalty-block verdicts (`docs/SOLVER-FINDINGS.md`), gate hoist + `hybrid2d`
   SIMD 2D fallback, dense-stack workload, serial broadphase half-halo/reach fix

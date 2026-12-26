@@ -22,6 +22,9 @@ namespace delta {
 				struct CollisionPartner
 				{
 					int                               globalParticleID = 0;
+					/* Local particle index disambiguates partners sharing a global
+					 * ID (all default-ID bodies use 0; convex pieces share a body ID). */
+					int                               localParticleIndex = -1;
 					iREAL                             mass = 0.0;
 					std::array<iREAL, 3>              centreOfMass = {{0,0,0}};
 					std::array<iREAL, 3>              refCentreOfMass = {{0,0,0}};

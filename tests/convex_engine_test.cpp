@@ -687,6 +687,146 @@ static void testObstacleBvhRebuildAndInvalidation()
   std::printf("convex_engine: obstacle BVH fingerprint rebuild and invalidation\n");
 }
 
+/* ---- 6. seam double-contact guard for pieces sharing a body ID ----------
+ * Convex decomposition emits multiple convex mesh pieces that belong to one
+ * rigid body and therefore share its global body ID. Contacts between those
+ * pieces are internal seams, not external contacts. */
+static void testSeamGuardSameBodyId()
+{
+  const iREAL eps = 0.002;
+  const Soup cube = makeCubeSoup(0.5);
+  const std::array<iREAL, 6> boundary = {{-10, -10, -10, 10, 10, 10}};
+
+  const CollisionModel models[2] = {CollisionModel::Convex,
+                                    CollisionModel::BruteForce};
+  for (int m = 0; m < 2; ++m)
+  {
+    /* Two overlapping convex pieces sharing body ID 7. */
+    std::vector<DeltaObject> bodies;
+    bodies.push_back(soupObject(cube, Point3{{0.0, 0.0, 0.0}}, 7, false, eps));
+    bodies.push_back(soupObject(cube, Point3{{0.8, 0.0, 0.0}}, 7, false, eps));
+    delta::core::Engine sameId(
+        bodies, boundary, engineMeta(models[m], 1e-4));
+    sameId.contactDetection();
+    CHECK(sameId.getContactPairs().empty());
+    CHECK(sameId.getState().getCollisions() == 0);
+    sameId.deriveForces();
+    CHECK(sameId.getMaxForceMagnitude() == 0.0);
+
+    /* Same geometry with distinct body IDs is a real contact. */
+    std::vector<DeltaObject> distinct;
+    distinct.push_back(soupObject(cube, Point3{{0.0, 0.0, 0.0}}, 7, false, eps));
+    distinct.push_back(soupObject(cube, Point3{{0.8, 0.0, 0.0}}, 8, false, eps));
+    delta::core::Engine differentId(
+        distinct, boundary, engineMeta(models[m], 1e-4));
+    differentId.contactDetection();
+    CHECK(differentId.getContactPairs().size() == 1u);
+    CHECK(pairSet(differentId.getContactPairs()).count(
+              std::pair<int, int>(7, 8)) == 1);
+
+    /* Global ID 0 is the unassigned default, not a shared body identity:
+     * distinct default-ID mesh bodies must still collide normally. */
+    std::vector<DeltaObject> unassigned;
+    unassigned.push_back(soupObject(cube, Point3{{0.0, 0.0, 0.0}}, 0, false, eps));
+    unassigned.push_back(soupObject(cube, Point3{{0.8, 0.0, 0.0}}, 0, false, eps));
+    delta::core::Engine defaultIds(
+        unassigned, boundary, engineMeta(models[m], 1e-4));
+    defaultIds.contactDetection();
+    CHECK(defaultIds.getContactPairs().size() == 1u);
+    CHECK(defaultIds.getState().getCollisions() == 1);
+  }
+  std::printf("convex_engine: same-ID mesh piece seam guard suppresses "
+              "self-contact (Convex and BruteForce)\n");
+}
+
+/* ---- 7. partner identity uses local index as well as global ID ---------
+ * Duplicate global IDs are legitimate: default-ID bodies all use 0, and convex
+ * decomposition pieces share their body ID. Collision entries must therefore
+ * match on both global ID and local particle index. */
+static void testSharedIdPartnerMatching()
+{
+  const std::array<iREAL, 6> boundary = {{-10, -10, -10, 10, 10, 10}};
+  const iREAL eps = 0.002;
+
+  /* One body (id 10) contacting two peers that share id 0. */
+  {
+    const iREAL radius = 0.05;
+    const iREAL spacing = 1.9 * (radius + eps);
+    std::vector<DeltaObject> bodies;
+    bodies.push_back(sphereObject(10, Point3{{0.0, 0.0, 0.0}}, radius, eps));
+    bodies.push_back(sphereObject(0, Point3{{-spacing, 0.0, 0.0}}, radius, eps));
+    bodies.push_back(sphereObject(0, Point3{{spacing, 0.0, 0.0}}, radius, eps));
+    delta::core::Engine engine(
+        bodies, boundary, engineMeta(CollisionModel::Sphere, 1e-5));
+    engine.contactDetection();
+    const std::vector<std::vector<delta::core::data::Meta::Collisions> >& act =
+        engine.getActiveCollisions();
+    CHECK(act.size() == 3u);
+    CHECK(act[0].size() == 2u);   /* body 10 -> both id-0 peers */
+    CHECK(act[1].size() == 1u);
+    CHECK(act[2].size() == 1u);
+    std::set<int> peerLocals;
+    for (std::size_t c = 0; c < act[0].size(); ++c)
+    {
+      CHECK(act[0][c]._partner.globalParticleID == 0);
+      peerLocals.insert(act[0][c]._partner.localParticleIndex);
+    }
+    CHECK(peerLocals == std::set<int>({1, 2}));
+    CHECK(act[1][0]._partner.globalParticleID == 10);
+    CHECK(act[1][0]._partner.localParticleIndex == 0);
+    CHECK(act[2][0]._partner.globalParticleID == 10);
+    CHECK(act[2][0]._partner.localParticleIndex == 0);
+    CHECK(engine.getState().getCollisions() == 2);
+    engine.deriveForces();
+    const std::vector<delta::core::data::ParticleRecord>& recs =
+        engine.getParticleRecords();
+    for (std::size_t i = 0; i < recs.size(); ++i)
+      for (int d = 0; d < 3; ++d)
+        CHECK(std::isfinite(recs[i]._linearVelocity[d]));
+  }
+
+  /* Two overlapping convex/mesh pieces sharing body ID 7 both contact one
+   * external floor body ID 8; their internal seam is suppressed but the two
+   * external collisions stay distinct entries keyed by local index. */
+  {
+    const Soup cube = makeCubeSoup(0.5);
+    const Soup floor = makeQuadSoup(2.0, 0.0);
+    const CollisionModel models[2] = {CollisionModel::Convex,
+                                      CollisionModel::BruteForce};
+    for (int m = 0; m < 2; ++m)
+    {
+      const iREAL z = 0.5 - 0.001;   /* bottom face just overlaps the floor */
+      std::vector<DeltaObject> bodies;
+      bodies.push_back(soupObject(cube, Point3{{-0.4, 0.0, z}}, 7, false, eps));
+      bodies.push_back(soupObject(cube, Point3{{0.4, 0.0, z}}, 7, false, eps));
+      bodies.push_back(soupObject(floor, Point3{{0.0, 0.0, 0.0}}, 8, false, eps));
+      delta::core::Engine engine(
+          bodies, boundary, engineMeta(models[m], 1e-4));
+      engine.contactDetection();
+      const std::vector<std::vector<delta::core::data::Meta::Collisions> >& act =
+          engine.getActiveCollisions();
+      CHECK(act.size() == 3u);
+      CHECK(act[0].size() == 1u);   /* piece 0 -> external body */
+      CHECK(act[1].size() == 1u);   /* piece 1 -> external body */
+      CHECK(act[2].size() == 2u);   /* external body -> both pieces */
+      CHECK(act[0][0]._partner.globalParticleID == 8);
+      CHECK(act[0][0]._partner.localParticleIndex == 2);
+      CHECK(act[1][0]._partner.globalParticleID == 8);
+      CHECK(act[1][0]._partner.localParticleIndex == 2);
+      std::set<int> pieceLocals;
+      for (std::size_t c = 0; c < act[2].size(); ++c)
+      {
+        CHECK(act[2][c]._partner.globalParticleID == 7);
+        pieceLocals.insert(act[2][c]._partner.localParticleIndex);
+      }
+      CHECK(pieceLocals == std::set<int>({0, 1}));
+      CHECK(engine.getState().getCollisions() == 2);
+      engine.deriveForces();
+    }
+  }
+  std::printf("convex_engine: shared-global-ID partners match by local index\n");
+}
+
 }  // namespace
 
 int main()
@@ -696,6 +836,8 @@ int main()
   testMultiObstacleFiltering();
   testMixedPairs();
   testObstacleBvhRebuildAndInvalidation();
+  testSeamGuardSameBodyId();
+  testSharedIdPartnerMatching();
   std::printf("convex_engine_test: all checks passed\n");
   return 0;
 }

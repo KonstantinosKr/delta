@@ -1,5 +1,7 @@
 #include "DtController.h"
 
+#include "core/ContactParams.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -87,6 +89,12 @@ DtDecision DtController::update(const std::vector<GridBody>& bodies,
   const bool gridOk = std::isfinite(hMin) && hMin > 0.0;
   iREAL dtMax = _state.dtMax;
   if (gridOk && vMax > kEps) {dtMax = std::min(dtMax, hMin / (2.0 * inc * vMax));}
+  const iREAL contactStability = delta::core::contactStabilityStep(
+      _state.contactStiffness, _state.minEffectiveMass,
+      _state.stabilityFraction);
+  if (std::isfinite(contactStability) && contactStability > 0.0) {
+    dtMax = std::min(dtMax, contactStability);
+  }
   if (!std::isfinite(dtMax) || dtMax <= 0.0) {dtMax = std::numeric_limits<iREAL>::max();}
 
   const int count = static_cast<int>(bodies.size());
@@ -137,6 +145,10 @@ DtDecision DtController::update(const std::vector<GridBody>& bodies,
   if (gridOk && vMax > kEps) {
     const iREAL tunnel = 0.5 * hMin / vMax;
     if (decision.dtNext > tunnel) {decision.dtNext = tunnel;}
+  }
+  if (std::isfinite(contactStability) && contactStability > 0.0 &&
+      decision.dtNext > contactStability) {
+    decision.dtNext = contactStability;
   }
 
   if (!std::isfinite(decision.dtNext) || decision.dtNext <= 0.0) {

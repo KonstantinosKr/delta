@@ -36,6 +36,40 @@
 namespace delta {
   namespace contact {
     struct contactpoint;
+
+    /* Feature identity carried by a contact point. Mesh narrowphase records
+     * the triangle and the closest feature (vertex/edge/face) on each body;
+     * convex GJK/EPA records the support feature found along the contact
+     * normal; spheres are a point support. */
+    enum ContactFeatureType
+    {
+      ContactFeatureNone    = 0,
+      ContactFeatureVertex  = 1,
+      ContactFeatureEdge    = 2,
+      ContactFeatureFace    = 3,
+      ContactFeatureSupport = 4,
+      ContactFeatureSphere  = 5,
+      ContactFeatureTriangle = 6
+    };
+
+    /* Per-contact persistent state for the Phase 2 friction law. xi is the
+     * accumulated tangential displacement in the contact tangent frame (t1,t2);
+     * normalForce/previousNormalForce keep the normal-force history across steps.
+     * canonicalSign is +1 when this copy's normal is the canonical pair normal
+     * (force on the lower-id body) and -1 for the opposite endpoint. */
+    struct PersistentContactState
+    {
+      bool   active = false;
+      long long uid = -1;
+      int    canonicalSign = 1;
+      iREAL  xi[2] = {0.0, 0.0};
+      iREAL  t1[3] = {1.0, 0.0, 0.0};
+      iREAL  t2[3] = {0.0, 1.0, 0.0};
+      iREAL  normal[3] = {0.0, 0.0, 1.0};
+      iREAL  normalForce = 0.0;
+      iREAL  previousNormalForce = 0.0;
+      bool   slipping = false;
+    };
   }
 }
 
@@ -50,6 +84,26 @@ struct delta::contact::contactpoint {
   int 	    master;
   int 	    slave;
   int       penetration;
+
+  /* Phase 1 manifold data. Anchors are body-local (relative to the body's
+   * centre of mass, expressed in the body frame); feature fields identify the
+   * geometry that generated the point; manifoldId groups points of one
+   * manifold and manifoldCount is the active point count used to normalise
+   * the per-point normal stiffness/damping. */
+  iREAL localAnchorA[3] = {0.0, 0.0, 0.0};
+  iREAL localAnchorB[3] = {0.0, 0.0, 0.0};
+  int   featureTypeA = ContactFeatureNone;
+  int   featureTypeB = ContactFeatureNone;
+  int   featureIndexA = -1;
+  int   featureIndexB = -1;
+  int   triangleA = -1;
+  int   triangleB = -1;
+  int   manifoldId = 0;
+  int   manifoldCount = 1;
+
+  /* Phase 2 persistent-contact history attached by Engine's contact cache. */
+  delta::contact::PersistentContactState persistent;
+
   contactpoint();
   contactpoint(const contactpoint& copy);
 

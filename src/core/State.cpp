@@ -85,6 +85,11 @@ iREAL delta::core::State::getStepSize()
   return _dt;
 }
 
+void delta::core::State::setStepSize(iREAL dt)
+{
+  _dt = dt;
+}
+
 void delta::core::State::writeState()
 {
   std::string filename = "checkpoint_.delta";
