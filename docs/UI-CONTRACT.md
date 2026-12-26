@@ -75,6 +75,9 @@ The writer must create missing parent directories.
       "center": [0.5, 0.0, 0.5], "orientation": [1.0, 0.0, 0.0, 0.0],
       "kinematics": "static", "material": "wood", "friction": true,
       "epsilon": 0.01 },
+    // Alternative inline mesh (used by the .mbfcp converter for CONVEXES):
+    // { "type": "mesh", "id": 2, "vertices": [[x,y,z], ...],
+    //   "triangles": [[a,b,c], ...], "kinematics": "static", ... }
     { "type": "lattice", "shape": "grid", "idStart": 100,
       "count": [10, 10, 10], "origin": [0.2, 0.2, 0.2],
       "spacing": [0.04, 0.04, 0.04], "radius": 0.02, "jitter": 0.004,
@@ -92,7 +95,9 @@ Notes:
   omitted. `mass <= 0` / omitted derives mass from the material density
   (`material.density` or `contact`/default 20000 when no material ref).
 - `mesh.kinematics`: `"static"` (obstacle, zero inverse mass) or `"free"`.
-  `file` is STL (ASCII/binary), resolved relative to the scenario directory.
+  `file` is STL (ASCII/binary), resolved relative to the scenario directory;
+  alternatively `vertices` + `triangles` define the mesh inline (the `.mbfcp`
+  converter uses this for `CONVEXES` bodies).
 - `lattice` is a grid of spheres: `count[i]` bodies per axis at
   `origin + index*spacing` plus deterministic uniform jitter in
   `[-jitter, +jitter]`; IDs start at `idStart`. `jitter` defaults 0.
