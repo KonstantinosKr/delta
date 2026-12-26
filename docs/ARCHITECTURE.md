@@ -11,10 +11,10 @@ depth drives a linear spring–dashpot normal law plus Coulomb-limited friction.
 Multi-point face manifolds, a persistent tangential-spring contact cache,
 physical calibration mappings (E/L normal stiffness, restitution/damping,
 static/dynamic/rolling friction) and the explicit stability cap form the final
-contact methodology described in §5 and §7. The build currently passes
-**35/35 ctest** on the serial build
-(`DELTA_USE_AMREX=OFF`, OpenMP enabled). Benchmarks are not published; see
-`docs/ROADMAP.md` for open work.
+contact methodology described in §5 and §7. The current tree passes
+**39/39 ctest** with the AMReX MPI backend (`DELTA_USE_AMREX=ON`, `AMReX_MPI=ON`,
+OpenMP enabled), including the np1/np2/np4 multi-rank tests. Benchmarks are not
+published; see `docs/ROADMAP.md` for open work.
 
 ---
 
@@ -516,12 +516,21 @@ filters cached pairs.
 2. `forcePass()`:
    - `NoGrid`/`Regular`: iterate tiles/particle neighbour list, call `sphere()`,
      accumulate contact forces into `_forceCache`, then `applyForceCache(dt)`.
-   - `Adaptive`/`Reluctant`: snapshot particles into `GridBody`, call
-     `_hierarchy.build(...)` on the retained `GridHierarchy`, run the serial
-     pair loop over `candidatePairs()` (both endpoints evaluated, matching serial
-     engine's double storage), then apply cache.
-3. `syncTo()` gathers state over ranks via reductions;
-   `contactPairCount`, `maxForceMagnitude`, etc. use AMReX reductions.
+   - `Adaptive`/`Reluctant`: snapshot local real particles and AMReX ghost
+     copies, reduce a zero-padded global body array (position/velocity/diameter/
+     reach) so every rank gets the identical global list, call
+     `_hierarchy.build(...)` on that list, and run the pair loop over
+     `candidatePairs()`. Each rank evaluates only its own real endpoints (the
+     B endpoint comes from the local real or ghost copy); both endpoints are
+     still evaluated matching serial engine's double storage. The pair is
+     reported once by the rank owning the smaller global id, then forces go
+     through `applyForceCache(dt)`.
+   - `dynamicDt` for `Adaptive`/`Reluctant` uses the same global bodies, global
+     candidate pairs and `hMin` on every rank, so the chapter-7 controller
+     decision is identical across ranks (including at different rank counts).
+3. `syncTo()` gathers state over ranks via reductions; `contactPairCount`,
+   `contactPairs` (global unique sorted pair set) and `maxForceMagnitude`
+   return identical global results on every rank.
 
 `GridHierarchy` implements the four thesis morphologies:
 - `NoGrid`: one mono-cell, all `N(N−1)/2` pairs;
@@ -556,9 +565,13 @@ inflate `maxReach`) and are paired against free bodies separately with the halo
 predicate. Every mode filters with the same halo test, so contact sets agree
 across grids (`tests/broadphase_test.cpp` checks this in serial).
 
-Limits: adaptive/reluctant hierarchy is single-rank only; vendored AMReX is
-built with `AMReX_MPI=OFF`; `--collision-model` non-sphere is rejected for
-`--backend amrex`.
+Adaptive/reluctant now supports multi-rank MPI runs (`np1`/`np2`/`np4`
+tested by `dem_phase1_amrex_np*`): the global body snapshot makes candidate
+pairs and diagnostics partition-independent, while AMReX's ghost-filled
+neighbour exchange supplies the cross-rank partner views. Limits:
+`--collision-model` non-sphere is rejected for `--backend amrex`; the hierarchy
+build itself is replicated on every rank (correctness path, not yet a
+distributed-hierarchy optimisation).
 
 ---
 
@@ -862,7 +875,7 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
 - **New IO format**: `core/io/read.*` or `FrameStaging.*`; keep validation and
   failure throwing.
 - **Performance work**: profile first; see `docs/ROADMAP.md` (SIMD batching,
-  dynamic dt subcycling, GPU, AMReX multi-rank hierarchy). Keep benchmarks off
+  dynamic dt subcycling, GPU, distributed AMReX hierarchy build). Keep benchmarks off
   dev containers; run on a benchmark machine.
 
 See also `docs/SPEC.md` (contract), `docs/THESIS-MAPPING.md` (thesis coverage),

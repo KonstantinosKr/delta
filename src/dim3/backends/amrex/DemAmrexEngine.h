@@ -78,7 +78,9 @@ namespace delta {
  * NoGrid/Regular through AMReX's uniform neighbour list + CheckPair halo,
  * not through GridHierarchy's mono-cell/full-level morphologies. GridHierarchy
  * implements all four morphologies for direct/oracle use; the engine only
- * switches to it for Adaptive/Reluctant. */
+ * switches to it for Adaptive/Reluctant, where every rank builds the same
+ * hierarchy from a gathered global body snapshot and evaluates local endpoints
+ * against ghost-filled partner views. */
 enum class GridMode
 {
   NoGrid,
@@ -94,9 +96,11 @@ struct DemParallelConfig
   /* Chapter-7 dynamic step: when set, step() advances with the controller's dt
    * instead of the caller's, computed from the previous force pass. The
    * controller is seeded once with the caller's first step and then compounds.
-   * shortcut: only Adaptive/Reluctant rebuild the hierarchy and drive the
-   * controller; NoGrid/Regular use AMReX's uniform neighbour list, so the app
-   * backend rejects --dt-source grid for those modes. */
+   * Adaptive/Reluctant update the controller from the same global bodies,
+   * global candidate pairs and hMin on every rank, so the decision is
+   * rank-consistent. shortcut: only Adaptive/Reluctant rebuild the hierarchy
+   * and drive the controller; NoGrid/Regular use AMReX's uniform neighbour
+   * list, so the app backend rejects --dt-source grid for those modes. */
   bool dynamicDt = false;
   DtState dtState;
   int maxGridSize = 32;
@@ -126,6 +130,14 @@ struct DemParallelConfig
  * endpoint; sphere(A,B) is the exact bit-level mirror of sphere(B,A), so running
  * the local particle as A with the normal un-negated reproduces serial's
  * endpoint force bit for bit and no ghost force exchange is needed.
+ *
+ * Adaptive/Reluctant run forcePassByPairs across ranks: each rank snapshots its
+ * local real particles and AMReX ghost copies, reduces a zero-padded global
+ * body array (identical on every rank), builds GridHierarchy on that global
+ * list (identical candidate pairs, hMin and DtController decision), then
+ * evaluates only its own real endpoints using ghost or local partner views.
+ * Pairs are reported once by the rank owning the smaller global id, and
+ * contactPairs/contactPairCount gather the unique global sorted set.
  *
  * Obstacles are not put in the container: the cross-container pair path in AMReX
  * requires compatible iterators, and the serial obstacle loop is a local
@@ -165,9 +177,10 @@ public:
   /* Global number of valid particles (collective). */
   long long particleCount() const;
   long long expectedParticleCount() const { return _expectedParticles; }
-  /* Global number of unique contacting pairs of the last force pass. */
+  /* Global unique number of contacting pairs of the last force pass (collective). */
   long long contactPairCount() const;
-  /* Unique contacting (globalId,globalId) pairs resolved by this rank. */
+  /* Unique contacting (globalId,globalId) pairs of the last force pass,
+   * gathered and sorted identically on every rank (collective). */
   void contactPairs(std::vector<std::pair<long long, long long> >& out) const;
   /* Global max |force| of the last force pass. */
   iREAL maxForceMagnitude() const;
@@ -211,8 +224,8 @@ private:
   void seedDtController();
   void forcePass(iREAL dt);
   void forcePassNeighborList(iREAL dt);
-  /* Adaptive mode: candidate pairs from GridHierarchy instead of AMReX's
-   * neighbour list (single rank only, see GridHierarchy.h). */
+  /* Adaptive/Reluctant: candidate pairs from GridHierarchy on a global body
+   * snapshot, evaluated per rank with local real and ghost partner views. */
   void forcePassByPairs(iREAL dt);
   void applyForceCache(iREAL dt);
 
@@ -240,7 +253,6 @@ private:
   iREAL     _maxHalo = 0.0;
   iREAL     _maxForce = 0.0;
   iREAL     _maxTorque = 0.0;
-  long long _contactPairs = 0;
   std::vector<std::pair<long long, long long> > _pairList;
   GridHierarchy _hierarchy;               /* hierarchy modes only */
   DtController _dtController;

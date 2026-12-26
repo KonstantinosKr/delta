@@ -365,6 +365,110 @@ void printDigest(const char* label, const Digest& d)
   say("  %s angMom (%.17g %.17g %.17g)\n", label, d.angMom[0], d.angMom[1], d.angMom[2]);
 }
 
+delta::core::data::Meta::GridMode serialGridMode(
+    delta::core::parallel::GridMode mode)
+{
+  using delta::core::parallel::GridMode;
+  if (mode == GridMode::Regular) {return delta::core::data::Meta::GridRegular;}
+  if (mode == GridMode::Adaptive) {return delta::core::data::Meta::GridAdaptive;}
+  if (mode == GridMode::Reluctant) {return delta::core::data::Meta::GridReluctant;}
+  return delta::core::data::Meta::GridNoGrid;
+}
+
+const char* gridModeName(delta::core::parallel::GridMode mode)
+{
+  using delta::core::parallel::GridMode;
+  switch (mode) {
+    case GridMode::NoGrid: return "NoGrid";
+    case GridMode::Regular: return "Regular";
+    case GridMode::Adaptive: return "Adaptive";
+    case GridMode::Reluctant: return "Reluctant";
+  }
+  return "?";
+}
+
+GidPairSet pairSetOf(const std::vector<std::pair<long long, long long> >& pairs)
+{
+  GidPairSet out;
+  for (std::size_t k = 0; k < pairs.size(); ++k) {
+    out.insert(GidPair(std::min(pairs[k].first, pairs[k].second),
+                       std::max(pairs[k].first, pairs[k].second)));
+  }
+  return out;
+}
+
+void checkCanonicalPairs(
+    const std::vector<std::pair<long long, long long> >& pairs, const char* what)
+{
+  for (std::size_t k = 0; k < pairs.size(); ++k) {
+    CHECK(pairs[k].first < pairs[k].second);
+    if (k > 0) {CHECK(pairs[k - 1] < pairs[k]);}
+  }
+  (void)what;
+}
+
+void allRanksAgreeDoubles(const char* what, const std::vector<double>& values)
+{
+  const int n = static_cast<int>(values.size());
+  std::vector<double> lo(values.size()), hi(values.size());
+  MPI_Allreduce(values.data(), lo.data(), n, MPI_DOUBLE, MPI_MIN,
+                amrex::ParallelDescriptor::Communicator());
+  MPI_Allreduce(values.data(), hi.data(), n, MPI_DOUBLE, MPI_MAX,
+                amrex::ParallelDescriptor::Communicator());
+  for (int i = 0; i < n; ++i) {
+    if (!(lo[i] == hi[i])) {
+      std::fprintf(stderr, "rank-unstable diagnostic %s[%d]: %.17g vs %.17g\n",
+                   what, i, lo[i], hi[i]);
+      CHECK(false);
+    }
+  }
+}
+
+void allRanksAgreeLongs(const char* what, const std::vector<long>& values)
+{
+  const int n = static_cast<int>(values.size());
+  std::vector<long> lo(values.size()), hi(values.size());
+  MPI_Allreduce(values.data(), lo.data(), n, MPI_LONG, MPI_MIN,
+                amrex::ParallelDescriptor::Communicator());
+  MPI_Allreduce(values.data(), hi.data(), n, MPI_LONG, MPI_MAX,
+                amrex::ParallelDescriptor::Communicator());
+  for (int i = 0; i < n; ++i) {
+    if (!(lo[i] == hi[i])) {
+      std::fprintf(stderr, "rank-unstable diagnostic %s[%d]: %ld vs %ld\n",
+                   what, i, lo[i], hi[i]);
+      CHECK(false);
+    }
+  }
+}
+
+void checkDecisionRankConsistent(const char* what, const DemAmrexEngine& engine)
+{
+  const delta::core::parallel::DtDecision& d = engine.lastDtDecision();
+  std::vector<double> dv = {d.dtNext, d.vMax, d.dtLocal, engine.stepSize(),
+                            static_cast<double>(d.worst)};
+  std::vector<long> lv = {static_cast<long>(d.criticalPairs),
+                          static_cast<long>(d.approachingPairs),
+                          static_cast<long>(d.separatingPairs)};
+  allRanksAgreeDoubles(what, dv);
+  allRanksAgreeLongs(what, lv);
+}
+
+void checkDecisionsEqual(const char* what, const DemAmrexEngine& a,
+                         const DemAmrexEngine& b)
+{
+  const delta::core::parallel::DtDecision& da = a.lastDtDecision();
+  const delta::core::parallel::DtDecision& db = b.lastDtDecision();
+  CHECK(da.dtNext == db.dtNext);
+  CHECK(da.vMax == db.vMax);
+  CHECK(da.dtLocal == db.dtLocal);
+  CHECK(da.worst == db.worst);
+  CHECK(da.criticalPairs == db.criticalPairs);
+  CHECK(da.approachingPairs == db.approachingPairs);
+  CHECK(da.separatingPairs == db.separatingPairs);
+  CHECK(a.stepSize() == b.stepSize());
+  (void)what;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -719,6 +823,190 @@ int main(int argc, char** argv)
         CHECK(pvd.good());
         say("  6. AMReX decomposition -> VTK: %d boxes, %d points in grid_0.vtu (+ grid.pvd)\n",
             nboxes, nboxes * 8);
+      }
+    }
+
+    // ---- 7. Adaptive / Reluctant / Regular across ranks ------------------
+    // Each mode must resolve exactly the brute-force serial contact pair set
+    // and reproduce serial's per-particle velocities, whether the MPI job has
+    // 1, 2 or 4 ranks (serial is the one-rank oracle). The multi-step lockstep
+    // against serial also checks 1-vs-many-rank partition invariance.
+    {
+      using delta::core::parallel::GridMode;
+      const GridMode modes[3] = {GridMode::Regular, GridMode::Adaptive,
+                                 GridMode::Reluctant};
+      for (int mi = 0; mi < 3; ++mi) {
+        const GridMode mode = modes[mi];
+        const char* name = gridModeName(mode);
+
+        GidPairSet oracle = serialContactPairs(objects, boundary, meta);
+
+        DemParallelConfig cfg = manyBoxes();
+        cfg.mode = mode;
+        std::vector<ParticleRecord> state = initial;
+        DemAmrexEngine engine(state, cfg);
+        CHECK(engine.sizingIsSound());
+        engine.detectAndDeriveForces(dt);
+
+        std::vector<std::pair<long long, long long> > gotPairs;
+        engine.contactPairs(gotPairs);
+        checkCanonicalPairs(gotPairs, name);
+        GidPairSet got = pairSetOf(gotPairs);
+        const long long gotCount = engine.contactPairCount();
+        bool missing = false;
+        for (GidPairSet::const_iterator it = oracle.begin(); it != oracle.end(); ++it) {
+          if (got.count(*it) == 0) {missing = true; break;}
+        }
+        bool extra = false;
+        for (GidPairSet::const_iterator it = got.begin(); it != got.end(); ++it) {
+          if (oracle.count(*it) == 0) {extra = true; break;}
+        }
+        if (missing) {reportSetDiff("mode pairs missing from amrex", oracle, got);}
+        if (extra) {reportSetDiff("mode pairs not in serial brute force", got, oracle);}
+        CHECK(!missing);
+        CHECK(!extra);
+        CHECK(got.size() == oracle.size());
+        CHECK(gotPairs.size() == oracle.size());
+        CHECK(gotCount == static_cast<long long>(oracle.size()));
+
+        /* The multi-rank test must really exercise cross-rank ghost exchange:
+         * with >1 rank at least one resolved contact pair has endpoints owned
+         * by different ranks (each cross pair is seen by both endpoint owners,
+         * so the summed local xor count is twice the cross-rank pair count). */
+        {
+          std::set<long long> owned;
+          for (std::size_t i = 0; i < initial.size(); ++i) {
+            const int gid = initial[i].getGlobalParticleID();
+            int lev = -1, grid = -1, tile = -1, index = -1;
+            if (engine.findParticle(gid, lev, grid, tile, index)) {
+              owned.insert(static_cast<long long>(gid));
+            }
+          }
+          long long crossLocal = 0;
+          for (std::size_t k = 0; k < gotPairs.size(); ++k) {
+            const bool ownsA = owned.count(gotPairs[k].first) != 0;
+            const bool ownsB = owned.count(gotPairs[k].second) != 0;
+            if (ownsA != ownsB) {++crossLocal;}
+          }
+          long long crossSum = 0;
+          MPI_Allreduce(&crossLocal, &crossSum, 1, MPI_LONG, MPI_SUM,
+                        amrex::ParallelDescriptor::Communicator());
+          const long long crossPairs = crossSum / 2;
+          say("     %s cross-rank contact pairs: %lld\n", name, crossPairs);
+          if (amrex::ParallelDescriptor::NProcs() > 1) {
+            CHECK(crossPairs > 0);
+          }
+        }
+
+        /* Same-state force pass must match serial in the same grid mode. */
+        delta::core::data::Meta::Simulation refMeta = meta;
+        refMeta.gridMode = serialGridMode(mode);
+        std::vector<delta::world::structure::Object> refObjects = objects;
+        delta::core::Engine serialA(refObjects, boundary, refMeta);
+        serialA.contactDetection();
+        serialA.deriveForces();
+        const std::vector<ParticleRecord>& ser = serialA.getParticleRecords();
+        std::vector<ParticleRecord> gotState = initial;
+        engine.syncTo(gotState);
+        iREAL maxVel = 0.0, maxOmega = 0.0;
+        for (std::size_t i = 0; i < gotState.size(); ++i) {
+          for (int d = 0; d < 3; ++d) {
+            maxVel = std::max(maxVel,
+                std::fabs(gotState[i]._linearVelocity[d] - ser[i]._linearVelocity[d]));
+            maxOmega = std::max(maxOmega,
+                std::fabs(gotState[i]._refAngularVelocity[d] - ser[i]._refAngularVelocity[d]));
+          }
+        }
+        say("  7. %s (%d ranks): pairs %zu vs oracle %zu, max|dv| %.3e, max|domega| %.3e\n",
+            name, (int)amrex::ParallelDescriptor::NProcs(), got.size(),
+            oracle.size(), maxVel, maxOmega);
+        CHECK(maxVel <= 1.0e-12);
+        CHECK(maxOmega <= 1.0e-12);
+
+        /* 3-step lockstep against the serial one-rank engine. */
+        std::vector<ParticleRecord> stepState = initial;
+        DemAmrexEngine amrexStep(stepState, cfg);
+        std::vector<delta::world::structure::Object> stepObjects = objects;
+        delta::core::Engine serialStep(stepObjects, boundary, refMeta);
+        for (int s = 0; s < 3; ++s) {
+          amrexStep.step(dt, gravity);
+          serialStep.iterate();
+        }
+        std::vector<ParticleRecord> gotStep = initial;
+        amrexStep.syncTo(gotStep);
+        const std::vector<ParticleRecord>& serStep = serialStep.getParticleRecords();
+        iREAL maxPos = 0.0, maxStepVel = 0.0, maxStepOmega = 0.0;
+        for (std::size_t i = 0; i < gotStep.size(); ++i) {
+          for (int d = 0; d < 3; ++d) {
+            maxPos = std::max(maxPos,
+                std::fabs(gotStep[i]._centre[d] - serStep[i]._centre[d]));
+            maxStepVel = std::max(maxStepVel,
+                std::fabs(gotStep[i]._linearVelocity[d] - serStep[i]._linearVelocity[d]));
+            maxStepOmega = std::max(maxStepOmega,
+                std::fabs(gotStep[i]._refAngularVelocity[d] -
+                          serStep[i]._refAngularVelocity[d]));
+          }
+        }
+        say("     %s 3-step vs serial: max|dpos| %.3e, max|dv| %.3e, max|domega| %.3e\n",
+            name, maxPos, maxStepVel, maxStepOmega);
+        CHECK(maxPos <= 1.0e-12);
+        CHECK(maxStepVel <= 1.0e-9);
+        CHECK(maxStepOmega <= 1.0e-9);
+      }
+    }
+
+    // ---- 8. dynamicDt is rank-consistent and partition invariant ---------
+    {
+      using delta::core::parallel::GridMode;
+      const GridMode modes[2] = {GridMode::Adaptive, GridMode::Reluctant};
+      for (int mi = 0; mi < 2; ++mi) {
+        const GridMode mode = modes[mi];
+        const char* name = gridModeName(mode);
+
+        DemParallelConfig cfgMany = manyBoxes();
+        cfgMany.mode = mode;
+        cfgMany.dynamicDt = true;
+        cfgMany.dtState.dt = dt;
+        cfgMany.dtState.dtMin = 1.0e-7;
+        cfgMany.dtState.dtMax = 1.0e-3;
+        cfgMany.dtState.inc = 1.1;
+
+        DemParallelConfig cfgOne = cfgMany;
+        cfgOne.maxGridSize = 0;
+
+        std::vector<ParticleRecord> stateMany = initial;
+        std::vector<ParticleRecord> stateOne = initial;
+        DemAmrexEngine dynMany(stateMany, cfgMany);
+        DemAmrexEngine dynOne(stateOne, cfgOne);
+
+        for (int s = 0; s < 3; ++s) {
+          dynMany.step(dt, gravity);
+          dynOne.step(dt, gravity);
+          checkDecisionRankConsistent(name, dynMany);
+          checkDecisionRankConsistent(name, dynOne);
+          checkDecisionsEqual(name, dynMany, dynOne);
+          CHECK(dynMany.contactPairCount() == dynOne.contactPairCount());
+          CHECK(std::isfinite(dynMany.stepSize()));
+          CHECK(dynMany.stepSize() > 0.0);
+        }
+        /* The controller must actually advance/compound rather than leave
+         * the caller's initial step unchanged. */
+        CHECK(dynMany.stepSize() > dt);
+        CHECK(std::fabs(dynMany.stepSize() - dt) > 1.0e-12);
+        std::vector<ParticleRecord> gotMany = initial;
+        std::vector<ParticleRecord> gotOne = initial;
+        dynMany.syncTo(gotMany);
+        dynOne.syncTo(gotOne);
+        iREAL maxPos = 0.0;
+        for (std::size_t i = 0; i < gotMany.size(); ++i) {
+          for (int d = 0; d < 3; ++d) {
+            maxPos = std::max(maxPos,
+                std::fabs(gotMany[i]._centre[d] - gotOne[i]._centre[d]));
+          }
+        }
+        say("  8. %s dynamicDt (%d ranks): 3 steps dt %.6g, many-vs-single partition max|dpos| %.3e\n",
+            name, (int)amrex::ParallelDescriptor::NProcs(), dynMany.stepSize(), maxPos);
+        CHECK(maxPos <= 1.0e-12);
       }
     }
 

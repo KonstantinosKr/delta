@@ -18,7 +18,6 @@ Completed rows are removed; see `docs/ARCHITECTURE.md` for the detailed open lis
 | # | Goal | Notes |
 |---|---|---|
 | 6 | 2D and 3D take the same input format | `dem2d` is a flag set, `dem3d` reads `.mbfcp`; no shared scenario format. |
-| 7 | `adaptive`/`reluctant` work on >1 rank | Single-rank only; needs AMReX multi-level pair list and cross-rank ghost exchange. |
 | 8 | VTU output on the default path | `dem3d` still defaults to no frames; writer is not a CLI stride flag. |
 | 10 | `--dt-source grid` becomes the default where safe | Controller is wired for adaptive/reluctant and rejected for nogrid/regular; still opt-in. |
 
@@ -27,9 +26,8 @@ Completed rows are removed; see `docs/ARCHITECTURE.md` for the detailed open lis
 | # | Goal | Notes |
 |---|---|---|
 | 12 | Chapter 3 hopper study | Hopper meshes exist; 1000-particle / 10–40-triangle symmetry metrics (`IEx/IEmass/Mx/Mm/Varx/Varm`) do not. |
-| 13 | Cross-rank ghost exchange for the hierarchy | Other half of item 7. |
 | 14 | SIMD batching (thesis 5.8 / Algorithm 7) | Compiler `omp simd` only; explicit AVX2/AVX-512 batch path and benchmarks still open. |
-| 15 | GPU / partitioned contact (8.3) | Only after 7/13 give a correct parallel baseline. |
+| 15 | GPU / partitioned contact (8.3) | Correct multi-rank hierarchy baseline now exists; GPU/partitioned contact remains open. |
 
 Additional open items (offline convex decomposition, AMReX persistent-contact/
 calibration parity, dynamic-dt subcycling, threading/NUMA) are tracked in

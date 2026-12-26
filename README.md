@@ -49,9 +49,9 @@ Updates are summarised per week (newest first).
   (`manifold_cube_stack`), manifold continuity (`manifold_normal_continuity`),
   1-vs-N thread determinism (`persistent_parallel_determinism`, `parallel`) and
   the new mixed-scene `integrated_scene` smoke test; `docs/ARCHITECTURE.md` and
-  `TODO/TODO.md` now describe the final contact methodology (35/35 ctest
-  passing). See `tests/integrated_scene_test.cpp` and `docs/ARCHITECTURE.md`
-  §5/§7/§11.
+  `TODO/TODO.md` describe the final contact methodology (the current AMReX MPI
+  tree passes 39/39 ctest, including np1/np2/np4). See
+  `tests/integrated_scene_test.cpp` and `docs/ARCHITECTURE.md` §5/§7/§11.
 - **Week of 2026-12-21:** Benchmark and hopper performance campaign — AVX2/SSE2
   penalty-block verdicts (`docs/SOLVER-FINDINGS.md`), gate hoist + `hybrid2d`
   SIMD 2D fallback, dense-stack workload, serial broadphase half-halo/reach fix
@@ -119,7 +119,7 @@ output/       generated artefacts, git-ignored
 
 ```sh
 cmake -S . -B builds/build_main -DCMAKE_BUILD_TYPE=Release
-cmake --build builds/build_main -j && (cd builds/build_main && ctest)   # all tests pass on the serial build
+cmake --build builds/build_main -j && (cd builds/build_main && ctest)   # 39/39 with AMReX MPI
 ```
 
 Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.
@@ -153,8 +153,14 @@ implements `regular`/`adaptive`/`reluctant` with `GridHierarchy` and keeps
 
 All four must produce the same contact set - that is what `tests/grid_modes_test.cpp`
 (AMReX) and the serial grid-mode check in `tests/broadphase_test.cpp` assert.
-`adaptive`/`reluctant` are single-rank only: they replace AMReX's neighbour list
-with the hierarchy, so there is no cross-rank ghost exchange.
+`adaptive`/`reluctant` also work across MPI ranks: every rank gathers the
+global body snapshot, builds the same `GridHierarchy` candidate pair list, and
+evaluates only its own real endpoints against local and AMReX ghost-filled
+partner views. `contactPairs`/`contactPairCount` gather the unique sorted
+global pair set, and `dynamicDt` uses the same global bodies/pairs/`hMin` on
+every rank. The `dem_phase1_amrex_np1/np2/np4` ctests check pair equality with
+serial brute force, serial velocity parity, partition invariance and dynamicDt
+rank consistency.
 
 `--dt-source grid` hands the step to the chapter-7 controller
 (`tests/dt_controller_test.cpp`). It is supported for `adaptive` and `reluctant`

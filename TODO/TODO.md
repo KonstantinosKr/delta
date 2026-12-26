@@ -1,7 +1,8 @@
 # TODO
 
-Status: **35/35 ctest pass** on the serial build (`DELTA_USE_AMREX=OFF`, OpenMP
-on). Benchmarks were not run in this dev container; speedup is unmeasured.
+Status: **39/39 ctest pass** with the AMReX MPI backend (`DELTA_USE_AMREX=ON`,
+AMReX 25.11 MPI, OpenMP on). Benchmarks were not run in this dev container;
+speedup is unmeasured.
 
 ## Implemented (kept for reference, not active work)
 
@@ -38,6 +39,12 @@ on). Benchmarks were not run in this dev container; speedup is unmeasured.
   falling sphere, 1-vs-N determinism), cache pair identity under shared global
   IDs (`persistent_shared_global_ids`) and chapter-7 stability-cap coverage
   (`dt_controller`, also built/run in the serial suite).
+- AMReX multi-rank Adaptive/Reluctant support: global body snapshot and
+  ghost-filled partner views for cross-rank hierarchy pairs, unique pair
+  reporting, global sorted `contactPairs`/`contactPairCount`, and
+  rank-consistent `dynamicDt`; covered at np1/np2/np4 by
+  `dem_phase1_amrex_np*` (Regular/Adaptive/Reluctant pair equality with serial
+  brute force, serial velocity parity, partition invariance, dynamicDt).
 
 ## Open
 
@@ -50,8 +57,6 @@ on). Benchmarks were not run in this dev container; speedup is unmeasured.
       `docs/ARCHITECTURE.md` §5 ("Optional load-time convex decomposition").
 - [ ] Chapter 3 hopper study: 1000 particles, 10–40 triangles, symmetry metrics
       `IEx/IEmass/Mx/Mm/Varx/Varm`.
-- [ ] AMReX multi-rank adaptive/reluctant ghost exchange and cross-rank
-      hierarchy pairs.
 - [ ] AMReX parity for the persistent contact cache/static friction (serial
       Engine only; AMReX parity tests pin the legacy law) — the DtController
       stability cap is seeded from ContactParams when dynamicDt is enabled.

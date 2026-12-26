@@ -361,7 +361,7 @@ if(DELTA_USE_AMREX AND AMReX_MPI)
   if(VTK_FOUND)
   vtk_module_autoinit(TARGETS delta_dem_amrex_test MODULES ${VTK_LIBRARIES})
 endif()
-  # Run both at one rank and at two: the parallel path's whole point is that the
+  # Run at one, two and four ranks: the parallel path's whole point is that the
   # result does not depend on the rank count. --allow-run-as-root because CI
   # here runs as root.
   add_test(NAME dem_phase1_amrex_np1
@@ -369,6 +369,9 @@ endif()
             $<TARGET_FILE:delta_dem_amrex_test>)
   add_test(NAME dem_phase1_amrex_np2
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 --allow-run-as-root
+            $<TARGET_FILE:delta_dem_amrex_test>)
+  add_test(NAME dem_phase1_amrex_np4
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 4 --allow-run-as-root
             $<TARGET_FILE:delta_dem_amrex_test>)
 elseif(DELTA_USE_AMREX)
   message(STATUS "delta_dem_amrex_test skipped: AMReX was built without MPI")

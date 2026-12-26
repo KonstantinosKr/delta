@@ -8,11 +8,11 @@ Summaries of every Markdown guide under `docs/`. Start with
 | File | Scope | Summary |
 |---|---|---|
 | [README.md](README.md) | This index | Entry point summarising every Markdown file under `docs/`, plus the versioning policy (§ Versioning). |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Current code | Authoritative map of the 3D/2D cores, narrowphase/broadphase models (`sphere`, `convex`, `bruteforce`, `penalty`, `penalty-boundary-aware`, `hybrid`, `hybrid2d`), dynamics, serial and AMReX backends, apps and test suites; notes the current 35/35 ctest baseline. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Current code | Authoritative map of the 3D/2D cores, narrowphase/broadphase models (`sphere`, `convex`, `bruteforce`, `penalty`, `penalty-boundary-aware`, `hybrid`, `hybrid2d`), dynamics, serial and AMReX backends, apps and test suites; notes the current 39/39 AMReX-MPI ctest baseline. |
 | [SPEC.md](SPEC.md) | Replication contract | Translation of the thesis algorithms into implementable rules: common conventions, thesis 6.3–6.4 grid morphologies, broadphase, contact/force laws, time-step controller and module contracts. |
 | [SOLVER-FINDINGS.md](SOLVER-FINDINGS.md) | Current benchmarks | December 2026 AVX2 campaign report (latest run `20261222-120623`): per-pair regimes, wrapper calls, thread scaling, `hybrid2d`'s SIMD 2D fallback, verdicts and ordered roadmap; §8 carries the former RESULTS.md publication note. Primary source for performance claims. |
 | [THESIS-MAPPING.md](THESIS-MAPPING.md) | Thesis ↔ code | Maps implementation units to thesis sections/algorithms, states what is replicated vs approximated vs out of scope, records known discrepancies (D1–D5), and ends with the thesis-match/performance plan status (§9). |
-| [ROADMAP.md](ROADMAP.md) | Open work | Prioritised P0/P1/P2 usability, correctness and performance goals (CLI completeness, multi-rank AMReX, broadphase/triangle models, output/CI). |
+| [ROADMAP.md](ROADMAP.md) | Open work | Prioritised P0/P1/P2 usability, correctness and performance goals (CLI completeness, distributed hierarchy performance, broadphase/triangle models, output/CI). |
 | [HISTORY.md](HISTORY.md) | Historical archive | Combined archived material: AMReX backend work report (2026-11-12), Parallel/SIMD plan and measurements, and the pre-gate plot audit notes. |
 | [CONTACT-DETECTION-NOTES.md](CONTACT-DETECTION-NOTES.md) | Historical investigation | Working notes from the hopper bug investigation: six fixed contact-path defects; kept separate because the hopper bug report PDF links to it. |
 | [VERSIONS.md](VERSIONS.md) | Version history | Generated one-entry-per-commit changelog for every commit reachable from `master`, with sequential `vNNNN` IDs, dates, SHAs, change stats and touched paths. |
