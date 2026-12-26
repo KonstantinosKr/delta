@@ -117,6 +117,12 @@ struct DemParallelConfig
 /*
  * Parallel AMReX-backed counterpart of delta::core::Engine.
  *
+ * Requirement: every delta global id must be unique across all free particles
+ * and obstacles. Every lookup (index map, ordinal resolution, global body
+ * snapshot, pair reporting) keys by global id, so initFrom() aborts on a
+ * duplicate instead of silently corrupting physics. Shared-ID body pieces are
+ * a serial-Engine/GPU feature only.
+ *
  * Per step it runs the serial physics in the serial order:
  *   clearNeighbors -> Redistribute -> fillNeighbors -> updateNeighbors ->
  *   buildNeighborList(CheckPair, reach) ->

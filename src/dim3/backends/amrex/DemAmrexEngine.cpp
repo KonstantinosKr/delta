@@ -283,6 +283,36 @@ void delta::core::parallel::DemAmrexEngine::initFrom(
   _reach *= 2.0;
   _minReach *= 2.0;
 
+  /* Fail fast on duplicate global ids: _indexOfGlobalId, freeOrdinalOf and the
+   * global body snapshot all key by gid, so two free particles (or a free
+   * particle and an obstacle) sharing an id would silently collapse onto one
+   * slot - forces applied to the wrong body, a phantom averaged body in the
+   * hierarchy, and undercounted contact pairs - with rank-consistent
+   * diagnostics that no parity test can catch. Shared-ID seam pieces remain a
+   * serial-Engine/GPU feature; the AMReX backend requires unique ids. */
+  {
+    std::map<int, std::string> seen;
+    for (std::size_t k = 0; k < records.size(); ++k) {
+      const Record& r = records[k];
+      const int gid = readable(r).getGlobalParticleID();
+      const std::string kind = readable(r).getIsObstacle() ? "obstacle" : "particle";
+      std::map<int, std::string>::const_iterator dup = seen.find(gid);
+      if (dup != seen.end()) {
+        char msg[256];
+        std::snprintf(msg, sizeof(msg),
+                      "duplicate global id %d (input index %zu, %s) collides with "
+                      "input index %s: the AMReX backend keys every lookup by "
+                      "global id and requires unique ids; use the serial or GPU "
+                      "backend for shared-ID body pieces",
+                      gid, k, kind.c_str(), dup->second.c_str());
+        abortHere(msg);
+      }
+      char kindBuf[16];
+      std::snprintf(kindBuf, sizeof(kindBuf), "%zu:%s", k, kind.c_str());
+      seen[gid] = kindBuf;
+    }
+  }
+
   _recordToFree.assign(records.size(), -1);
   _gidOfFree.reserve(_freeRecord.size());
   for (std::size_t f = 0; f < _freeRecord.size(); ++f) {

@@ -76,6 +76,15 @@ container; speedup is unmeasured.
 - [ ] AMReX parity for the persistent contact cache/static friction (serial
       Engine only; AMReX parity tests pin the legacy law) — the DtController
       stability cap is seeded from ContactParams when dynamicDt is enabled.
+- [ ] Scenario key / CLI flag for `ContactParams::frictionLaw` and the other
+      Phase-2/3 contact parameters: today the law selection is library-level
+      (`setParams`) only, so an app user cannot revert to
+      `LegacyVelocityDamping` from a scenario file.
+- [ ] Optional GPU OpenMP-reduction mapping audit: `GpuDemEngine.cpp` uses
+      `map(tofrom:)` on the two reduction variables (`dtBound`, `maxF`); the
+      interaction of an explicitly mapped list item that is also a reduction
+      variable is implementation-defined — rely on implicit mapping instead and
+      verify on hardware.
 
 ### Performance (single machine)
 - [ ] Offline/scheduled SIMD batching for Algorithm 7 hybrid/penalty lanes

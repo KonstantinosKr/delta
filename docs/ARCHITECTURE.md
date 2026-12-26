@@ -596,7 +596,11 @@ pairs and diagnostics partition-independent, while AMReX's ghost-filled
 neighbour exchange supplies the cross-rank partner views. Limits:
 `--collision-model` non-sphere is rejected for `--backend amrex`; the hierarchy
 build itself is replicated on every rank (correctness path, not yet a
-distributed-hierarchy optimisation).
+distributed-hierarchy optimisation). The AMReX backend additionally requires
+**unique delta global ids** across all free particles and obstacles: every
+lookup and the global body snapshot key by gid, so `initFrom` fails fast
+(abort) on a duplicate — shared-ID body pieces are a serial/GPU feature only
+(`dem_phase1_amrex_dupgid` pins the guard; see `DemAmrexEngine.h`).
 
 ### GPU / OpenMP target offload backend
 

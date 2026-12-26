@@ -27,12 +27,17 @@ namespace delta {
 	namespace forces {
 
 		/*
-		 * Contact-law parameters for this process. Defaults are the old
-		 * SSPRING/SDAMPER/FRICTION macro values, so a run that never calls
-		 * setParams() behaves exactly as before. Free functions rather than a
-		 * constructor argument because springSphere() and friction() are called
-		 * from the per-contact loops where threading a struct through every call
-		 * would churn the whole file for no gain.
+		 * Contact-law parameters for this process. The normal spring/dashpot and
+		 * gravity defaults are the old SSPRING/SDAMPER macro values (pinned
+		 * bit-identical by tests/contact_law_baseline_test.cpp), but the default
+		 * friction law is the Phase-2 PersistentTangentialSpring, not the old
+		 * instantaneous velocity damping: a run that never calls setParams()
+		 * therefore differs from pre-Phase-2 friction. Select
+		 * ContactLaw::LegacyVelocityDamping via setParams() to reproduce it
+		 * (no scenario key / CLI flag maps to frictionLaw yet - see TODO).
+		 * Free functions rather than a constructor argument because springSphere()
+		 * and friction() are called from the per-contact loops where threading a
+		 * struct through every call would churn the whole file for no gain.
 		 */
 		const delta::core::ContactParams& params();
 		void setParams(const delta::core::ContactParams& p);

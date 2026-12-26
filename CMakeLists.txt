@@ -428,6 +428,15 @@ endif()
   add_test(NAME dem_phase1_amrex_np4
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 4 --allow-run-as-root
             $<TARGET_FILE:delta_dem_amrex_test>)
+  # Duplicate-global-id guard: initFrom must abort on a default-ID scene, so
+  # the test binary exits non-zero only when the guard is missing (WILL_FAIL).
+  add_executable(delta_dem_amrex_dupgid_test
+    "${PROJECT_SOURCE_DIR}/tests/dem_phase1_amrex_dupgid_test.cpp")
+  target_link_libraries(delta_dem_amrex_dupgid_test PRIVATE delta3d_core)
+  add_test(NAME dem_phase1_amrex_dupgid
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 --allow-run-as-root
+            $<TARGET_FILE:delta_dem_amrex_dupgid_test>)
+  set_tests_properties(dem_phase1_amrex_dupgid PROPERTIES WILL_FAIL TRUE)
 elseif(DELTA_USE_AMREX)
   message(STATUS "delta_dem_amrex_test skipped: AMReX was built without MPI")
 endif()
