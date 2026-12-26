@@ -43,8 +43,12 @@ public:
 	 * returns the records, matching the serial Engine accessor. */
 	std::vector<delta::core::data::ParticleRecord>& getParticleRecords();
 
-	/* Sphere-sphere contact pairs found by the last detection pass. */
-	std::size_t contactPairCount() const { return static_cast<std::size_t>(_contactCount); }
+	/* Unique global-id particle pairs resolved by the last detection pass,
+	 * matching serial Engine::getContactPairs() (shared global IDs collapse). */
+	std::size_t contactPairCount() const { return static_cast<std::size_t>(_contactPairCount); }
+	/* Raw sphere-sphere contact entries (may exceed contactPairCount() when
+	 * bodies share global IDs). */
+	std::size_t contactCount() const { return static_cast<std::size_t>(_contactCount); }
 	iREAL maxForceMagnitude() const { return _maxForce; }
 	iREAL stepSize() const { return _dtCurrent; }
 
@@ -58,6 +62,7 @@ private:
 	int _pairCount;
 	int _contactCapacity;
 	int _contactCount;
+	int _contactPairCount;
 	int _prevCount;
 	iREAL _configuredDt;
 	iREAL _dtCurrent;
@@ -75,6 +80,8 @@ private:
 	std::vector<unsigned char> _flag;
 	std::vector<int> _offset;
 	std::vector<int> _contactByPair;
+	std::vector<int> _contactGidLow;
+	std::vector<int> _contactGidHigh;
 	std::vector<delta::core::data::ParticleRecord> _records;
 };
 

@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <set>
 #include <stdexcept>
+#include <utility>
 
 #include "core/ContactParams.h"
 #include "core/data/Structure.h"
@@ -42,6 +44,7 @@ GpuDemEngine::GpuDemEngine(
 	  _pairCount(0),
 	  _contactCapacity(0),
 	  _contactCount(0),
+	  _contactPairCount(0),
 	  _prevCount(0),
 	  _configuredDt(meta.dt),
 	  _dtCurrent(meta.dt),
@@ -138,6 +141,8 @@ GpuDemEngine::GpuDemEngine(
 	_contactByPair.assign(static_cast<std::size_t>(_pairCount), -1);
 	_c.resize(static_cast<std::size_t>(_contactCapacity));
 	_prev.resize(static_cast<std::size_t>(_contactCapacity));
+	_contactGidLow.assign(static_cast<std::size_t>(_contactCapacity), 0);
+	_contactGidHigh.assign(static_cast<std::size_t>(_contactCapacity), 0);
 
 	enterDeviceData();
 }
@@ -158,6 +163,8 @@ void GpuDemEngine::enterDeviceData()
 	unsigned char* flag = _flag.data();
 	int* offset = _offset.data();
 	int* contactByPair = _contactByPair.data();
+	int* contactGidLow = _contactGidLow.data();
+	int* contactGidHigh = _contactGidHigh.data();
 
 	if (_n > 0)
 	{
@@ -168,7 +175,8 @@ void GpuDemEngine::enterDeviceData()
 		#pragma omp target enter data map(to: pairI[0:_pairCount], pairJ[0:_pairCount]) \
 			map(alloc: flag[0:_pairCount], offset[0:_pairCount], contactByPair[0:_pairCount])
 	}
-	#pragma omp target enter data map(alloc: contacts[0:_contactCapacity], prev[0:_contactCapacity])
+	#pragma omp target enter data map(alloc: contacts[0:_contactCapacity], prev[0:_contactCapacity], \
+		contactGidLow[0:_contactCapacity], contactGidHigh[0:_contactCapacity])
 	_deviceDataActive = true;
 }
 
@@ -182,6 +190,8 @@ void GpuDemEngine::exitDeviceData()
 	unsigned char* flag = _flag.data();
 	int* offset = _offset.data();
 	int* contactByPair = _contactByPair.data();
+	int* contactGidLow = _contactGidLow.data();
+	int* contactGidHigh = _contactGidHigh.data();
 
 	if (_n > 0)
 	{
@@ -192,7 +202,8 @@ void GpuDemEngine::exitDeviceData()
 		#pragma omp target exit data map(delete: pairI[0:_pairCount], pairJ[0:_pairCount], \
 			flag[0:_pairCount], offset[0:_pairCount], contactByPair[0:_pairCount])
 	}
-	#pragma omp target exit data map(delete: contacts[0:_contactCapacity], prev[0:_contactCapacity])
+	#pragma omp target exit data map(delete: contacts[0:_contactCapacity], prev[0:_contactCapacity], \
+		contactGidLow[0:_contactCapacity], contactGidHigh[0:_contactCapacity])
 	_deviceDataActive = false;
 }
 
@@ -200,6 +211,7 @@ void GpuDemEngine::step()
 {
 	if (_n <= 0) { return; }
 	if (_configuredDt > 0.0) { _dtCurrent = _configuredDt; }
+	if (_resolveContacts) { _contactPairCount = 0; }
 	const double dtDetect = _dtCurrent;
 	const GpuContactParams prm = makeContactParams();
 
@@ -211,6 +223,8 @@ void GpuDemEngine::step()
 	unsigned char* flag = _flag.data();
 	int* offset = _offset.data();
 	int* contactByPair = _contactByPair.data();
+	int* contactGidLow = _contactGidLow.data();
+	int* contactGidHigh = _contactGidHigh.data();
 	const int n = _n;
 	const int pairCount = _pairCount;
 	const int capacity = _contactCapacity;
@@ -274,7 +288,8 @@ void GpuDemEngine::step()
 			/* Pass 2: write compact sphere contact records in pair order. */
 			#pragma omp target parallel for map(present, alloc: parts[0:n], pairI[0:pairCount], \
 				pairJ[0:pairCount], flag[0:pairCount], offset[0:pairCount], \
-				contactByPair[0:pairCount], contacts[0:capacity])
+				contactByPair[0:pairCount], contacts[0:capacity], \
+				contactGidLow[0:capacity], contactGidHigh[0:capacity])
 			for (int pidx = 0; pidx < pairCount; ++pidx)
 			{
 				if (!flag[pidx]) { continue; }
@@ -315,6 +330,8 @@ void GpuDemEngine::step()
 				c.normalForce = 0.0;
 				c.previousNormalForce = 0.0;
 				c.slipping = 0;
+				contactGidLow[slot] = (a.globalId < b.globalId) ? a.globalId : b.globalId;
+				contactGidHigh[slot] = (a.globalId < b.globalId) ? b.globalId : a.globalId;
 				contactByPair[pidx] = slot;
 			}
 
@@ -581,6 +598,16 @@ void GpuDemEngine::step()
 				pc.active = 1;
 			}
 			_prevCount = count;
+			#pragma omp target update from(contactGidLow[0:count])
+			#pragma omp target update from(contactGidHigh[0:count])
+			std::set<std::pair<int, int> > uniquePairs;
+			for (int k = 0; k < count; ++k)
+			{
+				uniquePairs.insert(std::make_pair(
+					_contactGidLow[static_cast<std::size_t>(k)],
+					_contactGidHigh[static_cast<std::size_t>(k)]));
+			}
+			_contactPairCount = static_cast<int>(uniquePairs.size());
 		}
 		else
 		{

@@ -112,6 +112,28 @@ void checkFinite(const delta::core::data::ParticleRecord& r)
   for (int k = 0; k < 9; ++k) { CHECK(std::isfinite(r._orientation[k])); }
 }
 
+void compareRecords(const std::vector<delta::core::data::ParticleRecord>& ref,
+                    const std::vector<delta::core::data::ParticleRecord>& got,
+                    iREAL tol)
+{
+  CHECK(ref.size() == got.size());
+  for (std::size_t i = 0; i < ref.size(); ++i)
+  {
+    checkFinite(ref[i]);
+    checkFinite(got[i]);
+    for (int d = 0; d < 3; ++d)
+    {
+      CHECK_NEAR(got[i]._centre[d], ref[i]._centre[d], tol);
+      CHECK_NEAR(got[i]._centreOfMass[d], ref[i]._centreOfMass[d], tol);
+      CHECK_NEAR(got[i]._linearVelocity[d], ref[i]._linearVelocity[d], tol);
+      CHECK_NEAR(got[i]._angularVelocity[d], ref[i]._angularVelocity[d], tol);
+      CHECK_NEAR(got[i]._refAngularVelocity[d], ref[i]._refAngularVelocity[d], tol);
+    }
+    for (int k = 0; k < 9; ++k)
+      CHECK_NEAR(got[i]._orientation[k], ref[i]._orientation[k], tol);
+  }
+}
+
 }  // namespace
 
 #if defined(DELTA_ENABLE_GPU)
@@ -120,6 +142,7 @@ void checkFinite(const delta::core::data::ParticleRecord& r)
 #endif
 #include <omp.h>
 #include "dim3/backends/gpu/GpuDemEngine.h"
+#include "dim3/geometry/structure/Mesh.h"
 
 int main()
 {
@@ -209,7 +232,171 @@ int main()
                 steps, objects.size(), maxPosDiff, maxVelDiff, maxOriDiff);
   }
 
-  /* ---- 2. Deterministic repeated runs ---------------------------------- */
+  /* ---- 2. Boundary-wall response vs serial ----------------------------- */
+  {
+    const std::array<iREAL, 6> box = {{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}};
+    std::vector<Object> objects;
+    objects.push_back(makeSphere(0, 0.020, 0.025, 0.500, 0.500,
+                                 -10.0, 0.30, 0.00, 0.0, 0.0, 2.0));
+    objects.push_back(makeSphere(1, 0.020, 0.975, 0.500, 0.500,
+                                 10.0, -0.20, 0.00, 0.0, 0.0, -1.0));
+    const auto meta = baseMeta(1.0e-3, false);
+    delta::core::Engine serial(objects, box, meta);
+    delta::gpu::GpuDemEngine gpu(objects, box, meta);
+
+    bool hitLowWall = false;
+    bool hitHighWall = false;
+    for (int step = 0; step < 5; ++step)
+    {
+      serial.iterate();
+      gpu.step();
+      CHECK(serial.getContactPairs().size() == 0);
+      CHECK(gpu.contactPairCount() == 0);
+      auto& ref = serial.getParticleRecords();
+      auto& got = gpu.getParticleRecords();
+      compareRecords(ref, got, 1e-9);
+      CHECK_NEAR(gpu.stepSize(), serial.getState().getStepSize(), 1e-15);
+      CHECK_NEAR(gpu.maxForceMagnitude(), serial.getMaxForceMagnitude(), 1e-6);
+      if (step == 0)
+      {
+        // A hit the low-x wall (negative approach -> reflected positive), B
+        // hit the high-x wall (positive approach -> reflected negative).
+        CHECK(got[0]._linearVelocity[0] > 0.0);
+        CHECK(got[1]._linearVelocity[0] < 0.0);
+        CHECK_NEAR(got[0]._centre[0], 0.020, 1e-12);
+        CHECK_NEAR(got[1]._centre[0], 0.980, 1e-12);
+        CHECK(gpu.maxForceMagnitude() > 1.0);
+        hitLowWall = got[0]._linearVelocity[0] > 0.0;
+        hitHighWall = got[1]._linearVelocity[0] < 0.0;
+      }
+    }
+    CHECK(hitLowWall);
+    CHECK(hitHighWall);
+    std::printf("gpu_offload: boundary-wall equivalence OK (low+high walls hit)\n");
+  }
+
+  /* ---- 3. Shared global particle IDs ----------------------------------- */
+  {
+    std::vector<Object> objects;
+    objects.push_back(makeSphere(0, 0.020, 0.480, 0.500, 0.500,
+                                 0.01, 0.00, 0.00, 0.0, 0.0, 1.0));
+    objects.push_back(makeSphere(0, 0.020, 0.495, 0.500, 0.500,
+                                 -0.01, 0.01, 0.00, 0.0, 1.0, 0.0));
+    objects.push_back(makeSphere(0, 0.020, 0.487, 0.510, 0.500,
+                                 0.00, 0.00, 0.01, 0.0, 0.0, 0.0));
+    const auto meta = baseMeta(1.0e-5, false);
+    delta::core::Engine serial(objects, boundary, meta);
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    bool sawSharedContacts = false;
+    for (int step = 0; step < 5; ++step)
+    {
+      serial.iterate();
+      gpu.step();
+      CHECK(serial.getContactPairs().size() == gpu.contactPairCount());
+      CHECK(gpu.contactPairCount() == 1);  // all three share global id 0
+      CHECK(gpu.contactCount() > gpu.contactPairCount());
+      sawSharedContacts = true;
+      compareRecords(serial.getParticleRecords(), gpu.getParticleRecords(), 1e-9);
+      CHECK_NEAR(gpu.stepSize(), serial.getState().getStepSize(), 1e-15);
+      CHECK_NEAR(gpu.maxForceMagnitude(), serial.getMaxForceMagnitude(), 1e-6);
+    }
+    CHECK(sawSharedContacts);
+    std::printf("gpu_offload: shared-global-id contactPairCount OK (serial parity)\n");
+  }
+
+  /* ---- 4. Legacy velocity-damping friction law ------------------------- */
+  {
+    delta::core::ContactParams legacy = params;
+    legacy.frictionLaw = delta::core::ContactLaw::LegacyVelocityDamping;
+    delta::contact::forces::setParams(legacy);
+    const auto objects = makeCluster();
+    const auto meta = baseMeta(dt, true);
+    delta::core::Engine serial(objects, boundary, meta);
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    for (int step = 0; step < 5; ++step)
+    {
+      serial.iterate();
+      gpu.step();
+      CHECK(serial.getContactPairs().size() == gpu.contactPairCount());
+      compareRecords(serial.getParticleRecords(), gpu.getParticleRecords(), 1e-9);
+      CHECK_NEAR(gpu.stepSize(), serial.getState().getStepSize(), 1e-15);
+      CHECK_NEAR(gpu.maxForceMagnitude(), serial.getMaxForceMagnitude(), 1e-6);
+    }
+    delta::contact::forces::setParams(params);
+    std::printf("gpu_offload: legacy friction law equivalence OK\n");
+  }
+
+  /* ---- 5. Explicit dt stability cap ------------------------------------ */
+  {
+    std::vector<Object> objects;
+    objects.push_back(makeSphere(0, 0.020, 0.480, 0.500, 0.500,
+                                 0.02, 0.00, 0.00, 0.0, 0.0, 0.0, 0.002));
+    objects.push_back(makeSphere(1, 0.020, 0.495, 0.500, 0.500,
+                                 -0.01, 0.01, 0.00, 0.0, 0.0, 0.0, 0.002));
+    const auto meta = baseMeta(1.0e-2, false);  // larger than stability bound
+    delta::core::Engine serial(objects, boundary, meta);
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    for (int step = 0; step < 3; ++step)
+    {
+      serial.iterate();
+      gpu.step();
+      CHECK(gpu.stepSize() < meta.dt);
+      CHECK_NEAR(gpu.stepSize(), serial.getState().getStepSize(), 1e-15);
+      compareRecords(serial.getParticleRecords(), gpu.getParticleRecords(), 1e-9);
+      CHECK(serial.getContactPairs().size() == gpu.contactPairCount());
+      CHECK_NEAR(gpu.maxForceMagnitude(), serial.getMaxForceMagnitude(), 1e-6);
+    }
+    std::printf("gpu_offload: stability dt-cap equivalence OK\n");
+  }
+
+  /* ---- 6. Rejected inputs (non-sphere model / meshed body) ------------- */
+  {
+    const auto objects = makeCluster();
+    auto badMeta = baseMeta(dt, false);
+    badMeta.modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+    bool threwModel = false;
+    try
+    {
+      delta::gpu::GpuDemEngine bad(objects, boundary, badMeta);
+    }
+    catch (const std::invalid_argument&)
+    {
+      threwModel = true;
+    }
+    CHECK(threwModel);
+
+    // Minimal closed tetrahedron mesh body: the GPU backend is sphere-only.
+    std::vector<iREAL> xs, ys, zs;
+    const iREAL v[4][3] = {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0},
+                           {0.0, 0.1, 0.0}, {0.0, 0.0, 0.1}};
+    const int faces[4][3] = {{1, 2, 3}, {0, 1, 3}, {0, 2, 1}, {0, 3, 2}};
+    for (int f = 0; f < 4; ++f)
+      for (int k = 0; k < 3; ++k)
+      {
+        const int vi = faces[f][k];
+        xs.push_back(v[vi][0]);
+        ys.push_back(v[vi][1]);
+        zs.push_back(v[vi][2]);
+      }
+    delta::geometry::mesh::Mesh mesh(xs, ys, zs);
+    std::vector<Object> meshed;
+    meshed.push_back(Object("mesh", 0, &mesh, {{0.5, 0.5, 0.5}},
+                            MaterialType::WOOD, true, true, true, 0.01,
+                            {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    bool threwMesh = false;
+    try
+    {
+      delta::gpu::GpuDemEngine bad(meshed, boundary, baseMeta(dt, false));
+    }
+    catch (const std::invalid_argument&)
+    {
+      threwMesh = true;
+    }
+    CHECK(threwMesh);
+    std::printf("gpu_offload: non-sphere/mesh rejection OK\n");
+  }
+
+  /* ---- 7. Deterministic repeated runs ---------------------------------- */
   {
     const auto objects = makeCluster();
     const auto meta = baseMeta(dt, true);
@@ -241,7 +428,7 @@ int main()
     std::printf("gpu_offload: repeated-run determinism OK (bit-identical)\n");
   }
 
-  /* ---- 3. Multi-step stability with gravity and boundary walls --------- */
+  /* ---- 8. Multi-step stability with gravity and boundary walls --------- */
   {
     const auto objects = makeCluster();
     const auto meta = baseMeta(dt, true);

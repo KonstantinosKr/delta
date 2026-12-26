@@ -144,10 +144,12 @@ if(DELTA_ENABLE_GPU)
     DELTA_GPU_BACKEND_NAME=\"OPENMP\")
   if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # Compile target regions for the NVPTX offload target as well as the host
-    # fallback path. No GPU is present in this container, so runtime validation
-    # runs with OMP_TARGET_OFFLOAD=disabled.
+    # fallback path. -fopenmp is also required on the link line for GNU's
+    # offload crt tables; OpenMP::OpenMP_CXX alone supplies the runtime library
+    # but not that driver flag. No GPU is present in this container, so runtime
+    # validation runs with OMP_TARGET_OFFLOAD=disabled.
     target_compile_options(delta3d_core PUBLIC -foffload=nvptx-none)
-    target_link_options(delta3d_core PUBLIC -foffload=nvptx-none)
+    target_link_options(delta3d_core PUBLIC -fopenmp -foffload=nvptx-none)
   endif()
   message(STATUS "GPU: enabled (DELTA_GPU_BACKEND=${DELTA_GPU_BACKEND})")
 endif()

@@ -33,10 +33,11 @@ cmake --build builds/build_main -j
 ./builds/build_main/delta --scenario diagonal --collision-model convex
 ./builds/build_main/delta --backend amrex --mode adaptive --dt-source grid
 
-# Optional sphere-only OpenMP-target offloaded GPU backend (separate tree)
+# Optional sphere-only OpenMP-target offloaded GPU backend (separate tree).
+# GNU builds add -fopenmp -foffload=nvptx-none automatically.
 cmake -S . -B builds/build_gpu -DDELTA_USE_AMREX=OFF \
       -DDELTA_ENABLE_GPU=ON -DDELTA_GPU_BACKEND=OPENMP \
-      -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-fopenmp -foffload=nvptx-none"
+      -DCMAKE_BUILD_TYPE=Release
 cmake --build builds/build_gpu -j
 (cd builds/build_gpu && OMP_TARGET_OFFLOAD=disabled ctest --output-on-failure)
 OMP_TARGET_OFFLOAD=disabled ./builds/build_gpu/delta --backend gpu --scenario diagonal
@@ -56,7 +57,8 @@ CMake options:
 | `DELTA_GPU_BACKEND` | OPENMP | validated GPU backend; `OPENMP` target offload only |
 
 When `DELTA_ENABLE_GPU=ON` the build uses C++17 and GNU builds add
-`-foffload=nvptx-none` in addition to OpenMP's `-fopenmp`. This container has
+`-foffload=nvptx-none` to compile options and `-fopenmp -foffload=nvptx-none` to
+link options (`OpenMP::OpenMP_CXX` provides the compile `-fopenmp`). This container has
 GCC 14 with `gcc-14-offload-nvptx` but no physical GPU: the ON build is the
 nvptx-none compile check, while runtime tests explicitly set
 `OMP_TARGET_OFFLOAD=disabled` and exercise the OpenMP host fallback path.
@@ -606,7 +608,9 @@ names fail configure). With the option OFF the GPU sources are filtered out of
 - Contact compaction preserves deterministic pair order through a host prefix
   scan of the per-pair flag (shortcut: host scan, replace with a device scan
   when pair count reaches many millions; contact capacity is `n*64`, and
-  overflow raises rather than truncating).
+  overflow raises rather than truncating). `contactPairCount()` mirrors serial
+  `Engine::getContactPairs()` (unique resolved global-id pairs, so bodies sharing
+  a global ID collapse); `contactCount()` exposes the raw sphere-contact count.
 - Limitations: only sphere-sphere bodies are supported (mesh/obstacle triangle
   bodies and non-sphere collision models are rejected); broadphase is
   brute-force `O(N^2)` on device; it does not implement the AMReX grid modes or
@@ -846,7 +850,7 @@ Tools:
 | `hopper` | `tests/hopper_test.cpp` | mbfcp/hopper short run |
 | `hopper_fall` | `tests/hopper_fall_test.cpp` | spheres into meshed hopper + floor |
 | `parallel` | `tests/parallel_test.cpp` | OpenMP 1 vs N thread bit-identical contacts/state/kernels |
-| `gpu_offload` | `tests/gpu_offload_test.cpp` | compile-time switch OFF vs ON; ON GPU-vs-serial equivalence, repeated-run determinism, multi-step stability, host-fallback path |
+| `gpu_offload` | `tests/gpu_offload_test.cpp` | compile-time switch OFF vs ON; ON GPU-vs-serial equivalence (contacts, boundary walls, shared global IDs, legacy friction law, dt cap), repeated-run determinism, multi-step stability, non-sphere/mesh rejection, host-fallback path |
 | `gpu_cli_diagonal` / `gpu_cli_disabled` | `delta` + `tests/gpu_offload_test.cpp` | `delta --backend gpu --scenario diagonal` works when ON, rejects cleanly when OFF |
 | `frame_staging` | `tests/frame_staging_test.cpp` | FrameStaging validation/ASCII round-trip |
 

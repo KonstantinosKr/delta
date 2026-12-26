@@ -49,8 +49,10 @@ container; speedup is unmeasured.
   persistent Coulomb friction history, normal spring-dashpot force/torque
   accumulation, integration/position-orientation update and boundary walls;
   `delta --backend gpu` (sphere-only) and `gpu_offload` / `gpu_cli_*` ctests
-  (serial-equivalence within 1e-9, bit-identical repeated runs, multi-step
-  stability; ON build compiles nvptx-none target regions and runs on
+  (serial equivalence within 1e-9 covering contacts, boundary walls, shared
+  global IDs, legacy friction and dt cap; bit-identical repeated runs;
+  multi-step stability; ON build compiles nvptx-none target regions and links
+  through CMake's own `-fopenmp -foffload=nvptx-none`, and runs on
   `OMP_TARGET_OFFLOAD=disabled` host fallback).
 
 ## Open
