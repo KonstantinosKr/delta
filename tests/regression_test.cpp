@@ -187,9 +187,11 @@ int main() {
   // ---- scaleXYZ scales about the centroid; the centroid stays fixed -----
   {
     // Asymmetric tetra-ish vertex set so the centroid is not at the origin.
-    std::vector<iREAL> xs = {{1.0, 3.0, 1.0, 1.0}};
-    std::vector<iREAL> ys = {{1.0, 1.0, 3.0, 1.0}};
-    std::vector<iREAL> zs = {{1.0, 1.0, 1.0, 3.0}};
+    // Mesh expects flattened triangle triples: the four faces of the tetra
+    // formed by (1,1,1), (3,1,1), (1,3,1), (1,1,3).
+    std::vector<iREAL> xs = {{1.0, 3.0, 1.0,  1.0, 3.0, 1.0,  1.0, 1.0, 1.0,  3.0, 1.0, 1.0}};
+    std::vector<iREAL> ys = {{1.0, 1.0, 3.0,  1.0, 1.0, 1.0,  1.0, 3.0, 1.0,  1.0, 3.0, 1.0}};
+    std::vector<iREAL> zs = {{1.0, 1.0, 1.0,  1.0, 1.0, 3.0,  1.0, 1.0, 3.0,  1.0, 1.0, 3.0}};
     delta::geometry::mesh::Mesh m(xs, ys, zs);
 
     iREAL before[3];

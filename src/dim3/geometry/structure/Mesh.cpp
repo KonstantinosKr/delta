@@ -51,7 +51,7 @@ delta::geometry::mesh::Mesh::Mesh(
   iREAL max = 0;
 
   //#pragma omp parallel for
-  for(int i=0; i<xCoordinates.size(); i+=3)
+  for(int i=0; i+2 < (int)xCoordinates.size(); i+=3)
   {
 	_xCoordinates.push_back(xCoordinates[i]);
 	_yCoordinates.push_back(yCoordinates[i]);

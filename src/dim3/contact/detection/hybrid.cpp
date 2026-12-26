@@ -89,11 +89,20 @@ struct Scratch {
     }
   }
   void ensureFailed(int count) {
+    const int padded = count + delta::contact::detection::simd::kSimdLanes;
     if (static_cast<int>(fIdx.size()) < count) {
       fIdx.resize(count);
       fPos.resize(count);
-      fx.resize(3*count); fy.resize(3*count); fz.resize(3*count);
     }
+    if (static_cast<int>(fx.size()) < 3*padded) {
+      fx.resize(3*padded); fy.resize(3*padded); fz.resize(3*padded);
+    }
+    /* The tail block of a non-multiple-of-lanes failed set still issues the
+     * full SIMD load; zero the unused tail triangles so no lane reads past the
+     * live range. */
+    std::fill(fx.begin() + 3*count, fx.begin() + 3*padded, 0.0);
+    std::fill(fy.begin() + 3*count, fy.begin() + 3*padded, 0.0);
+    std::fill(fz.begin() + 3*count, fz.begin() + 3*padded, 0.0);
     if (count > fCapacity) {
       fsolved.reset(new bool[count]);
       fCapacity = count;
