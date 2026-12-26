@@ -21,10 +21,21 @@ find_package(AMReX CONFIG QUIET)
 option(DELTA_USE_AMREX "Build the AMReX-backed backend" ${AMReX_FOUND})
 option(DELTA_BUILD_AMREX_CONTACT "Build the thesis reference implementation in tests/thesis" OFF)
 option(DELTA_ENABLE_AVX2 "Compile the penalty block solver with AVX2 (4-wide, requires AVX2 CPU)" OFF)
+option(DELTA_ENABLE_GPU "Build the offloaded sphere-only GPU DEM backend" OFF)
+set(DELTA_GPU_BACKEND "OPENMP" CACHE STRING "GPU backend implementation (OPENMP target offload)")
+set_property(CACHE DELTA_GPU_BACKEND PROPERTY STRINGS OPENMP)
+string(TOUPPER "${DELTA_GPU_BACKEND}" DELTA_GPU_BACKEND_UPPER)
+if(DELTA_ENABLE_GPU AND NOT DELTA_GPU_BACKEND_UPPER STREQUAL "OPENMP")
+  message(FATAL_ERROR
+    "DELTA_GPU_BACKEND='${DELTA_GPU_BACKEND}' is not supported; valid backend: OPENMP")
+endif()
 
 if(DELTA_USE_AMREX)
   # AMReX headers need C++17 and its particle machinery needs C++20.
   set(CMAKE_CXX_STANDARD 20)
+elseif(DELTA_ENABLE_GPU)
+  # The GPU backend stays portable C++17.
+  set(CMAKE_CXX_STANDARD 17)
 else()
   set(CMAKE_CXX_STANDARD 14)
 endif()
@@ -58,6 +69,11 @@ if(NOT DELTA_USE_AMREX)
   # (serial grid-mode broadphase) and DtController.h/.cpp (pure arithmetic,
   # also exercised by the serial dt_controller ctest) have no AMReX dependency.
   list(FILTER DELTA3D_SOURCES EXCLUDE REGEX "/dim3/backends/amrex/DemAmrexEngine\\.cpp$")
+endif()
+if(NOT DELTA_ENABLE_GPU)
+  # The GPU backend (and its OpenMP target regions) is compiled only when the
+  # switch is ON; the OFF build keeps the existing CPU source set unchanged.
+  list(FILTER DELTA3D_SOURCES EXCLUDE REGEX "/dim3/backends/gpu/.*\\.cpp$")
 endif()
 list(REMOVE_ITEM DELTA3D_SOURCES ${DELTA2D_SOURCES})
 # The writer is VTK-dependent and is compiled into delta2d_io below; the
@@ -115,6 +131,27 @@ if(DELTA_ENABLE_OPENMP)
     endif()
   endif()
 endif()
+if(DELTA_ENABLE_GPU)
+  if(NOT DELTA_ENABLE_OPENMP)
+    message(FATAL_ERROR "DELTA_ENABLE_GPU=ON requires DELTA_ENABLE_OPENMP=ON")
+  endif()
+  if(NOT OpenMP_CXX_FOUND AND NOT DELTA_LIBOMP_LIBRARY)
+    message(FATAL_ERROR "DELTA_ENABLE_GPU=ON requires an OpenMP compiler/runtime")
+  endif()
+  target_compile_definitions(delta3d_core PUBLIC
+    DELTA_ENABLE_GPU=1
+    DELTA_GPU_BACKEND_OPENMP=1
+    DELTA_GPU_BACKEND_NAME=\"OPENMP\")
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Compile target regions for the NVPTX offload target as well as the host
+    # fallback path. No GPU is present in this container, so runtime validation
+    # runs with OMP_TARGET_OFFLOAD=disabled.
+    target_compile_options(delta3d_core PUBLIC -foffload=nvptx-none)
+    target_link_options(delta3d_core PUBLIC -foffload=nvptx-none)
+  endif()
+  message(STATUS "GPU: enabled (DELTA_GPU_BACKEND=${DELTA_GPU_BACKEND})")
+endif()
+
 if(assimp_FOUND)
   target_compile_definitions(delta3d_core PUBLIC DELTA_HAVE_ASSIMP)
   target_link_libraries(delta3d_core PUBLIC assimp::assimp)
@@ -299,6 +336,22 @@ add_test(NAME hopper_fall COMMAND delta_hopper_fall_test)
 add_executable(delta_parallel_test "${PROJECT_SOURCE_DIR}/tests/parallel_test.cpp")
 target_link_libraries(delta_parallel_test PRIVATE delta3d_core)
 add_test(NAME parallel COMMAND delta_parallel_test)
+
+# Compile-time GPU switch and sphere-only GPU backend validation. The OFF build
+# checks the switch is compiled out; the ON build compares against the serial
+# Engine, checks repeated-run determinism, multi-step stability and host
+# fallback execution.
+add_executable(delta_gpu_offload_test "${PROJECT_SOURCE_DIR}/tests/gpu_offload_test.cpp")
+target_link_libraries(delta_gpu_offload_test PRIVATE delta3d_core)
+add_test(NAME gpu_offload COMMAND delta_gpu_offload_test)
+set_tests_properties(gpu_offload PROPERTIES ENVIRONMENT "OMP_TARGET_OFFLOAD=disabled")
+if(DELTA_ENABLE_GPU)
+  add_test(NAME gpu_cli_diagonal COMMAND delta --backend gpu --scenario diagonal)
+  set_tests_properties(gpu_cli_diagonal PROPERTIES ENVIRONMENT "OMP_TARGET_OFFLOAD=disabled")
+else()
+  add_test(NAME gpu_cli_disabled COMMAND delta --backend gpu --scenario diagonal)
+  set_tests_properties(gpu_cli_disabled PROPERTIES WILL_FAIL TRUE)
+endif()
 
 # Speed of the contact path at 1..N threads for every model. Not a test: run it
 # by hand (tools/bench/parallel_bench.cpp).

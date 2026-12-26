@@ -1,7 +1,12 @@
 # TODO
 
-Status: **35/35 ctest pass** on the serial build (`DELTA_USE_AMREX=OFF`, OpenMP
-on). Benchmarks were not run in this dev container; speedup is unmeasured.
+Status: **37/37 ctest pass** on the serial build (`DELTA_USE_AMREX=OFF`, OpenMP
+on). The optional GPU ON build (`DELTA_ENABLE_GPU=ON`, `DELTA_GPU_BACKEND=OPENMP`,
+`-fopenmp -foffload=nvptx-none`) also passes 37/37 using the OpenMP host fallback
+path (`OMP_TARGET_OFFLOAD=disabled`); no physical GPU is available in this dev
+container, so offload-target compilation and host-fallback runtime are validated
+but hardware execution/timing are not. Benchmarks were not run in this dev
+container; speedup is unmeasured.
 
 ## Implemented (kept for reference, not active work)
 
@@ -38,6 +43,15 @@ on). Benchmarks were not run in this dev container; speedup is unmeasured.
   falling sphere, 1-vs-N determinism), cache pair identity under shared global
   IDs (`persistent_shared_global_ids`) and chapter-7 stability-cap coverage
   (`dt_controller`, also built/run in the serial suite).
+- Sphere-only GPU offload backend (`src/dim3/backends/gpu/GpuDemEngine.*`,
+  `GpuDemKernels.h`): `DELTA_ENABLE_GPU`/`DELTA_GPU_BACKEND=OPENMP` compile-time
+  switch, GPU-resident particle state, device sphere broadphase/narrowphase,
+  persistent Coulomb friction history, normal spring-dashpot force/torque
+  accumulation, integration/position-orientation update and boundary walls;
+  `delta --backend gpu` (sphere-only) and `gpu_offload` / `gpu_cli_*` ctests
+  (serial-equivalence within 1e-9, bit-identical repeated runs, multi-step
+  stability; ON build compiles nvptx-none target regions and runs on
+  `OMP_TARGET_OFFLOAD=disabled` host fallback).
 
 ## Open
 
@@ -66,8 +80,12 @@ on). Benchmarks were not run in this dev container; speedup is unmeasured.
 - [ ] Remaining serial bottlenecks: collision-map merge / `addCollision`,
       AMReX `forcePassByPairs`/hierarchy build, deterministic reductions.
 - [ ] Dynamic dt + subcycling (chapter 7) enabled by default where safe.
-- [ ] GPU offload on one workstation (GPU-resident particles, device broadphase
-      + narrowphase + force reduction).
+- [ ] GPU hardware validation/benchmarking on a workstation with a physical
+      NVIDIA GPU (current container only compiles the nvptx-none target and runs
+      the host fallback). Also remaining GPU work: sphere-vs-mesh obstacle parity,
+      device-side contact compaction instead of host prefix scan, cell-list/sort
+      broadphase to replace the `O(N^2)` device scan and `n*64` contact capacity,
+      and larger-scale tuning.
 - [ ] Threading plumbing: affinity/pinning, NUMA first-touch, persistent thread
       pool, tuned grains.
 - [ ] Run `tools/bench/run_all.sh` on a benchmark machine, record results, and

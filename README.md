@@ -4,6 +4,18 @@
 
 Updates are summarised per week (newest first).
 
+- **2026-12-27:** Offloaded sphere-only GPU DEM backend — `DELTA_ENABLE_GPU=ON`
+  with validated `DELTA_GPU_BACKEND=OPENMP` compiles OpenMP target regions for
+  `nvptx-none` (`-fopenmp -foffload=nvptx-none`), covers GPU-resident particle
+  state, device sphere broadphase/narrowphase, normal spring-dashpot + Coulomb
+  friction force/torque accumulation, persistent contact history and
+  integration/position-orientation update, and wires `delta --backend gpu`
+  (sphere only). Added `gpu_offload` and `gpu_cli_*` ctest coverage (OFF switch
+  unchanged; ON serial-equivalence within 1e-9, deterministic repeated runs,
+  multi-step stability). No physical GPU exists in this container, so runtime
+  validation uses the OpenMP host fallback (`OMP_TARGET_OFFLOAD=disabled`);
+  hardware execution/timing remains open. See `docs/ARCHITECTURE.md` §6/§10/§11
+  and `src/dim3/backends/gpu/`.
 - **2026-12-27:** Contact methodology Phase 4 — verified full triangulated
   inertia-tensor wiring through every body creation path (including the
   `Object::setMesh(x,y,z)` vector overload, `BodySpec::mesh(STL)` and mBFCp
