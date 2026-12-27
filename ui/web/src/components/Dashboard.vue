@@ -25,9 +25,9 @@ onMounted(async () => {
 });
 
 const matrix = [
-  ['serial', 'nogrid / grid', 'sphere, mesh', 'Yes', 'Reference CPU engine'],
-  ['gpu', 'nogrid', 'sphere', 'No (supported:false)', 'Shared-ID seam pieces allowed'],
-  ['amrex', 'grid', 'sphere', 'No (supported:false)', 'Duplicate body ids warned'],
+  ['serial', 'nogrid/regular/adaptive/reluctant', 'all models (sphere, convex, brute-force, penalty, hybrid...)', 'Yes', 'Reference CPU engine'],
+  ['gpu', 'nogrid/regular/adaptive/reluctant (app passes mode)', 'sphere only', 'No (supported:false)', 'Shared-ID seam pieces allowed'],
+  ['amrex', 'nogrid/regular/adaptive/reluctant', 'sphere only', 'No (supported:false)', 'Unique body ids required (fail-fast)'],
 ];
 </script>
 

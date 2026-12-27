@@ -867,7 +867,7 @@ Tools:
 
 ---
 
-## 11. Tests (current serial ctest: 45; optional UI tests when ui/ is present)
+## 11. Tests (current serial ctest: 42, or 47 with AMReX MPI; UI tests included when ui/ is present)
 
 | ctest | source | covers |
 |---|---|---|
@@ -880,6 +880,7 @@ Tools:
 | `bvh` | `tests/bvh_test.cpp` | triangle AABB BVH, pair traversal, obstacle index vs brute force |
 | `convex_narrowphase` | `tests/convex_narrowphase_test.cpp` | convexity classification, GJK/EPA oracle, touching/degenerate, near-floor scaling, split-face witnesses |
 | `convex_engine` | `tests/convex_engine_test.cpp` | Engine Convex dispatch, cache refresh, TriBvh nonconvex, ObstacleBvh filtering/order, mixed pairs, same-ID mesh-piece seam guard |
+| `penalty_boundary_aware` | `tests/penalty_boundary_aware_test.cpp` | certified interior-penalty oracle vs brute-force exact contacts (depth/margin behavior) |
 | `regression` | `tests/regression_test.cpp` | latent mesh/bounds/scenario/force regressions |
 | `contact_law_baseline` | `tests/contact_law_baseline_test.cpp` | pinned spring/dashpot/friction law, contactpoint baseline, full inertia tensor wiring (Object ctor/setMesh/vector overload, BodySpec withMesh/mesh(STL)/sphere, mBFCp convex/sphere, ParticleRecord) |
 | `manifold_cube_floor` | `tests/manifold_test.cpp` | cube-on-floor 4-point Sutherland-Hodgman manifold, normal-force normalisation |

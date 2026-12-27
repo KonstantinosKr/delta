@@ -34,7 +34,7 @@ Updates are summarised per week (newest first).
   `contactPairs`/`contactPairCount`, and rank-consistent `dynamicDt` controller.
   Added `dem_phase1_amrex_np4` and cross-rank parity/determinism assertions at
   np1/np2/np4 (`--backend amrex --mode adaptive|reluctant` now runs correctly
-  under MPI); combined tree passes 42/42 ctest with AMReX MPI. See
+  under MPI); combined tree passes 47/47 ctest with AMReX MPI. See
   `docs/ARCHITECTURE.md` and `tests/dem_phase1_amrex_test.cpp`.
 - **2026-12-27:** Offloaded sphere-only GPU DEM backend — `DELTA_ENABLE_GPU=ON`
   with validated `DELTA_GPU_BACKEND=OPENMP` compiles OpenMP target regions for
@@ -94,7 +94,7 @@ Updates are summarised per week (newest first).
   1-vs-N thread determinism (`persistent_parallel_determinism`, `parallel`) and
   the new mixed-scene `integrated_scene` smoke test; `docs/ARCHITECTURE.md` and
   `TODO/TODO.md` describe the final contact methodology (the current AMReX MPI
-  combined tree passes 42/42 ctest, including np1/np2/np4). See
+  combined tree passes 47/47 ctest, including np1/np2/np4). See
   `tests/integrated_scene_test.cpp` and `docs/ARCHITECTURE.md` §5/§7/§11.
 - **Week of 2026-12-21:** Benchmark and hopper performance campaign — AVX2/SSE2
   penalty-block verdicts (`docs/SOLVER-FINDINGS.md`), gate hoist + `hybrid2d`
@@ -163,7 +163,7 @@ output/       generated artefacts, git-ignored
 
 ```sh
 cmake -S . -B builds/build_main -DCMAKE_BUILD_TYPE=Release
-cmake --build builds/build_main -j && (cd builds/build_main && ctest)   # 42/42 with AMReX MPI (GPU off by default)
+cmake --build builds/build_main -j && (cd builds/build_main && ctest)   # 47/47 with AMReX MPI (GPU off by default)
 ```
 
 The AMReX install is built by `tools/build_amrex.sh`; it enables AMReX MPI

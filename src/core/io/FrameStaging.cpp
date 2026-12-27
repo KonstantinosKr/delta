@@ -141,6 +141,9 @@ void delta::core::io::writeVTU(const std::string& path, const std::string& name,
   auto writer = vtkSmartPointer<vtkXMLUnstructuredGridWriter>::New();
   writer->SetFileName(filename.c_str());
   writer->SetInputData(grid);
+  /* The UI/calibration parsers read the ASCII VTK subset; force ASCII even
+   * when the VTK library is available (VTK defaults to appended binary). */
+  writer->SetDataModeToAscii();
   if (!writer->Write())
     throw std::runtime_error("writeVTU: failed to write '" + filename + "'");
 

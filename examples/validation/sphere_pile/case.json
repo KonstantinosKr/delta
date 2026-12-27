@@ -49,12 +49,7 @@
   "materials": [
     {
       "id": "wood",
-      "density": 20000.0,
-      "young": 0.0,
-      "poisson": 0.0,
-      "restitution": -1.0,
-      "staticFriction": -1.0,
-      "dynamicFriction": -1.0
+      "density": 20000.0
     }
   ],
   "bodies": [

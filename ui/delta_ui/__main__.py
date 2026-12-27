@@ -51,6 +51,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("refusing to bind a non-loopback host without --allow-remote")
     binary = resolve_binary(workspace, args.binary)
     examples = Path(args.examples).resolve() if args.examples else None
+    if examples is None:
+        default_examples = os.environ.get("DELTA_UI_DEFAULT_EXAMPLES")
+        if default_examples and Path(default_examples).is_dir():
+            examples = Path(default_examples).resolve()
     dist = Path(args.dist).resolve() if args.dist else None
     app = UIApp(workspace, str(binary), examples_dir=examples, dist_dir=dist)
     server = create_server(app, args.host, args.port)

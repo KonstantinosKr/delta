@@ -78,18 +78,24 @@ def extract_metric(metric: str, summary: Dict[str, Any], frames_dir: Path,
     if not frames:
         raise ValueError(f"metric '{metric}' needs VTU frames but none were written")
     parsed = [parse_vtu(p) for p in frames]
-    idx = int(body_id)
+    target_id = int(body_id)
     velocities = []
-    for fr in parsed:
-        vel = fr["fields"].get("velocity")
-        if vel is None or idx < 0 or idx >= len(vel):
-            raise ValueError(f"body {idx} velocity missing from frames")
-        velocities.append(vel[idx])
     points = []
     for fr in parsed:
-        if idx < 0 or idx >= len(fr["points"]):
-            raise ValueError(f"body {idx} position missing from frames")
-        points.append(fr["points"][idx])
+        ids = fr["fields"].get("body_id")
+        if ids is not None:
+            sel = [i for i, bid in enumerate(ids) if int(bid) == target_id]
+        else:
+            sel = [target_id] if 0 <= target_id < len(fr["points"]) else []
+        if not sel:
+            raise ValueError(f"body {target_id} not found in VTU frames")
+        vel = fr["fields"].get("velocity")
+        if vel is None or any(i >= len(vel) for i in sel):
+            raise ValueError(f"body {target_id} velocity missing from frames")
+        k = len(sel)
+        velocities.append([sum(float(vel[i][c]) for i in sel) / k for c in range(3)])
+        pts = [fr["points"][i] for i in sel]
+        points.append([sum(float(p[c]) for p in pts) / k for c in range(3)])
     if metric == "finalSpeed":
         v = velocities[-1]
         return math.sqrt(sum(float(c) * float(c) for c in v[:3]))
@@ -100,7 +106,7 @@ def extract_metric(metric: str, summary: Dict[str, Any], frames_dir: Path,
     if metric == "restitution":
         vy0 = float(velocities[0][1])
         if abs(vy0) < 1e-15:
-            return 0.0
+            raise ValueError("restitution metric requires a nonzero initial vertical velocity")
         if vy0 < 0:
             upward = [float(v[1]) for v in velocities[1:] if float(v[1]) > 0]
         else:

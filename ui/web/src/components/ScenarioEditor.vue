@@ -69,10 +69,18 @@ const nextId = () => {
 };
 
 const addMaterial = () =>
-  s.value.materials.push({ id: 'mat' + s.value.materials.length, density: 20000, young: 0, poisson: 0, restitution: -1, staticFriction: -1, dynamicFriction: -1 });
+  s.value.materials.push({ id: 'mat' + s.value.materials.length, density: 20000 });
 const mat0 = () => s.value.materials[0]?.id || '';
+function cleanScenario() {
+  const sc = cloneScenario(s.value);
+  for (const b of sc.bodies) {
+    if (!b.material) delete b.material;
+  }
+  return sc;
+}
 function addBody(type) {
-  const common = { material: mat0(), friction: true, epsilon: 0.01 };
+  const common = { friction: true, epsilon: 0.01 };
+  if (mat0()) common.material = mat0();
   const v = { velocity: [0, 0, 0], angularVelocity: [0, 0, 0] };
   const b = {
     sphere: { type, id: nextId(), radius: 0.02, center: [0.5, 0.5, 0.5], ...v, ...common, mass: 0 },
@@ -101,7 +109,7 @@ const pick = (e, body) => upload(e.target.files[0], body);
 async function save() {
   try {
     const name = s.value.name;
-    await sendJson(`/api/scenarios/${encodeURIComponent(name)}`, 'PUT', { scenario: s.value });
+    await sendJson(`/api/scenarios/${encodeURIComponent(name)}`, 'PUT', { scenario: cleanScenario() });
     toast(`Saved ${name}`, 'success');
     refresh();
   } catch (e) {
@@ -110,7 +118,7 @@ async function save() {
 }
 async function run() {
   try {
-    const r = await sendJson('/api/runs', 'POST', { scenario: s.value });
+    const r = await sendJson('/api/runs', 'POST', { scenario: cleanScenario() });
     state.runId = r.runId;
     toast(`Run ${r.runId} ${r.status}`, 'success');
     go('run');
@@ -120,7 +128,7 @@ async function run() {
 }
 
 function showJson() {
-  jsonText.value = JSON.stringify(s.value, null, 2);
+  jsonText.value = JSON.stringify(cleanScenario(), null, 2);
   jsonOpen.value = !jsonOpen.value;
 }
 function applyJson() {
@@ -133,7 +141,7 @@ function applyJson() {
 }
 function exportJson() {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(s.value, null, 2)], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(cleanScenario(), null, 2)], { type: 'application/json' }));
   a.download = `${s.value.name || 'scenario'}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
@@ -193,11 +201,11 @@ const dup = () => (state.scenario = cloneScenario(state.scenario));
         <div class="col-6"><label class="form-label">Backend</label>
           <select v-model="s.solver.backend" class="form-select"><option>serial</option><option>gpu</option><option>amrex</option></select></div>
         <div class="col-6"><label class="form-label">Mode</label>
-          <select v-model="s.solver.mode" class="form-select"><option>nogrid</option><option>grid</option></select></div>
+          <select v-model="s.solver.mode" class="form-select"><option>nogrid</option><option>regular</option><option>adaptive</option><option>reluctant</option></select></div>
         <div class="col-6"><label class="form-label">Collision</label>
-          <select v-model="s.solver.collisionModel" class="form-select"><option>sphere</option><option>mesh</option></select></div>
+          <select v-model="s.solver.collisionModel" class="form-select"><option>sphere</option><option>convex</option><option>bruteforce</option><option>penalty</option><option>penalty-boundary-aware</option><option>hybrid</option><option>hybrid2d</option></select></div>
         <div class="col-6"><label class="form-label">dt source</label>
-          <select v-model="s.solver.dtSource" class="form-select"><option>fixed</option><option>auto</option></select></div>
+          <select v-model="s.solver.dtSource" class="form-select"><option>fixed</option><option>grid</option></select></div>
         <div class="col-4"><label class="form-label">dt</label><input v-model.number="s.solver.dt" type="number" step="any" class="form-control" /></div>
         <div class="col-4"><label class="form-label">Steps</label><input v-model.number="s.solver.steps" type="number" class="form-control" /></div>
         <div class="col-4"><label class="form-label">Seed</label><input v-model.number="s.solver.seed" type="number" class="form-control" /></div>
@@ -226,7 +234,7 @@ const dup = () => (state.scenario = cloneScenario(state.scenario));
             <div class="card"><div class="card-body row g-2 p-2">
               <div class="col-8"><input v-model="m.id" class="form-control form-control-sm" placeholder="id" /></div>
               <div class="col-4 text-end"><button class="btn btn-sm btn-outline-danger" @click="s.materials.splice(i, 1)">Remove</button></div>
-              <div v-for="k in ['density', 'young', 'poisson', 'restitution', 'staticFriction', 'dynamicFriction']" :key="k" class="col-4">
+              <div v-for="k in ['density']" :key="k" class="col-4">
                 <label class="form-label small mb-0">{{ k }}</label><input v-model.number="m[k]" type="number" step="any" class="form-control form-control-sm" />
               </div>
             </div></div>

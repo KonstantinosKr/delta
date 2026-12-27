@@ -48,7 +48,7 @@ const progress = () => {
   if (r.status === 'succeeded') return 100;
   const steps = r.summary?.steps;
   const p = r.progress;
-  if (typeof p === 'number') return p <= 1 ? p * 100 : p;
+  if (typeof p === 'number') return Math.min(100, Math.max(0, p));
   return steps && r.files?.frames?.length ? Math.min(99, (100 * r.files.frames.length) / (r.summary.frameCount || r.files.frames.length + 1)) : 0;
 };
 const metrics = ['particles', 'obstacles', 'contacts', 'maxForce', 'maxVelocity', 'finite', 'wallTimeSeconds', 'frameCount', 'backend', 'steps'];

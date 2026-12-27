@@ -72,12 +72,16 @@ void delta::core::io::writeParticleGeometryToVTK(
   buffer.pointFields.push_back({"velocity", 3, false, {}});
   buffer.pointFields.push_back({"radius", 1, false, {}});
   buffer.pointFields.push_back({"epsilon", 1, false, {}});
+  /* Point-level body id lets tools (UI calibration inspector) map a point back
+   * to the owning body; spheres have one point, meshes one per vertex. */
+  buffer.pointFields.push_back({"body_id", 1, true, {}});
   buffer.cellFields.push_back({"global_id", 1, true, {}});
   buffer.cellFields.push_back({"material", 1, true, {}});
 
   std::vector<double>& velocity = buffer.pointFields[0].data;
   std::vector<double>& radius = buffer.pointFields[1].data;
   std::vector<double>& epsilon = buffer.pointFields[2].data;
+  std::vector<double>& bodyId = buffer.pointFields[3].data;
   std::vector<double>& globalId = buffer.cellFields[0].data;
   std::vector<double>& material = buffer.cellFields[1].data;
 
@@ -95,6 +99,7 @@ void delta::core::io::writeParticleGeometryToVTK(
       velocity.push_back(geometry._linearVelocity[2]);
       radius.push_back(rad);
       epsilon.push_back(eps);
+      bodyId.push_back(geometry.getGlobalParticleID());
     };
 
     if (numberOfTriangles == 0) {

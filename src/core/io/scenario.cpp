@@ -331,8 +331,7 @@ void parseMaterials(const Json& root, LoadedScenario& loaded,
   {
     const std::string mctx = ctx + ".materials[" + std::to_string(i) + "]";
     const Json& m = (*mats)[i];
-    checkKeys(m, {"id", "density", "young", "poisson", "restitution",
-                  "staticFriction", "dynamicFriction"}, mctx);
+    checkKeys(m, {"id", "density"}, mctx);
     ParsedMaterial pm;
     const Json* id = member(m, "id");
     if (!id) failAt(mctx, "missing required key 'id'");
@@ -371,6 +370,7 @@ MaterialRef resolveMaterial(const Json& body, const std::string& ctx,
   const Json* m = member(body, "material");
   if (!m) return ref;
   const std::string id = stringAt(*m, ctx + ".material");
+  if (id.empty()) return ref;  /* empty means unset, uses default material */
   std::unordered_map<std::string, ParsedMaterial>::const_iterator it = byId.find(id);
   if (it == byId.end())
   {
@@ -967,11 +967,13 @@ void convertMbfcpToScenarioJson(const std::string& inputPath,
   Json material = Json::object();
   material["id"] = materialId;
   material["density"] = static_cast<double>(density);
-  material["young"] = static_cast<double>(legacy.bulk.young);
-  material["poisson"] = static_cast<double>(legacy.bulk.poisson);
-  material["restitution"] = -1.0;
-  material["staticFriction"] = -1.0;
-  material["dynamicFriction"] = -1.0;
+  /* Material contact fields are not wired in delta (contact parameters are
+   * global under `contact`), so only id+density are emitted here. Legacy
+   * young modulus maps to the global calibrated stiffness input when set. */
+  if (legacy.bulk.young > 0.0) {
+    root["contact"]["youngModulus"] = static_cast<double>(legacy.bulk.young);
+    root["contact"]["characteristicSize"] = 1.0;
+  }
   root["materials"].push_back(material);
 
   root["bodies"] = Json::array();

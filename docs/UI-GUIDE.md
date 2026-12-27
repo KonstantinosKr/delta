@@ -106,6 +106,8 @@ Notes:
 - Mesh bodies accept an STL `file` (ASCII/binary, resolved relative to the
   scenario; UI runs absolutize workspace-relative paths) or inline
   `vertices` + `triangles`. `kinematics` is `static` (obstacle) or `free`.
+- Materials support only `id` and `density` (contact parameters are global
+  under `contact`); unknown material keys are rejected.
 - `orientation` is a quaternion `[w, x, y, z]` (default identity).
 - `frictionLaw` is `persistent` (tangential spring/static friction, serial
   Engine default) or `legacy` (instantaneous Coulomb damping).

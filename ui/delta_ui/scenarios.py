@@ -23,10 +23,7 @@ ALLOWED_CONTACT = {
     "dynamicFriction", "restitution", "rollingFriction", "youngModulus",
     "characteristicSize", "tangentialStiffness", "stabilityFraction",
 }
-ALLOWED_MATERIAL = {
-    "id", "density", "young", "poisson", "restitution",
-    "staticFriction", "dynamicFriction",
-}
+ALLOWED_MATERIAL = {"id", "density"}
 ALLOWED_SPHERE = {
     "type", "id", "radius", "center", "velocity", "angularVelocity",
     "material", "friction", "epsilon", "mass",
@@ -183,18 +180,7 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
         material_ids.add(mid)
         if "density" in m and (not _is_finite_number(m["density"]) or m["density"] <= 0):
             raise ValueError(f"materials[{i}].density must be > 0")
-        for key in ("young", "poisson"):
-            if key in m and (not _is_finite_number(m[key]) or m[key] < 0):
-                raise ValueError(f"materials[{i}].{key} must be >= 0")
-        if "restitution" in m:
-            x = m["restitution"]
-            if not _is_finite_number(x) or (x != -1 and not (0 <= x <= 1)):
-                raise ValueError(f"materials[{i}].restitution must be in [0, 1] (or -1)")
-        for key in ("staticFriction", "dynamicFriction"):
-            if key in m:
-                x = m[key]
-                if not _is_finite_number(x) or (x != -1 and x < 0):
-                    raise ValueError(f"materials[{i}].{key} must be >= 0 (or -1)")
+
 
     bodies = scenario.get("bodies")
     if not isinstance(bodies, list):
@@ -204,8 +190,8 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
 
     def check_common(body: dict, label: str) -> None:
         mat = body.get("material")
-        if mat is not None:
-            if not isinstance(mat, str) or not mat:
+        if mat is not None and mat != "":
+            if not isinstance(mat, str):
                 raise ValueError(f"{label}.material must be a string")
             if mat not in material_ids:
                 known = f" (declared: {', '.join(sorted(material_ids))})" if material_ids else " (no materials declared)"
@@ -380,13 +366,21 @@ def load_templates(workspace: Path, examples_dir: Optional[Path] = None) -> List
             name = rel
         scenario = _rewrite_template_paths(ws, scenario_path.parent, scenario)
         title = scenario.get("ui", {}).get("title") if isinstance(scenario.get("ui"), dict) else None
-        templates.append({
+        entry = {
             "name": name,
             "title": title or scenario.get("name") or name,
             "description": scenario.get("description", ""),
-            "path": scenario_path.relative_to(ws).as_posix(),
+            "path": (scenario_path.relative_to(ws).as_posix()
+                     if scenario_path.resolve().is_relative_to(ws) else str(scenario_path.resolve())),
             "scenario": scenario,
-        })
+        }
+        cal_path = scenario_path.parent / "calibration.json"
+        if cal_path.is_file():
+            try:
+                entry["calibration"] = json.loads(cal_path.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        templates.append(entry)
     return templates
 
 
@@ -400,6 +394,7 @@ def list_saved_scenarios(workspace: Path) -> List[Dict[str, Any]]:
     d = _scenarios_dir(ws)
     for p in sorted(d.glob("*.json")):
         try:
+            safe_join(d, p.name)
             scenario = json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             continue

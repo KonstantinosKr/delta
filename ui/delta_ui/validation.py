@@ -83,6 +83,8 @@ def run_validation(jobs: Any, cases_root: Path, names: Optional[List[str]] = Non
     """Run every examples/validation/<case> through the job manager."""
     cases_root = Path(cases_root)
     results = []
+    if not cases_root.is_dir():
+        return results
     for case_dir in sorted(p for p in cases_root.iterdir() if p.is_dir()):
         if names and case_dir.name not in names:
             continue

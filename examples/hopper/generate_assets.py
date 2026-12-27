@@ -37,8 +37,10 @@ def main():
     floor = ROOT / "assets" / "floor.stl"
     box_stl(floor, -0.5, 0.5, -0.1, 0.0, -0.5, 0.5, "floor")
     # Simple outer hopper safety walls (static).
-    box_stl(ROOT / "assets" / "wall_left.stl", -0.52, -0.5, 0.0, 0.6, -0.52, 0.52, "wall_left")
-    box_stl(ROOT / "assets" / "wall_right.stl", 0.5, 0.52, 0.0, 0.6, -0.52, 0.52, "wall_right")
+    # Walls are centered boxes so Object's target-centroid placement maps
+    # their centers cleanly to the left/right hopper boundaries.
+    box_stl(ROOT / "assets" / "wall_left.stl", -0.01, 0.01, -0.3, 0.3, -0.5, 0.5, "wall_left")
+    box_stl(ROOT / "assets" / "wall_right.stl", -0.01, 0.01, -0.3, 0.3, -0.5, 0.5, "wall_right")
     # Calibration/validation cases reuse the same floor asset beside their scenario.
     for rel in ("../calibration/restitution_drop", "../calibration/inclined_plane",
                 "../calibration/angle_of_repose"):

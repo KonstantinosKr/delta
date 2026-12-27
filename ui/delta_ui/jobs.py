@@ -187,6 +187,7 @@ class JobManager:
                 meta["status"] = "cancelled"
                 meta["finishedAt"] = _now()
                 meta["error"] = ""
+                self._cancel.discard(run_id)
                 self._write_meta(run_id)
                 self._cond.notify_all()
                 return {"ok": True, "status": "cancelled"}
@@ -408,6 +409,7 @@ class JobManager:
     def _execute(self, run_id: str) -> None:
         with self._lock:
             if run_id in self._cancel or self._meta[run_id]["status"] == "cancelled":
+                self._cancel.discard(run_id)
                 return
             self._meta[run_id]["status"] = "running"
             self._meta[run_id]["startedAt"] = _now()
@@ -452,24 +454,29 @@ class JobManager:
                 log_path.write_text(error + "\n", encoding="utf-8")
             except Exception:
                 pass
+        summary = self._read_summary(run_id)
         with self._lock:
             self._procs.pop(run_id, None)
             cancelled = run_id in self._cancel or self._meta[run_id].get("status") == "cancelled"
-
-        summary = self._read_summary(run_id)
-        if cancelled:
-            self._finish(run_id, status="cancelled", finishedAt=_now(),
-                         exitCode=exit_code if exit_code is not None else -15, error="")
-        else:
-            ok = exit_code == 0
-            if summary is not None:
-                if summary.get("status") == "failed" or summary.get("finite") is False:
-                    ok = False
-                error = error or str(summary.get("error", "") or "")
+            if cancelled:
+                fields = dict(status="cancelled", finishedAt=_now(),
+                              exitCode=exit_code if exit_code is not None else -15, error="")
             else:
-                ok = False
-                error = error or "run did not produce summary.json"
-            self._finish(run_id, status="succeeded" if ok else "failed",
-                         finishedAt=_now(), exitCode=exit_code, error=error)
-        with self._lock:
+                ok = exit_code == 0
+                if summary is not None:
+                    if summary.get("status") == "failed" or summary.get("finite") is False:
+                        ok = False
+                    error = error or str(summary.get("error", "") or "")
+                else:
+                    ok = False
+                    error = error or "run did not produce summary.json"
+                fields = dict(status="succeeded" if ok else "failed",
+                              finishedAt=_now(), exitCode=exit_code, error=error)
+            self._meta[run_id].update(fields)
+            self._write_meta(run_id)
             self._cancel.discard(run_id)
+            self._cond.notify_all()
+        try:
+            self._write_report(run_id)
+        except Exception:
+            pass

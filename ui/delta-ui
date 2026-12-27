@@ -1,4 +1,21 @@
 #!/usr/bin/env sh
-# Launcher for the Delta UI workbench from a source checkout.
+# Launcher for the Delta UI workbench from a source checkout or an install prefix.
 DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-exec env PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -m delta_ui "$@"
+if [ -d "$DIR/../share/delta/ui/delta_ui" ]; then
+  UIROOT="$DIR/../share/delta/ui"
+  if [ -z "${DELTA_UI_DEFAULT_EXAMPLES:-}" ] && [ -d "$DIR/../share/delta/examples" ]; then
+    DELTA_UI_DEFAULT_EXAMPLES="$DIR/../share/delta/examples"
+    export DELTA_UI_DEFAULT_EXAMPLES
+  fi
+  if [ -z "${DELTA_BINARY:-}" ] && [ -x "$DIR/delta" ]; then
+    DELTA_BINARY="$DIR/delta"
+    export DELTA_BINARY
+  fi
+  case " $* " in
+    *" --workspace "*|*" --workspace="*) ;;
+    *) set -- --workspace "$DIR/../share/delta" "$@" ;;
+  esac
+else
+  UIROOT="$DIR"
+fi
+exec env PYTHONPATH="$UIROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m delta_ui "$@"

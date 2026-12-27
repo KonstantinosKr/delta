@@ -64,8 +64,7 @@ The writer must create missing parent directories.
     "stabilityFraction": 0.2
   },
   "materials": [
-    { "id": "wood", "density": 20000.0, "young": 0.0, "poisson": 0.0,
-      "restitution": -1.0, "staticFriction": -1.0, "dynamicFriction": -1.0 }
+    { "id": "wood", "density": 20000.0 }
   ],
   "bodies": [
     { "type": "sphere", "id": 0, "radius": 0.02, "center": [0.3, 0.5, 0.5],
@@ -94,6 +93,8 @@ Notes:
 - `orientation` is a unit quaternion `[w, x, y, z]`; default identity if
   omitted. `mass <= 0` / omitted derives mass from the material density
   (`material.density` or `contact`/default 20000 when no material ref).
+- `materials` entries support only `id` and `density`; contact parameters are
+  global under `contact` (unknown material keys are rejected).
 - `mesh.kinematics`: `"static"` (obstacle, zero inverse mass) or `"free"`.
   `file` is STL (ASCII/binary), resolved relative to the scenario directory;
   alternatively `vertices` + `triangles` define the mesh inline (the `.mbfcp`
@@ -185,7 +186,7 @@ ui/
     src/ (Vue 3 SFCs, Bootstrap 5, three.js viewer + ASCII VTU/PVD parser)
     dist/ (built static bundle committed so UI runs without npm)
   tests/
-    test_api.py  test_scenarios.py  test_jobs.py
+    test_server.py  fake_delta.py
 ```
 
 Server: Python 3 standard library only (`http.server.ThreadingHTTPServer`,
@@ -230,7 +231,7 @@ Run directory: `<workspace>/output/ui/runs/<run-id>/` containing
 ### API response shapes (binding)
 
 - `GET /api/health` → `{"ok":true,"binary":"/abs/delta","binaryExists":true,"workspace":"/abs/ws","uiDist":true,"version":"1"}`.
-- `GET /api/templates` → `{"templates":[{"name":"spheres","title":"Sphere pile","description":"...","scenario":{...}}]}`.
+- `GET /api/templates` → `{"templates":[{"name":"spheres","title":"Sphere pile","description":"...","scenario":{...},"calibration":{...}|omitted}]}` (calibration flows include their `calibration.json` metadata).
 - `GET /api/scenarios` → `{"scenarios":[{"name":"...","description":"...","scenario":{...}}]}` (saved JSON under `<workspace>/scenarios/<name>.json`).
 - `GET/PUT /api/scenarios/<name>`: GET returns `{"name":"...","scenario":{...}}`; PUT body `{"scenario":{...}}` validates JSON shape (version 1, objects/arrays) and atomically saves; returns same shape. `DELETE` → `{"ok":true}`.
 - `POST /api/runs` body `{"scenario":{...}}` OR `{"scenarioName":"..."}` OR `{"template":"..."}`, optional `"overrides":{"contact":{...},"solver":{...}}` (shallow-merged into scenario sections) → 202 `{"runId":"...","status":"queued"}`. The server resolves relative mesh `file` paths against the workspace root into absolute paths under the workspace (rejecting escapes) before writing the per-run scenario.

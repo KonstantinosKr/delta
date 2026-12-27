@@ -538,13 +538,16 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/CMakePresets.json")
 endif()
 if(EXISTS "${PROJECT_SOURCE_DIR}/ui")
   install(DIRECTORY "${PROJECT_SOURCE_DIR}/ui/"
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/delta/ui")
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/delta/ui"
+          PATTERN "node_modules" EXCLUDE
+          PATTERN "__pycache__" EXCLUDE
+          PATTERN "*.pyc" EXCLUDE)
 endif()
-foreach(DELTA_UI_LAUNCHER
-    "${PROJECT_SOURCE_DIR}/tools/ui/delta-ui"
-    "${PROJECT_SOURCE_DIR}/ui/delta-ui"
-    "${PROJECT_SOURCE_DIR}/ui/bin/delta-ui")
-  if(EXISTS "${DELTA_UI_LAUNCHER}")
-    install(PROGRAMS "${DELTA_UI_LAUNCHER}" DESTINATION "${CMAKE_INSTALL_BINDIR}")
-  endif()
-endforeach()
+if(EXISTS "${PROJECT_SOURCE_DIR}/examples")
+  install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/"
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/delta/examples")
+endif()
+if(EXISTS "${PROJECT_SOURCE_DIR}/ui/delta-ui")
+  install(PROGRAMS "${PROJECT_SOURCE_DIR}/ui/delta-ui"
+          DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()

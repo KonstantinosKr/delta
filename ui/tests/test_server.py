@@ -124,6 +124,9 @@ class UIServerTests(unittest.TestCase):
         by_name = {t["name"]: t for t in templates["templates"]}
         self.assertIn("spheres", by_name)
         self.assertIn("calibration/restitution_drop", by_name)
+        cal = by_name["calibration/restitution_drop"].get("calibration")
+        self.assertIsInstance(cal, dict)
+        self.assertEqual(cal.get("vary"), "dashpot")
         code, one = self.jsonreq("GET", "/api/templates/spheres")
         self.assertEqual(code, 200)
         self.assertEqual(one["name"], "spheres")
@@ -185,10 +188,20 @@ class UIServerTests(unittest.TestCase):
         c = copy.deepcopy(scenario)
         del c["version"]
         invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["materials"][0]["young"] = 1e9
+        invalid_cases.append(c)  # unsupported material contact field
         for i, c in enumerate(invalid_cases):
             code, err = self.jsonreq("PUT", f"/api/scenarios/bad_{i}", {"scenario": c})
             self.assertEqual(code, 400, f"invalid case {i} accepted: {err}")
             self.assertIn("error", err)
+        ok_empty = copy.deepcopy(scenario)
+        ok_empty["materials"] = []
+        ok_empty["bodies"] = [{"type": "sphere", "id": 0, "radius": 0.02,
+                               "center": [0.5, 0.5, 0.5], "material": ""}]
+        code, saved_empty = self.jsonreq("PUT", "/api/scenarios/empty_mat", {"scenario": ok_empty})
+        self.assertEqual(code, 200, saved_empty)
+        self.jsonreq("DELETE", "/api/scenarios/empty_mat")
 
     def test_upload_and_traversal(self):
         payload = b"solid test\nendsolid test\n"
@@ -388,6 +401,33 @@ class UIServerTests(unittest.TestCase):
         self.assertIsNotNone(result["best"])
         self.assertEqual(result["best"]["contact"]["dashpot"], 0.1)
         self.assertAlmostEqual(result["best"]["metric"], 0.2, places=4)
+
+    def test_calibration_metric_resolves_body_id(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ui_cal_"))
+        try:
+            def frame(step, xs):
+                pts = " ".join("%s %s %s" % (x, y, z) for _, x, y, z, _, _, _ in xs)
+                vel = " ".join("%s %s %s" % (vx, vy, vz) for _, _, _, _, vx, vy, vz in xs)
+                ids = " ".join(str(b) for b, *_ in xs)
+                n = len(xs)
+                text = ('<?xml version="1.0"?>'
+                        '<VTKFile type="UnstructuredGrid"><UnstructuredGrid>'
+                        '<Piece NumberOfPoints="' + str(n) + '" NumberOfCells="0">'
+                        '<Points><DataArray type="Float64" Name="Points" NumberOfComponents="3" format="ascii">' + pts + '</DataArray></Points>'
+                        '<Cells><DataArray type="Int64" Name="connectivity" format="ascii"></DataArray>'
+                        '<DataArray type="Int64" Name="offsets" format="ascii"></DataArray>'
+                        '<DataArray type="UInt8" Name="types" format="ascii"></DataArray></Cells>'
+                        '<PointData><DataArray type="Float64" Name="velocity" NumberOfComponents="3" format="ascii">' + vel + '</DataArray>'
+                        '<DataArray type="Int32" Name="body_id" format="ascii">' + ids + '</DataArray></PointData>'
+                        '<CellData></CellData></Piece></UnstructuredGrid></VTKFile>')
+                (tmp / ("geometry_" + str(step) + ".vtu")).write_text(text, encoding="utf-8")
+            frame(0, [(10, 0.0, -1.0, 0.0, 0.0, -3.0, 0.0), (0, 1.0, 2.0, 3.0, 0.0, -2.0, 0.0)])
+            frame(1, [(10, 0.1, 0.0, 0.0, 0.0, 0.0, 0.0), (0, 4.0, 5.0, 6.0, 0.0, 1.0, 0.0)])
+            self.assertAlmostEqual(calibration.extract_metric("restitution", {}, tmp, body_id=0), 0.5, places=6)
+            self.assertAlmostEqual(calibration.extract_metric("meanX", {}, tmp, body_id=0), 4.0)
+            self.assertAlmostEqual(calibration.extract_metric("finalSpeed", {}, tmp, body_id=0), 1.0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_validation_run(self):
         code, result = self.jsonreq("POST", "/api/validation/run", {})

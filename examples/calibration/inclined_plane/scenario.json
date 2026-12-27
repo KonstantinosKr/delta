@@ -29,7 +29,7 @@
     "collisionModel": "sphere",
     "dtSource": "fixed",
     "dt": 0.0001,
-    "steps": 80,
+    "steps": 120,
     "seed": 42
   },
   "contact": {
@@ -49,12 +49,7 @@
   "materials": [
     {
       "id": "wood",
-      "density": 20000.0,
-      "young": 0.0,
-      "poisson": 0.0,
-      "restitution": -1.0,
-      "staticFriction": -1.0,
-      "dynamicFriction": -1.0
+      "density": 20000.0
     }
   ],
   "bodies": [
@@ -64,12 +59,12 @@
       "radius": 0.02,
       "center": [
         0.3,
-        0.073,
+        0.026,
         0.5
       ],
       "velocity": [
         0.5,
-        0.0,
+        -0.3,
         0.0
       ],
       "angularVelocity": [
@@ -88,7 +83,7 @@
       "scale": 1.0,
       "center": [
         0.5,
-        0.0,
+        -0.05,
         0.5
       ],
       "orientation": [
@@ -105,7 +100,7 @@
   ],
   "output": {
     "dir": "output/ui_run",
-    "saveEvery": 1,
+    "saveEvery": 4,
     "contactLogEvery": 0,
     "summary": true
   },

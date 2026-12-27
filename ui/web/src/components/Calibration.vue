@@ -1,14 +1,47 @@
 <script setup>
-import { ref, inject } from 'vue';
-import { sendJson } from '../api.js';
+import { ref, inject, onMounted, watch } from 'vue';
+import { getJson, sendJson } from '../api.js';
 import { toast, toastError } from '../toast.js';
 import { fmtNum } from '../scenario.js';
 
 const state = inject('state');
-const form = ref({ template: 'restitution_drop', metric: 'restitution', vary: 'dashpot', lo: 0.05, hi: 0.95, samples: 5, target: 0.5, bodyId: 0 });
+const form = ref({ template: 'restitution_drop', metric: 'summary.maxForce', vary: 'dashpot', lo: 0.1, hi: 0.9, samples: 5, target: 800, bodyId: 0 });
 const result = ref(null);
 const busy = ref(false);
-const templates = ['restitution_drop', 'inclined_plane', 'angle_of_repose'];
+const templates = ref(['restitution_drop', 'inclined_plane', 'angle_of_repose']);
+const metaByName = ref({});
+
+function applyMeta() {
+  const m = metaByName.value[form.value.template];
+  if (!m) return;
+  if (m.metric) form.value.metric = m.metric;
+  if (m.vary) form.value.vary = m.vary;
+  if (Array.isArray(m.bounds) && m.bounds.length === 2) {
+    form.value.lo = m.bounds[0];
+    form.value.hi = m.bounds[1];
+  }
+  if (m.samples) form.value.samples = m.samples;
+  if (m.target !== undefined && m.target !== null) form.value.target = m.target;
+  if (m.bodyId !== undefined && m.bodyId !== null) form.value.bodyId = m.bodyId;
+}
+watch(() => form.value.template, applyMeta);
+onMounted(async () => {
+  try {
+    const r = await getJson('/api/templates');
+    const map = {};
+    for (const t of r.templates || []) {
+      if (t.calibration && t.name.startsWith('calibration/')) {
+        map[t.name.slice('calibration/'.length)] = t.calibration;
+      }
+    }
+    metaByName.value = map;
+    const names = Object.keys(map);
+    if (names.length) templates.value = names;
+    applyMeta();
+  } catch (e) {
+    toastError(e);
+  }
+});
 
 async function fit() {
   busy.value = true;
