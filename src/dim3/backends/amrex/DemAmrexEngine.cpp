@@ -228,6 +228,23 @@ void delta::core::parallel::DemAmrexEngine::initFrom(
                 "delta iREAL and amrex::Real must agree in precision; the particles store iREAL");
 
   _config = config;
+  /* The AMReX backend has no persistent per-pair contact cache, so it always
+   * runs the legacy instantaneous friction law. Warn once instead of silently
+   * diverging from the serial/GPU default. */
+  if (delta::contact::forces::params().frictionLaw !=
+          delta::core::ContactLaw::LegacyVelocityDamping &&
+      amrex::ParallelDescriptor::IOProcessor())
+  {
+    static bool warned = false;
+    if (!warned)
+    {
+      warned = true;
+      std::fprintf(stderr,
+          "delta DemAmrexEngine: warning: frictionLaw=PersistentTangentialSpring "
+          "is not implemented on the AMReX backend; contacts use "
+          "LegacyVelocityDamping instead (serial/GPU friction differs).\n");
+    }
+  }
   _obstacles.clear();
   _indexOfGlobalId.clear();
   _freeRecord.clear();

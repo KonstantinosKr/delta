@@ -267,8 +267,8 @@ the first implementation wave are done; the live open list is `docs/ROADMAP.md`.
    SoA pairs, AVX2/AVX-512 or optional xsimd; verify bit-identical to scalar and
    benchmark.
 2. **Broadphase/cross-rank**: Morton sorting, AABB sweep-and-prune for
-   polydisperse bodies, ellipsoidal stencil; AMReX multi-rank ghost exchange and
-   multi-level hierarchy pairs.
+   polydisperse bodies, ellipsoidal stencil; AMReX multi-level hierarchy pairs
+   (cross-rank ghost exchange for hierarchy pairs is implemented).
 3. **Adaptive dt**: benchmark chapter-7 controller on 7.3/hopper; make
    `--dt-source grid` default where safe once verified.
 4. **Benchmark gate**: use `tools/bench/run_all.sh` to generate reproducible

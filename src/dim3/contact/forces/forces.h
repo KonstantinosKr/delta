@@ -34,7 +34,7 @@ namespace delta {
 		 * instantaneous velocity damping: a run that never calls setParams()
 		 * therefore differs from pre-Phase-2 friction. Select
 		 * ContactLaw::LegacyVelocityDamping via setParams() to reproduce it
-		 * (no scenario key / CLI flag maps to frictionLaw yet - see TODO).
+		 * (no scenario key / CLI flag maps to frictionLaw yet - see docs/ROADMAP.md item 19).
 		 * Free functions rather than a constructor argument because springSphere()
 		 * and friction() are called from the per-contact loops where threading a
 		 * struct through every call would churn the whole file for no gain.
