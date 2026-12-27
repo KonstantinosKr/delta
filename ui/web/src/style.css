@@ -1,0 +1,48 @@
+body {
+  background: #f5f7fa;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+.viewer-wrap {
+  position: relative;
+  height: 62vh;
+  min-height: 420px;
+  overflow: hidden;
+  background: #0b1020;
+}
+
+.viewer-wrap canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.toast-wrap {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 1080;
+  max-width: min(360px, calc(100vw - 2rem));
+}
+
+.dropzone {
+  border-style: dashed !important;
+  background: #f8f9fa;
+  cursor: pointer;
+}
+
+.legend-bar {
+  height: 10px;
+  flex: 1 1 auto;
+  max-width: 180px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, hsl(240, 85%, 55%), hsl(60, 85%, 50%), hsl(0, 85%, 55%));
+}
+
+.table-scroll {
+  max-height: 240px;
+  overflow: auto;
+}
