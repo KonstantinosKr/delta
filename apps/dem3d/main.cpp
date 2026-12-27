@@ -225,12 +225,18 @@ int main(int argc, const char *argv[]) {
 				  << "' (sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybrid2d)" << std::endl;
 		return 2;
 	}
-	if((backendName == "amrex" || backendName == "gpu") &&
+	if(backendName == "amrex" &&
 	   modelScheme != delta::core::data::Meta::CollisionModel::Sphere)
 	{
-		//Both offloaded backends always run the sphere contact path, so reject
-		//every other model instead of silently substituting it.
-		std::cerr << "--backend " << backendName << " supports only --collision-model sphere" << std::endl;
+		std::cerr << "--backend amrex supports only --collision-model sphere" << std::endl;
+		return 2;
+	}
+	if(backendName == "gpu" &&
+	   modelScheme != delta::core::data::Meta::CollisionModel::Sphere &&
+	   modelScheme != delta::core::data::Meta::CollisionModel::Convex &&
+	   modelScheme != delta::core::data::Meta::CollisionModel::BruteForce)
+	{
+		std::cerr << "--backend gpu supports --collision-model sphere|convex|bruteforce" << std::endl;
 		return 2;
 	}
 

@@ -9,7 +9,7 @@ below.
 - **Scope:** 55 files changed, +8772 / -461 lines across contact laws,
   backends, core geometry/IO, apps, tests, build scripts and documentation.
 - **Branch theme:** contact methodology phases 0–5, AMReX MPI multi-rank
-  support, and an optional sphere-only OpenMP-target GPU backend.
+  support, and an optional OpenMP-target GPU backend extended to convex GJK/EPA and triangle-soup contacts.
 - **Verification:** `ctest` in `builds/build_main` passes **42/42** (AMReX MPI
   build; GPU off by default). The GPU ON build was validated earlier through
   the OpenMP host fallback path (`OMP_TARGET_OFFLOAD=disabled`); no physical
@@ -80,14 +80,18 @@ below.
 
 ### GPU backend
 
-- New optional `DELTA_ENABLE_GPU` / `DELTA_GPU_BACKEND=OPENMP` sphere-only
-  backend (`GpuDemEngine.*`, `GpuDemKernels.h`): GPU-resident particle state,
-  device sphere broadphase/narrowphase, persistent Coulomb friction history,
-  normal spring-dashpot force/torque accumulation, integration/rotation update
-  and boundary walls.
-- `delta --backend gpu` wiring (sphere-only), plus `gpu_offload` and
-  `gpu_cli_*` tests (serial equivalence within `1e-9`, deterministic repeated
-  runs, multi-step stability, legacy-law parity).
+- New optional `DELTA_ENABLE_GPU` / `DELTA_GPU_BACKEND=OPENMP` backend
+  (`GpuDemEngine.*`, `GpuDemKernels.h`, `GpuContactKernels.h`): GPU-resident
+  particle and mesh/hull geometry, device sphere/convex/triangle narrowphase
+  via fixed-array GJK/EPA, fixed-size convex face manifolds, multi-contact
+  persistent Coulomb friction history, full-tensor force/torque accumulation,
+  integration/rotation update and boundary walls.
+- `delta --backend gpu` supports `sphere`, `convex` and `bruteforce` collision
+  models (mixed sphere/mesh scenes are rejected), plus `gpu_offload` and
+  `gpu_cli_*` tests (sphere serial equivalence within `1e-9`, device GJK/EPA and
+  triangle narrowphase, convex cube-face manifold parity, triangle-soup
+  BruteForce dynamics, deterministic repeated runs, multi-step stability,
+  legacy-law parity).
 - Compiles OpenMP target regions for `nvptx-none`; runtime in this container
   uses the host fallback path.
 
@@ -127,9 +131,12 @@ below.
   `characteristicSize`, `restitution`, `staticFriction`, `dynamicFriction`,
   `rollingFriction`, `stabilityFraction`. Default sentinels preserve legacy
   coefficients unless a physical input is set.
-- **GPU backend is sphere-only:** mesh bodies/obstacles and collision models
-  other than `sphere` are rejected. Contact capacity is `min(pairCount, 64·N)`
-  and throws if exceeded; broadphase is an explicit `O(N²)` pair scan.
+- **GPU backend limits:** `sphere` model is sphere-sphere only; `convex` uses
+  device GJK/EPA + face manifolds for convex meshes and triangle-soup GJK/EPA
+  fallback otherwise; `bruteforce` uses triangle-soup GJK/EPA (max 8 contacts
+  per pair). Mixed sphere/mesh scenes are rejected. Broadphase is an explicit
+  `O(N²)` pair scan and contact capacity is `min(pairCount*8, max(1024, n*64))`
+  with overflow throwing.
 
 ## Known gaps / risks
 

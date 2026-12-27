@@ -1,5 +1,6 @@
 /*
- * Sphere-only GPU DEM backend (OpenMP target offload backend).
+ * GPU DEM backend (OpenMP target offload backend). Supports spheres, convex
+ * meshes via device GJK/EPA, and triangle-soup brute force.
  *
  * Enabled only when the build is configured with
  *   -DDELTA_ENABLE_GPU=ON -DDELTA_GPU_BACKEND=OPENMP
@@ -60,6 +61,8 @@ private:
 
 	int _n;
 	int _pairCount;
+	int _model;
+	int _geomCount;
 	int _contactCapacity;
 	int _contactCount;
 	int _contactPairCount;
@@ -73,13 +76,13 @@ private:
 	std::array<iREAL, 3> _gravity;
 
 	std::vector<GpuParticle> _p;
+	std::vector<GpuPoint> _geom;
 	std::vector<GpuContact> _c;
 	std::vector<GpuPrevContact> _prev;
 	std::vector<int> _pairI;
 	std::vector<int> _pairJ;
-	std::vector<unsigned char> _flag;
+	std::vector<int> _pairContactCount;
 	std::vector<int> _offset;
-	std::vector<int> _contactByPair;
 	std::vector<int> _contactGidLow;
 	std::vector<int> _contactGidHigh;
 	std::vector<delta::core::data::ParticleRecord> _records;

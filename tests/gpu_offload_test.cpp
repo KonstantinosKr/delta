@@ -134,6 +134,32 @@ void compareRecords(const std::vector<delta::core::data::ParticleRecord>& ref,
   }
 }
 
+void makeCubeSoup(iREAL half, std::vector<iREAL>& xs,
+                  std::vector<iREAL>& ys, std::vector<iREAL>& zs)
+{
+  const iREAL v[8][3] = {
+    {-half,-half,-half}, { half,-half,-half},
+    { half, half,-half}, {-half, half,-half},
+    {-half,-half, half}, { half,-half, half},
+    { half, half, half}, {-half, half, half}};
+  const int quads[6][4] = {
+    {0,3,2,1}, {4,5,6,7}, {0,1,5,4},
+    {3,7,6,2}, {0,4,7,3}, {1,2,6,5}};
+  xs.clear(); ys.clear(); zs.clear();
+  for (int q = 0; q < 6; ++q)
+  {
+    const int a = quads[q][0], b = quads[q][1];
+    const int c = quads[q][2], d = quads[q][3];
+    const int tris[6] = {a,b,c, a,c,d};
+    for (int k = 0; k < 6; ++k)
+    {
+      xs.push_back(v[tris[k]][0]);
+      ys.push_back(v[tris[k]][1]);
+      zs.push_back(v[tris[k]][2]);
+    }
+  }
+}
+
 }  // namespace
 
 #if defined(DELTA_ENABLE_GPU)
@@ -142,6 +168,8 @@ void compareRecords(const std::vector<delta::core::data::ParticleRecord>& ref,
 #endif
 #include <omp.h>
 #include "dim3/backends/gpu/GpuDemEngine.h"
+#include "dim3/backends/gpu/GpuContactKernels.h"
+#include "dim3/contact/detection/convex_narrowphase.h"
 #include "dim3/geometry/structure/Mesh.h"
 
 int main()
@@ -349,11 +377,11 @@ int main()
     std::printf("gpu_offload: stability dt-cap equivalence OK\n");
   }
 
-  /* ---- 6. Rejected inputs (non-sphere model / meshed body) ------------- */
+  /* ---- 6. Rejected inputs (unsupported model / sphere-model mesh) ------- */
   {
     const auto objects = makeCluster();
     auto badMeta = baseMeta(dt, false);
-    badMeta.modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+    badMeta.modelScheme = delta::core::data::Meta::CollisionModel::Penalty;
     bool threwModel = false;
     try
     {
@@ -365,23 +393,12 @@ int main()
     }
     CHECK(threwModel);
 
-    // Minimal closed tetrahedron mesh body: the GPU backend is sphere-only.
     std::vector<iREAL> xs, ys, zs;
-    const iREAL v[4][3] = {{0.0, 0.0, 0.0}, {0.1, 0.0, 0.0},
-                           {0.0, 0.1, 0.0}, {0.0, 0.0, 0.1}};
-    const int faces[4][3] = {{1, 2, 3}, {0, 1, 3}, {0, 2, 1}, {0, 3, 2}};
-    for (int f = 0; f < 4; ++f)
-      for (int k = 0; k < 3; ++k)
-      {
-        const int vi = faces[f][k];
-        xs.push_back(v[vi][0]);
-        ys.push_back(v[vi][1]);
-        zs.push_back(v[vi][2]);
-      }
+    makeCubeSoup(0.05, xs, ys, zs);
     delta::geometry::mesh::Mesh mesh(xs, ys, zs);
     std::vector<Object> meshed;
     meshed.push_back(Object("mesh", 0, &mesh, {{0.5, 0.5, 0.5}},
-                            MaterialType::WOOD, true, true, true, 0.01,
+                            MaterialType::WOOD, false, true, true, 0.01,
                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
     bool threwMesh = false;
     try
@@ -393,7 +410,168 @@ int main()
       threwMesh = true;
     }
     CHECK(threwMesh);
-    std::printf("gpu_offload: non-sphere/mesh rejection OK\n");
+
+    std::vector<Object> mixed = meshed;
+    mixed.push_back(makeSphere(1, 0.020, 0.2, 0.5, 0.5,
+                               0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    auto mixedMeta = baseMeta(dt, false);
+    mixedMeta.modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+    bool threwMixed = false;
+    try
+    {
+      delta::gpu::GpuDemEngine bad(mixed, boundary, mixedMeta);
+    }
+    catch (const std::invalid_argument&)
+    {
+      threwMixed = true;
+    }
+    CHECK(threwMixed);
+    std::printf("gpu_offload: unsupported model / sphere-model mesh / mixed rejection OK\n");
+  }
+
+  /* ---- 6b. Device convex GJK/EPA and triangle-triangle narrowphase ------ */
+  {
+    delta::gpu::GpuParticle pa{};
+    delta::gpu::GpuParticle pb{};
+    for (int k = 0; k < 9; ++k) {pa.orientation[k] = pb.orientation[k] = (k % 4 == 0) ? 1.0 : 0.0;}
+    pa.epsilon = 0.002; pb.epsilon = 0.002;
+    pa.friction = pb.friction = 1;
+    const double t[4][3] = {{0.0,0.0,0.0},{0.1,0.0,0.0},{0.0,0.1,0.0},{0.0,0.0,0.1}};
+    delta::gpu::GpuPoint geom[8];
+    for (int i = 0; i < 4; ++i)
+    {
+      geom[i].p[0] = t[i][0]; geom[i].p[1] = t[i][1]; geom[i].p[2] = t[i][2];
+      geom[4 + i].p[0] = t[i][0] + 0.03;
+      geom[4 + i].p[1] = t[i][1] + 0.02;
+      geom[4 + i].p[2] = t[i][2] + 0.01;
+    }
+    delta::gpu::device::SupportBody sa;
+    sa.p = &pa; sa.geom = geom; sa.offset = 0; sa.count = 4;
+    delta::gpu::device::SupportBody sb;
+    sb.p = &pb; sb.geom = geom; sb.offset = 4; sb.count = 4;
+    const delta::gpu::device::DeviceConvexContact dev =
+      delta::gpu::device::convexContactDevice(sa, sb);
+
+    std::vector<iREAL> axyz, bxyz;
+    for (int i = 0; i < 4; ++i)
+    {
+      axyz.push_back(t[i][0]); axyz.push_back(t[i][1]); axyz.push_back(t[i][2]);
+      bxyz.push_back(t[i][0] + 0.03);
+      bxyz.push_back(t[i][1] + 0.02);
+      bxyz.push_back(t[i][2] + 0.01);
+    }
+    const delta::contact::detection::ConvexContact ref =
+      delta::contact::detection::convexContact(
+        delta::contact::detection::makeConvexBody(axyz),
+        delta::contact::detection::makeConvexBody(bxyz));
+    CHECK(dev.intersecting == ref.intersecting);
+    CHECK_NEAR(dev.depth, ref.depth, 1e-10);
+    CHECK_NEAR(dev.normal.v[0], ref.normal[0], 1e-9);
+    CHECK_NEAR(dev.normal.v[1], ref.normal[1], 1e-9);
+    CHECK_NEAR(dev.normal.v[2], ref.normal[2], 1e-9);
+
+    /* Triangle-triangle path: two single triangles only interact when within
+     * the combined epsilon margin. */
+    pa.isMesh = 1; pb.isMesh = 1;
+    pa.isConvex = pb.isConvex = 0;
+    pa.triOffset = 0; pa.triCount = 3;
+    pb.triOffset = 3; pb.triCount = 3;
+    pa.epsilon = pb.epsilon = 0.001;
+    delta::gpu::GpuPoint triGeom[6];
+    const double triA[3][3] = {{0.0,0.0,0.0},{0.2,0.0,0.0},{0.0,0.2,0.0}};
+    const double triB[3][3] = {{0.0,0.0,0.0005},{0.2,0.0,0.0005},{0.0,0.2,0.0005}};
+    for (int i = 0; i < 3; ++i)
+    {
+      for (int d = 0; d < 3; ++d)
+      {
+        triGeom[i].p[d] = triA[i][d];
+        triGeom[3 + i].p[d] = triB[i][d];
+      }
+    }
+    delta::gpu::GpuNarrowContact out[4];
+    const int hit = delta::gpu::device::narrowPhasePair(
+      pa, pb, triGeom, 2, pa.epsilon + pb.epsilon, out, 4);
+    CHECK(hit == 1);
+    CHECK_NEAR(out[0].normal[2], -1.0, 1e-6); /* B(+z) -> A(0) */
+    CHECK_NEAR(out[0].depth, 0.0, 1e-12);
+    triGeom[3].p[2] = triGeom[4].p[2] = triGeom[5].p[2] = 0.1;
+    const int miss = delta::gpu::device::narrowPhasePair(
+      pa, pb, triGeom, 2, pa.epsilon + pb.epsilon, out, 4);
+    CHECK(miss == 0);
+    std::printf("gpu_offload: device GJK/EPA + triangle-triangle narrowphase OK\n");
+  }
+
+  /* ---- 6c. Convex cube-face manifold vs serial -------------------------- */
+  {
+    const iREAL h = 0.05;
+    std::vector<iREAL> xsA, ysA, zsA, xsB, ysB, zsB;
+    makeCubeSoup(h, xsA, ysA, zsA);
+    makeCubeSoup(h, xsB, ysB, zsB);
+    delta::geometry::mesh::Mesh meshA(xsA, ysA, zsA);
+    delta::geometry::mesh::Mesh meshB(xsB, ysB, zsB);
+    std::vector<Object> objects;
+    objects.push_back(Object("mesh", 0, &meshA, {{0.5, 0.5, 0.5}},
+                             MaterialType::WOOD, false, true, true, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    objects.push_back(Object("mesh", 1, &meshB, {{0.5, 0.5, 0.5 + 2.0*h - 0.001}},
+                             MaterialType::WOOD, false, true, true, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 5.0}}));
+    auto meta = baseMeta(1.0e-5, false);
+    meta.modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+    delta::core::Engine serial(objects, boundary, meta);
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    bool sawManifold = false;
+    for (int step = 0; step < 3; ++step)
+    {
+      serial.iterate();
+      gpu.step();
+      CHECK(serial.getContactPairs().size() == gpu.contactPairCount());
+      CHECK(serial.getContactPairs().size() == 1);
+      CHECK(gpu.contactCount() == serial.getContactCache().size());
+      if (gpu.contactCount() > 1) {sawManifold = true;}
+      compareRecords(serial.getParticleRecords(), gpu.getParticleRecords(), 1e-8);
+    }
+    CHECK(sawManifold);
+    std::printf("gpu_offload: convex cube manifold parity OK (contacts=%zu)\n",
+                gpu.contactCount());
+  }
+
+  /* ---- 6d. Triangle-soup BruteForce engine path ------------------------- */
+  {
+    const iREAL h = 0.05;
+    std::vector<iREAL> xsA, ysA, zsA, xsB, ysB, zsB;
+    makeCubeSoup(h, xsA, ysA, zsA);
+    makeCubeSoup(h, xsB, ysB, zsB);
+    delta::geometry::mesh::Mesh meshA(xsA, ysA, zsA);
+    delta::geometry::mesh::Mesh meshB(xsB, ysB, zsB);
+    std::vector<Object> objects;
+    objects.push_back(Object("mesh", 0, &meshA, {{0.5, 0.5, 0.5}},
+                             MaterialType::WOOD, false, true, false, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    objects.push_back(Object("mesh", 1, &meshB, {{0.5, 0.5, 0.5 + 2.0*h - 0.001}},
+                             MaterialType::WOOD, false, true, false, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 2.0}}));
+    auto meta = baseMeta(1.0e-5, false);
+    meta.modelScheme = delta::core::data::Meta::CollisionModel::BruteForce;
+    delta::core::Engine serial(objects, boundary, meta);
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    for (int step = 0; step < 3; ++step)
+    {
+      serial.iterate();
+      gpu.step();
+      CHECK(serial.getContactPairs().size() == gpu.contactPairCount());
+      CHECK(serial.getContactPairs().size() == 1);
+      CHECK(gpu.contactCount() > 0);
+      auto& ref = serial.getParticleRecords();
+      auto& got = gpu.getParticleRecords();
+      for (std::size_t i = 0; i < ref.size(); ++i)
+      {
+        checkFinite(ref[i]);
+        checkFinite(got[i]);
+      }
+    }
+    std::printf("gpu_offload: triangle-soup BruteForce path OK (contacts=%zu)\n",
+                gpu.contactCount());
   }
 
   /* ---- 7. Deterministic repeated runs ---------------------------------- */

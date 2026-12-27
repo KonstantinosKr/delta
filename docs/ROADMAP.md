@@ -27,7 +27,7 @@ together and `docs/SOLVER-FINDINGS.md` for the current benchmark picture.
 |---|---|---|
 | 12 | Chapter 3 hopper study | Hopper meshes exist; 1000-particle / 10–40-triangle symmetry metrics (`IEx/IEmass/Mx/Mm/Varx/Varm`) do not. |
 | 14 | SIMD batching (thesis 5.8 / Algorithm 7) | `penaltySolverBlock` and `hybrid2d` are vectorised; general batch lanes over SoA pairs (AVX2/AVX-512 or optional xsimd), bit-identical to scalar, remain open. |
-| 15 | GPU hardware validation and scale | Sphere-only OpenMP-target backend exists and passes host-fallback tests; physical-GPU timing/validation, mesh-obstacle parity, device-side contact compaction, cell-list/sort broadphase and larger-scale tuning remain open. |
+| 15 | GPU hardware validation and scale | OpenMP-target backend supports sphere, convex (device GJK/EPA + face manifolds) and triangle-soup BruteForce contacts and passes host-fallback tests; physical-GPU timing/validation, device BVH/AABB pruning, mesh-obstacle/mixed parity, device-side contact compaction, cell-list/sort broadphase and larger-scale tuning remain open. |
 | 17 | Offline convex decomposition for concave STL | Blocked: no reliable decomposition dependency and pieces sharing a body ID are not rigidly coupled; triangle-soup/BVH path remains. |
 | 19 | AMReX contact-methodology parity | AMReX still runs the legacy instantaneous friction law; persistent contact cache, calibratable friction laws and scenario keys for `frictionLaw`/contact parameters are serial-engine only. |
 | 20 | Broader performance and CI | SoA geometry, Morton/spatial sort, sweep-and-prune, AMReX `forcePassByPairs`/hierarchy improvements, threading/NUMA; benchmark-machine measurement and CI gate. |

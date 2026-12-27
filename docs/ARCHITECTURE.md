@@ -3,7 +3,7 @@
 Delta is a discrete-element (DEM) rigid-body code with two solvers:
 
 - **3D** (`delta3d_core`): spheres and triangulated bodies, serial and AMReX
-  backends plus an optional sphere-only OpenMP-target offloaded GPU backend
+  backends plus an optional OpenMP-target offloaded GPU backend
   (`DELTA_ENABLE_GPU=ON`, `DELTA_GPU_BACKEND=OPENMP`, `--backend gpu`). This is
   the main solver.
 - **2D** (`delta2d_core`): circles and triangles with a scalar-angle/SAT core.
@@ -35,7 +35,7 @@ cmake --build builds/build_main -j
 ./builds/build_main/delta --scenario diagonal --collision-model convex
 ./builds/build_main/delta --backend amrex --mode adaptive --dt-source grid
 
-# Optional sphere-only OpenMP-target offloaded GPU backend (separate tree).
+# Optional OpenMP-target offloaded GPU backend (separate tree).
 # GNU builds add -fopenmp -foffload=nvptx-none automatically.
 cmake -S . -B builds/build_gpu -DDELTA_USE_AMREX=OFF \
       -DDELTA_ENABLE_GPU=ON -DDELTA_GPU_BACKEND=OPENMP \
@@ -55,7 +55,7 @@ CMake options:
 | `DELTA_ENABLE_OPENMP` | ON | OpenMP pair/particle/kernel loops and `omp simd` |
 | `DELTA_USE_AMREX` | ON when AMReX is found | build AMReX backend + grid/DT tests |
 | `DELTA_BUILD_AMREX_CONTACT` | OFF | opt-in `tests/thesis/` reference suites |
-| `DELTA_ENABLE_GPU` | OFF | compile the sphere-only GPU offload backend and `--backend gpu` |
+| `DELTA_ENABLE_GPU` | OFF | compile the GPU offload backend (sphere/convex/triangle) and `--backend gpu` |
 | `DELTA_GPU_BACKEND` | OPENMP | validated GPU backend; `OPENMP` target offload only |
 
 When `DELTA_ENABLE_GPU=ON` the build uses C++17 and GNU builds add
@@ -130,8 +130,9 @@ src/dim3/
       DemParticleContainer.h  SoA AMReX particle type
       GridHierarchy.*      thesis grid morphologies, candidate pairs, stats
       DtController.*       chapter-7 dynamic time step
-    gpu/                   optional sphere-only OpenMP target offload backend
-      GpuDemEngine.*       GPU-resident sphere state, step driver, host sync
+    gpu/                   optional OpenMP-target offloaded GPU backend
+      GpuDemEngine.*       GPU-resident particle/mesh geometry, step driver, host sync
+      GpuContactKernels.h  device GJK/EPA, triangle pair + fixed-size manifolds
       GpuDemKernels.h      device helpers/POD state in an omp declare target region
 
 apps/dem3d/               `delta` CLI (serial / amrex / gpu via Backend adapter)
@@ -613,35 +614,42 @@ lookup and the global body snapshot key by gid, so `initFrom` fails fast
 names fail configure). With the option OFF the GPU sources are filtered out of
 `delta3d_core` and the serial/AMReX CPU code is unchanged.
 
-`GpuDemEngine` is a self-contained sphere-only backend:
+`GpuDemEngine` supports sphere, convex and triangle-soup contacts:
 
 - Particle state (`GpuParticle`: centres, COM, linear/angular/reference angular
-  velocities, orientation, sphere properties) is uploaded once with
-  `#pragma omp target enter data map(tofrom: ...)` and kept GPU-resident across
-  steps; `getParticleRecords()` performs an explicit `target update from` only
-  when the host requests records.
-- Each step runs OpenMP target regions for `device` kernels: all-pairs halo
-  broadphase + sphere-sphere narrowphase acceptance (`sphere()` geometry),
-  persistent per-contact tangential friction history (sphere-sphere cache keyed
-  by pair order, matched with the same separation threshold/normal check),
-  normal spring-dashpot + Coulomb static/dynamic/rolling friction force/torque
-  accumulation in ascending partner order, explicit stability dt cap, and
-  position/orientation update including the serial boundary-wall response.
-- Contact compaction preserves deterministic pair order through a host prefix
-  scan of the per-pair flag (shortcut: host scan, replace with a device scan
-  when pair count reaches many millions; contact capacity is `n*64`, and
-  overflow raises rather than truncating). `contactPairCount()` mirrors serial
-  `Engine::getContactPairs()` (unique resolved global-id pairs, so bodies sharing
-  a global ID collapse); `contactCount()` exposes the raw sphere-contact count.
-- Limitations: only sphere-sphere bodies are supported (mesh/obstacle triangle
-  bodies and non-sphere collision models are rejected); broadphase is
-  brute-force `O(N^2)` on device; it does not implement the AMReX grid modes or
-  `--dt-source grid`. The runtime has been validated only on the OpenMP host
-  fallback path (`OMP_TARGET_OFFLOAD=disabled`) in this no-GPU container; the
-  ON build compiles target regions for `nvptx-none`, but no hardware GPU timing
-  or device execution has been performed. `docs/ARCHITECTURE.md` §11
-  `gpu_offload`, `gpu_cli_diagonal` / `gpu_cli_disabled` cover the switch,
-  serial-equivalence, repeated-run determinism and multi-step stability checks.
+  velocities, orientation, sphere properties, full 3x3 inertia/inverse tensor and
+  geometry offsets) plus mesh local reference vertices/hull vertices
+  (`_geom`: `GpuPoint`) are uploaded once with
+  `#pragma omp target enter data` and kept GPU-resident across steps. World
+  vertices are computed on the fly as `com + orientation * local`, matching
+  serial `updateVertices()` without uploading fresh coordinates each step.
+- Device kernels (`GpuContactKernels.h`, fixed arrays only): sphere-sphere
+  contact, GJK distance + EPA penetration for convex vertex sets and triangle
+  pairs, and a fixed-size face-face manifold builder (support polygons, 2D
+  convex hull, Sutherland-Hodgman clipping, up to 4 points). For
+  `--collision-model convex`, convex mesh pairs use GJK/EPA + face manifolds and
+  non-convex pairs fall back to triangle-soup GJK/EPA; `--collision-model
+  bruteforce` uses triangle-soup GJK/EPA with up to 8 contacts per pair. Mesh
+  bodies also carry `TriangleA/B`/feature metadata for persistent history
+  matching and use the full inertia tensor in the angular update.
+- Each step runs pass-1 narrowphase counts, a host prefix scan, pass-2 compact
+  contact write (narrowphase reruns to avoid a pairCount*K staging buffer —
+  shortcut until narrowphase cost dominates), persistent per-contact history
+  update, stability dt cap, and force/torque accumulation in ascending partner
+  order. `contactPairCount()` mirrors serial unique global-id pairs;
+  `contactCount()` is the raw contact-point count (including manifold points).
+- Limitations: mixed sphere/mesh scenes are rejected; `--collision-model
+  sphere` remains sphere-sphere only. The triangle-soup path has no device
+  AABB/BVH pruning and the per-pair contact cap is 8; convex face manifolds cover
+  convex mesh pairs only. Broadphase is brute-force `O(N^2)` on device and AMReX
+  grid modes / `--dt-source grid` are not implemented. Contact capacity is
+  `min(pairCount*8, max(1024, n*64))` and overflow raises. Runtime has been
+  validated only on the OpenMP host fallback path (`OMP_TARGET_OFFLOAD=disabled`)
+  in this no-GPU container; the ON build compiles target regions for
+  `nvptx-none`, but no hardware GPU timing or device execution has been
+  performed. Tests cover switch OFF/ON, sphere equivalence/determinism/walls,
+  device GJK/EPA and triangle narrowphase, convex cube-face manifold parity and
+  triangle-soup BruteForce dynamics (`gpu_offload`, `gpu_cli_*`).
 
 ---
 
@@ -873,7 +881,7 @@ Tools:
 | `hopper` | `tests/hopper_test.cpp` | mbfcp/hopper short run |
 | `hopper_fall` | `tests/hopper_fall_test.cpp` | spheres into meshed hopper + floor |
 | `parallel` | `tests/parallel_test.cpp` | OpenMP 1 vs N thread bit-identical contacts/state/kernels |
-| `gpu_offload` | `tests/gpu_offload_test.cpp` | compile-time switch OFF vs ON; ON GPU-vs-serial equivalence (contacts, boundary walls, shared global IDs, legacy friction law, dt cap), repeated-run determinism, multi-step stability, non-sphere/mesh rejection, host-fallback path |
+| `gpu_offload` | `tests/gpu_offload_test.cpp` | compile-time switch OFF vs ON; ON GPU-vs-serial sphere equivalence (contacts, boundary walls, shared global IDs, legacy friction law, dt cap), device GJK/EPA and triangle narrowphase, convex cube-face manifold parity, triangle-soup BruteForce dynamics, repeated-run determinism, multi-step stability, rejected-model/mixed-sphere-mesh/host-fallback checks |
 | `gpu_cli_diagonal` / `gpu_cli_disabled` | `delta` + `tests/gpu_offload_test.cpp` | `delta --backend gpu --scenario diagonal` works when ON, rejects cleanly when OFF |
 | `frame_staging` | `tests/frame_staging_test.cpp` | FrameStaging validation/ASCII round-trip |
 
@@ -933,10 +941,11 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
     MultiBodyObject) were removed.
 12. **GPU offload switch**: `DELTA_ENABLE_GPU=OFF` must keep `src/dim3/backends/gpu/*.cpp`
     out of `delta3d_core`; `DELTA_ENABLE_GPU=ON` requires OpenMP and validates
-    `DELTA_GPU_BACKEND=OPENMP`. `GpuDemEngine` is sphere-sphere only; it mirrors
-    serial sphere contact/friction history and integration including walls, but
-    host fallback (no device) is the only runtime path validated in this
-    environment.
+    `DELTA_GPU_BACKEND=OPENMP`. `GpuDemEngine` supports sphere, convex
+    (device GJK/EPA + face manifolds) and triangle-soup BruteForce contacts,
+    mirrors serial contact/friction history and integration including walls,
+    and rejects mixed sphere/mesh scenes; host fallback (no device) is the only
+    runtime path validated in this environment.
 
 ---
 
@@ -950,8 +959,8 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
   `Engine.cpp`; keep canonical order, superset contract, and rebuild count;
   update `tests/broadphase_test.cpp`. GPU device kernels live under
   `src/dim3/backends/gpu/` and are gated by `DELTA_ENABLE_GPU`; extend
-  `GpuDemEngine`/`GpuDemKernels.h` for sphere-only work and keep hardware/fallback
-  tests in `tests/gpu_offload_test.cpp`.
+  `GpuDemEngine`/`GpuContactKernels.h` and keep hardware/fallback tests in
+  `tests/gpu_offload_test.cpp`.
 - **New contact law**: edit `ContactParams.h` + `forces/forces.cpp`; update
   `SPEC.md` and physics tests.
 - **New geometry/scenario**: `geometry/mesh|hull`, `world/scenario`; validate

@@ -4,6 +4,15 @@
 
 Updates are summarised per week (newest first).
 
+- **2026-12-27:** GPU offload extended beyond spheres — `--backend gpu` now
+  supports `--collision-model convex` (device GJK/EPA plus fixed-size face
+  manifolds for up to four contact points) and `--collision-model bruteforce`
+  (triangle-soup GJK/EPA), with device-local mesh/hull geometry, multi-contact
+  persistent friction history and full mesh inertia/torque updates. Sphere model
+  remains sphere-only and mixed sphere/mesh scenes are rejected. Added
+  device-kernel and engine parity tests for convex GJK/EPA, convex cube-face
+  manifolds and triangle-soup dynamics. See `src/dim3/backends/gpu/GpuContactKernels.h`,
+  `docs/ARCHITECTURE.md` §6/§11 and `tests/gpu_offload_test.cpp`.
 - **2026-12-27:** AMReX MPI multi-rank Adaptive/Reluctant — global body snapshot,
   ghost-filled partner views for cross-rank hierarchy pairs, unique global
   `contactPairs`/`contactPairCount`, and rank-consistent `dynamicDt` controller.
@@ -167,10 +176,12 @@ GNU builds add `-fopenmp -foffload=nvptx-none` to compile and link options
 automatically — no manual `CMAKE_CXX_FLAGS` are needed. The OpenMP target
 backend is portable: with a physical NVIDIA GPU present the target regions run
 on the device; without one (this validation container) set
-`OMP_TARGET_OFFLOAD=disabled` to run them through the OpenMP host fallback. The
-backend is sphere-only (`--backend gpu` rejects mesh/non-sphere scenes). See
-`docs/ARCHITECTURE.md` §6 for the kernel/contract details and remaining GPU
-hardware work.
+`OMP_TARGET_OFFLOAD=disabled` to run them through the OpenMP host fallback. `--backend gpu` supports `--collision-model sphere` (sphere-sphere only),
+`convex` (mesh-mesh: device GJK/EPA + up-to-4-point face manifolds for convex
+meshes, triangle-soup GJK/EPA fallback for non-convex meshes) and
+`bruteforce` (mesh-mesh triangle-soup GJK/EPA). Mixed sphere/mesh scenes are
+rejected for now. See `docs/ARCHITECTURE.md` §6 for the kernel/contract details
+and remaining GPU hardware work.
 
 Binaries: `delta` (3D) and `delta2d` (2D), both take `--help`.
 

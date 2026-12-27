@@ -179,8 +179,9 @@ never changes the sign of `fn`.
   `-k_t*xi` while sticking, the slip force `mu_d*fn` along the slip direction
   when the cap is exceeded. `k_t = tangentialStiffness` (default `0.5*kn`).
 * `LegacyVelocityDamping`: the historical instantaneous `-mu*fn*vt` damping;
-  selectable for regression parity (AMReX/GPU parity tests pin this law; the
-  AMReX and GPU paths have no persistent per-pair cache).
+  selectable for regression parity (AMReX parity tests pin this law; AMReX has
+  no persistent contact cache, while GPU keeps a fixed-size per-contact history
+  including convex manifold points).
 
 **Calibration (`ContactParams` Phase-3 inputs).** Sentinels (0 / negative) leave
 the legacy numeric fields in charge, so an unconfigured run is bit-identical to

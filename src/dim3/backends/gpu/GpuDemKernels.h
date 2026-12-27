@@ -1,5 +1,5 @@
 /*
- * Device-side helpers and POD state for the sphere-only GPU DEM backend.
+ * Device-side helpers and POD state for the GPU DEM backend.
  *
  * Everything in this file is plain C++17 scalar arithmetic wrapped in an
  * OpenMP declare-target region, so the same kernels run either on an offload
@@ -25,6 +25,14 @@ struct GpuContactParams
 	int persistentLaw;
 };
 
+/* Local (body-reference-frame, COM-relative) mesh vertex. World position is
+ * computed on the fly as com + orientation * p, matching serial Engine's
+ * updateVertices() without uploading fresh world coordinates each step. */
+struct GpuPoint
+{
+	double p[3];
+};
+
 /* Particle state copied from ParticleRecord into one flat, device-mappable
  * struct. next-state fields keep the parallel force pass race-free: every
  * particle reads its own and its partners' pre-force state and writes only its
@@ -44,8 +52,8 @@ struct GpuParticle
 	double halo;
 	double mass;
 	double invMass;
-	double inertia;
-	double invInertia;
+	double inertia[9];
+	double invInertia[9];
 
 	double linearNext[3];
 	double refAngularNext[3];
@@ -55,11 +63,18 @@ struct GpuParticle
 	int globalId;
 	int friction;
 	int isObstacle;
+	int isMesh;
+	int isConvex;
+	int triOffset;
+	int triCount;      /* soup vertices = 3 * triangle count */
+	int hullOffset;
+	int hullCount;     /* strict convex-hull support vertices */
 };
 
-/* One sphere-sphere contact per unordered pair. normal is the raw normal from
- * candidate B (local j) toward candidate A (local i), matching
- * detection::sphere(); persistent state is canonical (global-id ordering). */
+/* One contact point inside a pair's contact list (up to kMaxContactsPerPair).
+ * normal is the raw normal from body B (pair j) toward body A (pair i),
+ * matching detection::sphere()/bf()/convexContact(); persistent state is
+ * canonical (global-id/local-index ordering). */
 struct GpuContact
 {
 	int pairIndex;
@@ -67,6 +82,14 @@ struct GpuContact
 	double normal[3];
 	double depth;
 	int friction;
+	int featureTypeA;
+	int featureIndexA;
+	int triangleA;
+	int featureTypeB;
+	int featureIndexB;
+	int triangleB;
+	int manifoldId;
+	int manifoldCount;
 
 	double xi0;
 	double xi1;
@@ -85,6 +108,13 @@ struct GpuPrevContact
 	double canonicalNormal[3];
 	double depth;
 	int friction;
+	int featureTypeA;
+	int featureIndexA;
+	int triangleA;
+	int featureTypeB;
+	int featureIndexB;
+	int triangleB;
+	int manifoldCount;
 
 	double xi0;
 	double xi1;
@@ -155,9 +185,10 @@ inline double reducedMassOf(double mA, double mB)
 }
 
 inline double normalForce(double depth, double ma, double closingVelocity,
-                          const GpuContactParams& p)
+                          const GpuContactParams& p, int manifoldCount = 1)
 {
-	const double scale = 1.0 / 1.0;
+	const int n = (manifoldCount > 0) ? manifoldCount : 1;
+	const double scale = 1.0 / static_cast<double>(n);
 	const double knPoint = p.kn * scale;
 	const double dampingPoint = p.damping * scale;
 	double fn = knPoint * depth +
@@ -306,12 +337,12 @@ inline void updateRotationMatrix(const double refAngular[3],
 	angular[2] = rotation[2]*refAngular[0]+rotation[5]*refAngular[1]+rotation[8]*refAngular[2];
 }
 
-/* Same midpoint/trapezoidal angular update as dynamics::updateAngular, with
- * the diagonal solid-sphere inertia tensor held as scalars. */
+/* Same midpoint/trapezoidal angular update as dynamics::updateAngular, using
+ * the full 3x3 inertia/inverse tensor stored on GpuParticle. */
 inline void updateAngular(double refAngular[3],
                           const double rotation[9],
-                          double inertia,
-                          double inverse,
+                          const double inertia[9],
+                          const double inverse[9],
                           const double torque[3],
                           double step)
 {
@@ -328,9 +359,9 @@ inline void updateAngular(double refAngular[3],
 	expmap(-half*refAngular[0], -half*refAngular[1], -half*refAngular[2],
 	       DL[0], DL[1], DL[2], DL[3], DL[4], DL[5], DL[6], DL[7], DL[8]);
 
-	A[0] = inertia*refAngular[0];
-	A[1] = inertia*refAngular[1];
-	A[2] = inertia*refAngular[2];
+	A[0] = inertia[0]*refAngular[0]+inertia[3]*refAngular[1]+inertia[6]*refAngular[2];
+	A[1] = inertia[1]*refAngular[0]+inertia[4]*refAngular[1]+inertia[7]*refAngular[2];
+	A[2] = inertia[2]*refAngular[0]+inertia[5]*refAngular[1]+inertia[8]*refAngular[2];
 
 	B[0] = DL[0]*A[0]+DL[3]*A[1]+DL[6]*A[2];
 	B[1] = DL[1]*A[0]+DL[4]*A[1]+DL[7]*A[2];
@@ -340,13 +371,13 @@ inline void updateAngular(double refAngular[3],
 	B[1] = B[1] + half*T[1];
 	B[2] = B[2] + half*T[2];
 
-	A[0] = inverse*B[0];
-	A[1] = inverse*B[1];
-	A[2] = inverse*B[2];
+	A[0] = inverse[0]*B[0]+inverse[3]*B[1]+inverse[6]*B[2];
+	A[1] = inverse[1]*B[0]+inverse[4]*B[1]+inverse[7]*B[2];
+	A[2] = inverse[2]*B[0]+inverse[5]*B[1]+inverse[8]*B[2];
 
-	B[0] = inertia*A[0];
-	B[1] = inertia*A[1];
-	B[2] = inertia*A[2];
+	B[0] = inertia[0]*A[0]+inertia[3]*A[1]+inertia[6]*A[2];
+	B[1] = inertia[1]*A[0]+inertia[4]*A[1]+inertia[7]*A[2];
+	B[2] = inertia[2]*A[0]+inertia[5]*A[1]+inertia[8]*A[2];
 
 	T[0] -= A[1]*B[2] - A[2]*B[1];
 	T[1] -= A[2]*B[0] - A[0]*B[2];
@@ -356,9 +387,9 @@ inline void updateAngular(double refAngular[3],
 	T[1] *= step;
 	T[2] *= step;
 
-	refAngular[0] = refAngular[0] + inverse*T[0];
-	refAngular[1] = refAngular[1] + inverse*T[1];
-	refAngular[2] = refAngular[2] + inverse*T[2];
+	refAngular[0] = refAngular[0] + inverse[0]*T[0]+inverse[3]*T[1]+inverse[6]*T[2];
+	refAngular[1] = refAngular[1] + inverse[1]*T[0]+inverse[4]*T[1]+inverse[7]*T[2];
+	refAngular[2] = refAngular[2] + inverse[2]*T[0]+inverse[5]*T[1]+inverse[8]*T[2];
 }
 
 }  // namespace device
