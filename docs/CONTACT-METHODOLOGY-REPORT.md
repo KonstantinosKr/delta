@@ -6,7 +6,7 @@ below.
 
 ## Summary
 
-- **Scope:** 55 files changed, +8772 / -461 lines across contact laws,
+- **Scope:** 56 files changed, +11132 / -463 lines across contact laws,
   backends, core geometry/IO, apps, tests, build scripts and documentation.
 - **Branch theme:** contact methodology phases 0–5, AMReX MPI multi-rank
   support, and an optional OpenMP-target GPU backend extended to convex GJK/EPA and triangle-soup contacts.
@@ -20,14 +20,14 @@ below.
 | Area | Files | Added | Removed |
 |---|---:|---:|---:|
 | `src/dim3/contact` | 13 | 2141 | 209 |
-| `src/dim3/backends/gpu` | 3 | 1386 | 0 |
+| `src/dim3/backends/gpu` | 4 | 3336 | 0 |
 | `src/dim3/backends/amrex` | 5 | 313 | 84 |
 | `src/dim3/backends/serial` | 2 | 229 | 26 |
 | `src/core, geometry, world` | 9 | 262 | 29 |
-| `apps/dem3d` | 2 | 118 | 11 |
-| `tests/` | 11 | 3639 | 4 |
-| `docs/`, `README.md` | 8 | 544 | 85 |
-| `CMakeLists.txt`, `tools/` | 2 | 140 | 13 |
+| `apps/dem3d` | 2 | 140 | 13 |
+| `tests/` | 11 | 3989 | 4 |
+| `docs/`, `README.md` | 8 | 576 | 85 |
+| `CMakeLists.txt`, `tools/` | 2 | 146 | 13 |
 
 ### Contact laws and manifolds
 
@@ -133,10 +133,13 @@ below.
   coefficients unless a physical input is set.
 - **GPU backend limits:** `sphere` model is sphere-sphere only; `convex` uses
   device GJK/EPA + face manifolds for convex meshes and triangle-soup GJK/EPA
-  fallback otherwise; `bruteforce` uses triangle-soup GJK/EPA (max 8 contacts
-  per pair). Mixed sphere/mesh scenes are rejected. Broadphase is an explicit
-  `O(N²)` pair scan and contact capacity is `min(pairCount*8, max(1024, n*64))`
-  with overflow throwing.
+  fallback otherwise; `bruteforce` uses triangle-soup GJK/EPA point contacts
+  capped at 8 per pair (no device mesh-manifold clustering). Mixed sphere/mesh
+  scenes are rejected, mesh pairs sharing a nonzero global ID are skipped
+  (serial seam guard), and oversized support/clip/EPA buffers fail closed.
+  Broadphase is an explicit `O(N²)` pair scan; contacts have an initial
+  `min(pairCount*8, max(1024, n*64))` capacity and grow automatically on
+  overflow.
 
 ## Scenario comparison: current vs master
 
@@ -168,8 +171,10 @@ Observations:
   tangential history change how the grain settles/rolls. `floor1` current stays
   near the centre (`z=0.0009`) with speed `0.005`, while master drifts to
   `z=0.0443` with speed `0.121`; `hopper1` similarly differs in resting
-  height/speed. `diagonal2` (zero friction) still differs by ~3.8 mm from the
-  manifold/contact-geometry changes.
+  height/speed. `diagonal2` (zero friction) still differs by ~3.8 mm, but that
+  scenario is the serial `HybridOnTrianglePairs` path and the branch also
+  changed inertia tensors, so the delta is a combined branch effect (manifold,
+  contact-geometry and inertia changes), not isolated to manifolds.
 - **Contact-pair snapshots differ:** current resolves more pairs in the dense
   `floor100`/`hopper100` cases (201 vs 170, 136 vs 113) but fewer final pairs in
   the large hopper cases (`hopper_gran1000` 3054 vs 3513, `hopper_sph10000`

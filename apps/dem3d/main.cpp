@@ -26,15 +26,16 @@ static void printUsage(const char* program)
 {
 	std::cout << "usage: " << program << " [options]\n"
 		  << "  --backend serial|amrex|gpu\n"
-		  << "                           engine to run (default serial; gpu sphere-only, needs DELTA_ENABLE_GPU)\n"
+		  << "                           engine to run (default serial; gpu needs DELTA_ENABLE_GPU)\n"
 		  << "  --mode nogrid|regular|adaptive|reluctant\n"
 		  << "                           broadphase grid (applies to serial and amrex)\n"
 		  << "  --collision-model sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybrid2d\n"
-		  << "                           contact model (default sphere; amrex: sphere only)\n"
+		  << "                           contact model (default sphere; amrex: sphere only; gpu: sphere|convex|bruteforce)\n"
 		  << "  --dt-source fixed|grid  fixed meta.dt or chapter-7 controller (default fixed)\n"
 		  << "  --scenario auto|diagonal|two-particles-crash-diagonal\n"
 		  << "                           auto: hopper.mbfcp if present else 10^3 sphere pile;\n"
-		  << "                           gpu auto is sphere-only and uses the 10^3 sphere pile;\n"
+		  << "                           gpu auto: sphere model uses the 10^3 sphere pile;\n"
+		  << "                           convex/bruteforce use two-granulate diagonal meshes;\n"
 		  << "                           diagonal: thesis 7.3 two-body diagonal collision;\n"
 		  << "                           two-particles-crash-diagonal: accepted alias of diagonal\n"
 		  << "  --apply-scenario-contact\n"
@@ -259,19 +260,28 @@ int main(int argc, const char *argv[]) {
 	const std::string hopperFile = delta::core::io::inputPath("hopper.mbfcp");
 	const bool diagonalScenario =
 		(scenarioName == "diagonal" || scenarioName == "two-particles-crash-diagonal");
-	//The sphere-only GPU backend cannot represent the hopper's meshed obstacle
-	//walls, so its auto scenario uses the built-in sphere pile instead.
-	const bool gpuSpherePile = (backendName == "gpu" && !diagonalScenario);
-	if(gpuSpherePile)
+	//GPU auto cannot load the hopper.mbfcp (mixed sphere + meshed obstacles).
+	//Sphere model keeps the 10^3 sphere pile; mesh models switch to the
+	//two-granulate diagonal mesh scene.
+	const bool gpuMeshAuto = (backendName == "gpu" && !diagonalScenario &&
+	                          modelScheme != delta::core::data::Meta::CollisionModel::Sphere);
+	const bool gpuSpherePile = (backendName == "gpu" && !diagonalScenario &&
+	                            modelScheme == delta::core::data::Meta::CollisionModel::Sphere);
+	const bool useDiagonal = diagonalScenario || gpuMeshAuto;
+	if(gpuMeshAuto)
 	{
-		std::cout << "gpu backend: sphere-only; using 10^3 sphere pile instead of hopper.mbfcp" << std::endl;
+		std::cout << "gpu backend: mesh model; using two-granulate diagonal scenario instead of hopper.mbfcp" << std::endl;
+	}
+	else if(gpuSpherePile)
+	{
+		std::cout << "gpu backend: using 10^3 sphere pile instead of hopper.mbfcp" << std::endl;
 	}
 	std::ifstream hopper;
-	if(!diagonalScenario && !gpuSpherePile)
+	if(!useDiagonal && !gpuSpherePile)
 	{
 		hopper.open(hopperFile.c_str());
 	}
-	if(!diagonalScenario && !gpuSpherePile && hopper.good())
+	if(!useDiagonal && !gpuSpherePile && hopper.good())
 	{
 		hopper.close();
 		//The mbfcp file carries no contact epsilon. The contact model's rest gap
@@ -353,10 +363,14 @@ int main(int argc, const char *argv[]) {
 					  << " rolling=" << params.rollingFriction << std::endl;
 		}
 	}
-	else if(diagonalScenario)
+	else if(useDiagonal)
 	{
+		const bool sphereBodies =
+			(backendName == "gpu")
+				? (modelScheme == delta::core::data::Meta::CollisionModel::Sphere)
+				: true;
 		delta::world::scenarios::twoParticlesCrashDiagonal(
-			particles, true, meshDensity, epsilon);
+			particles, sphereBodies, meshDensity, epsilon);
 		gravity = {0.0, 0.0, 0.0};
 	}
 	else

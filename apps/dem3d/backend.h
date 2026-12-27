@@ -117,7 +117,7 @@ private:
 
 
 #ifdef DELTA_ENABLE_GPU
-/* Sphere-only OpenMP-target offloaded backend (GPU-resident plain arrays). */
+/* OpenMP-target offloaded backend (GPU-resident particle/mesh arrays). */
 class GpuBackend : public Backend
 {
 public:

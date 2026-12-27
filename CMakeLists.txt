@@ -339,7 +339,7 @@ add_executable(delta_parallel_test "${PROJECT_SOURCE_DIR}/tests/parallel_test.cp
 target_link_libraries(delta_parallel_test PRIVATE delta3d_core)
 add_test(NAME parallel COMMAND delta_parallel_test)
 
-# Compile-time GPU switch and sphere-only GPU backend validation. The OFF build
+# Compile-time GPU switch and GPU backend validation. The OFF build
 # checks the switch is compiled out; the ON build compares against the serial
 # Engine, checks repeated-run determinism, multi-step stability and host
 # fallback execution.
@@ -350,6 +350,12 @@ set_tests_properties(gpu_offload PROPERTIES ENVIRONMENT "OMP_TARGET_OFFLOAD=disa
 if(DELTA_ENABLE_GPU)
   add_test(NAME gpu_cli_diagonal COMMAND delta --backend gpu --scenario diagonal)
   set_tests_properties(gpu_cli_diagonal PROPERTIES ENVIRONMENT "OMP_TARGET_OFFLOAD=disabled")
+  add_test(NAME gpu_cli_convex
+           COMMAND delta --backend gpu --scenario diagonal --collision-model convex)
+  set_tests_properties(gpu_cli_convex PROPERTIES ENVIRONMENT "OMP_TARGET_OFFLOAD=disabled")
+  add_test(NAME gpu_cli_bruteforce
+           COMMAND delta --backend gpu --scenario diagonal --collision-model bruteforce)
+  set_tests_properties(gpu_cli_bruteforce PROPERTIES ENVIRONMENT "OMP_TARGET_OFFLOAD=disabled")
 else()
   add_test(NAME gpu_cli_disabled COMMAND delta --backend gpu --scenario diagonal)
   set_tests_properties(gpu_cli_disabled PROPERTIES WILL_FAIL TRUE)

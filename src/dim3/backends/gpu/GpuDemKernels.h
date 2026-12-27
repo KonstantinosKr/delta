@@ -69,6 +69,7 @@ struct GpuParticle
 	int triCount;      /* soup vertices = 3 * triangle count */
 	int hullOffset;
 	int hullCount;     /* strict convex-hull support vertices */
+	double windingSign; /* outward triangle normal sign (+1/-1/0 fallback) */
 };
 
 /* One contact point inside a pair's contact list (up to kMaxContactsPerPair).
@@ -88,7 +89,6 @@ struct GpuContact
 	int featureTypeB;
 	int featureIndexB;
 	int triangleB;
-	int manifoldId;
 	int manifoldCount;
 
 	double xi0;
@@ -96,7 +96,6 @@ struct GpuContact
 	double t1[3];
 	double t2[3];
 	double normalForce;
-	double previousNormalForce;
 	int slipping;
 };
 
@@ -106,22 +105,18 @@ struct GpuPrevContact
 	int pairIndex;
 	double point[3];
 	double canonicalNormal[3];
-	double depth;
-	int friction;
 	int featureTypeA;
 	int featureIndexA;
 	int triangleA;
 	int featureTypeB;
 	int featureIndexB;
 	int triangleB;
-	int manifoldCount;
 
 	double xi0;
 	double xi1;
 	double t1[3];
 	double t2[3];
 	double normalForce;
-	double previousNormalForce;
 	int slipping;
 	int active;
 };

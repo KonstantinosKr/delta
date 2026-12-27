@@ -624,14 +624,19 @@ names fail configure). With the option OFF the GPU sources are filtered out of
   vertices are computed on the fly as `com + orientation * local`, matching
   serial `updateVertices()` without uploading fresh coordinates each step.
 - Device kernels (`GpuContactKernels.h`, fixed arrays only): sphere-sphere
-  contact, GJK distance + EPA penetration for convex vertex sets and triangle
-  pairs, and a fixed-size face-face manifold builder (support polygons, 2D
-  convex hull, Sutherland-Hodgman clipping, up to 4 points). For
-  `--collision-model convex`, convex mesh pairs use GJK/EPA + face manifolds and
-  non-convex pairs fall back to triangle-soup GJK/EPA; `--collision-model
-  bruteforce` uses triangle-soup GJK/EPA with up to 8 contacts per pair. Mesh
-  bodies also carry `TriangleA/B`/feature metadata for persistent history
-  matching and use the full inertia tensor in the angular update.
+  contact (Sphere model only; serial Convex/BruteForce do not generate
+  sphere-sphere contacts), GJK distance + EPA penetration for convex vertex sets
+  and triangle pairs, hardened triangle normals with the serial face-winding
+  policy, and a fixed-size face-face manifold builder (mesh-face support
+  extraction matching serial `extractSupportFeature()`, 2D convex hull,
+  Sutherland-Hodgman clipping, up to 4 points). For `--collision-model convex`,
+  convex mesh pairs use GJK/EPA + face manifolds and non-convex pairs fall back
+  to triangle-soup GJK/EPA; `--collision-model bruteforce` uses triangle-soup
+  GJK/EPA with up to 8 point contacts per pair (no device mesh-manifold
+  clustering; serial may emit more manifold contacts). Mesh bodies also carry
+  `TriangleA/B`/feature metadata for persistent history matching, use the full
+  inertia tensor in the angular update, and skip mesh pairs sharing a nonzero
+  global ID (convex-decomposition seam guard, matching serial).
 - Each step runs pass-1 narrowphase counts, a host prefix scan, pass-2 compact
   contact write (narrowphase reruns to avoid a pairCount*K staging buffer —
   shortcut until narrowphase cost dominates), persistent per-contact history
@@ -640,11 +645,14 @@ names fail configure). With the option OFF the GPU sources are filtered out of
   `contactCount()` is the raw contact-point count (including manifold points).
 - Limitations: mixed sphere/mesh scenes are rejected; `--collision-model
   sphere` remains sphere-sphere only. The triangle-soup path has no device
-  AABB/BVH pruning and the per-pair contact cap is 8; convex face manifolds cover
-  convex mesh pairs only. Broadphase is brute-force `O(N^2)` on device and AMReX
-  grid modes / `--dt-source grid` are not implemented. Contact capacity is
-  `min(pairCount*8, max(1024, n*64))` and overflow raises. Runtime has been
-  validated only on the OpenMP host fallback path (`OMP_TARGET_OFFLOAD=disabled`)
+  AABB/BVH pruning, has no serial-equivalent mesh manifold clustering, and the
+  per-pair contact cap is 8; convex face manifolds cover convex mesh pairs only.
+  Oversized support/clip/EPA fixed buffers fail closed (single-contact fallback
+  or best current EPA face) rather than truncating silently. Broadphase is
+  brute-force `O(N^2)` on device and AMReX grid modes / `--dt-source grid` are
+  not implemented. Contacts have an initial capacity
+  `min(pairCount*8, max(1024, n*64))` and grow automatically if a pass exceeds
+  it. Runtime has been validated only on the OpenMP host fallback path (`OMP_TARGET_OFFLOAD=disabled`)
   in this no-GPU container; the ON build compiles target regions for
   `nvptx-none`, but no hardware GPU timing or device execution has been
   performed. Tests cover switch OFF/ON, sphere equivalence/determinism/walls,
@@ -823,8 +831,9 @@ Dynamics (`dynamics.cpp`):
 - `apps/dem3d/backend.h` adapts serial `Engine`, `DemAmrexEngine` and (when
   `DELTA_ENABLE_GPU=ON`) `GpuDemEngine` (init `amrex::Initialize` in app, seed
   AMReX container from serial state, gravity gating, `--dt-source grid`
-  restriction; GPU rejects mesh/non-sphere scenes and uses the sphere pile for
-  its auto scenario).
+  restriction; GPU `sphere` model uses the 10^3 sphere pile, GPU
+  `convex`/`bruteforce` auto uses the two-granulate diagonal mesh scene, and
+  mixed sphere/mesh scenes are rejected).
 - prints diagnostics per step and can write VTU frames (`plotScheme`).
 
 `apps/dem2d/main.cpp`: 2D CLI and demo writer.

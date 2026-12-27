@@ -47,8 +47,8 @@ public:
 	/* Unique global-id particle pairs resolved by the last detection pass,
 	 * matching serial Engine::getContactPairs() (shared global IDs collapse). */
 	std::size_t contactPairCount() const { return static_cast<std::size_t>(_contactPairCount); }
-	/* Raw sphere-sphere contact entries (may exceed contactPairCount() when
-	 * bodies share global IDs). */
+	/* Raw contact points resolved this step (including manifold points; may
+	 * exceed contactPairCount() when bodies share global IDs). */
 	std::size_t contactCount() const { return static_cast<std::size_t>(_contactCount); }
 	iREAL maxForceMagnitude() const { return _maxForce; }
 	iREAL stepSize() const { return _dtCurrent; }
@@ -58,6 +58,8 @@ public:
 private:
 	void enterDeviceData();
 	void exitDeviceData();
+	/* Grow contact/prev buffers in place if a pass needs more contacts. */
+	void ensureContactCapacity(int needed);
 
 	int _n;
 	int _pairCount;

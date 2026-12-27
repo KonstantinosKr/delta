@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 #include <map>
 #include <set>
@@ -265,6 +264,7 @@ GpuDemEngine::GpuDemEngine(
 		p.triCount = 0;
 		p.hullOffset = 0;
 		p.hullCount = 0;
+		p.windingSign = 1.0;
 
 		if (r.getIsMesh() && r.getNumberOfTriangles() > 0)
 		{
@@ -285,6 +285,20 @@ GpuDemEngine::GpuDemEngine(
 				gp.p[1] = ys[j] - r._refCentreOfMass[1];
 				gp.p[2] = zs[j] - r._refCentreOfMass[2];
 				_geom.push_back(gp);
+			}
+			{
+				double vol6 = 0.0;
+				for (int t = 0; t + 2 < p.triCount; t += 3)
+				{
+					const GpuPoint& a = _geom[static_cast<std::size_t>(p.triOffset + t)];
+					const GpuPoint& b = _geom[static_cast<std::size_t>(p.triOffset + t + 1)];
+					const GpuPoint& c = _geom[static_cast<std::size_t>(p.triOffset + t + 2)];
+					const double bx = b.p[1]*c.p[2] - b.p[2]*c.p[1];
+					const double by = b.p[2]*c.p[0] - b.p[0]*c.p[2];
+					const double bz = b.p[0]*c.p[1] - b.p[1]*c.p[0];
+					vol6 += a.p[0]*bx + a.p[1]*by + a.p[2]*bz;
+				}
+				p.windingSign = (std::fabs(vol6) > 1e-18) ? ((vol6 > 0.0) ? 1.0 : -1.0) : 0.0;
 			}
 
 			std::vector<iREAL> vertices;
@@ -376,11 +390,12 @@ void GpuDemEngine::enterDeviceData()
 	#pragma omp target enter data map(to: geom[0:_geomCount])
 	if (_pairCount > 0)
 	{
-		#pragma omp target enter data map(to: pairI[0:_pairCount], pairJ[0:_pairCount]) \
-			map(alloc: pairContactCount[0:_pairCount], offset[0:_pairCount])
+		#pragma omp target enter data map(to: pairI[0:_pairCount], pairJ[0:_pairCount], \
+			pairContactCount[0:_pairCount], offset[0:_pairCount])
 	}
-	#pragma omp target enter data map(alloc: contacts[0:_contactCapacity], prev[0:_contactCapacity], \
-		contactGidLow[0:_contactCapacity], contactGidHigh[0:_contactCapacity])
+	#pragma omp target enter data map(to: prev[0:_contactCapacity]) \
+		map(alloc: contacts[0:_contactCapacity], contactGidLow[0:_contactCapacity], \
+			contactGidHigh[0:_contactCapacity])
 	_deviceDataActive = true;
 }
 
@@ -408,9 +423,24 @@ void GpuDemEngine::exitDeviceData()
 		#pragma omp target exit data map(delete: pairI[0:_pairCount], pairJ[0:_pairCount], \
 			pairContactCount[0:_pairCount], offset[0:_pairCount])
 	}
-	#pragma omp target exit data map(delete: contacts[0:_contactCapacity], prev[0:_contactCapacity], \
-		contactGidLow[0:_contactCapacity], contactGidHigh[0:_contactCapacity])
+	#pragma omp target exit data map(from: prev[0:_contactCapacity]) \
+		map(delete: contacts[0:_contactCapacity], contactGidLow[0:_contactCapacity], \
+			contactGidHigh[0:_contactCapacity])
 	_deviceDataActive = false;
+}
+
+void GpuDemEngine::ensureContactCapacity(int needed)
+{
+	if (needed <= _contactCapacity) {return;}
+	exitDeviceData();
+	int newCap = (_contactCapacity > 0) ? (_contactCapacity * 2) : 1024;
+	while (newCap < needed) {newCap *= 2;}
+	_contactCapacity = newCap;
+	_c.resize(static_cast<std::size_t>(_contactCapacity));
+	_prev.resize(static_cast<std::size_t>(_contactCapacity));
+	_contactGidLow.resize(static_cast<std::size_t>(_contactCapacity));
+	_contactGidHigh.resize(static_cast<std::size_t>(_contactCapacity));
+	enterDeviceData();
 }
 
 void GpuDemEngine::step()
@@ -460,7 +490,11 @@ void GpuDemEngine::step()
 		}
 		if (totalContacts > capacity)
 		{
-			throw std::runtime_error("gpu backend: contact buffer capacity exceeded");
+			ensureContactCapacity(totalContacts);
+			contacts = _c.data();
+			prev = _prev.data();
+			contactGidLow = _contactGidLow.data();
+			contactGidHigh = _contactGidHigh.data();
 		}
 		_contactCount = totalContacts;
 
@@ -507,12 +541,10 @@ void GpuDemEngine::step()
 					c.featureTypeB = tmp[k].featureTypeB;
 					c.featureIndexB = tmp[k].featureIndexB;
 					c.triangleB = tmp[k].triangleB;
-					c.manifoldId = tmp[k].manifoldId;
 					c.manifoldCount = (tmp[k].manifoldCount > 0) ? tmp[k].manifoldCount : 1;
 					c.xi0 = 0.0;
 					c.xi1 = 0.0;
 					c.normalForce = 0.0;
-					c.previousNormalForce = 0.0;
 					c.slipping = 0;
 					contactGidLow[slot + k] =
 						(parts[i].globalId < parts[j].globalId) ? parts[i].globalId : parts[j].globalId;
@@ -645,7 +677,7 @@ void GpuDemEngine::step()
 					double xi0 = 0.0, xi1 = 0.0;
 					double oldT1[3] = {1.0, 0.0, 0.0};
 					double oldT2[3] = {0.0, 1.0, 0.0};
-					double oldNF = 0.0, oldPrevNF = 0.0;
+					double oldNF = 0.0;
 					int oldSlipping = 0;
 					bool oldActive = false;
 					if (best >= 0)
@@ -660,7 +692,6 @@ void GpuDemEngine::step()
 							oldT2[d] = pc.t2[d];
 						}
 						oldNF = pc.normalForce;
-						oldPrevNF = pc.previousNormalForce;
 						oldSlipping = pc.slipping ? 1 : 0;
 						oldActive = (pc.active != 0);
 					}
@@ -669,7 +700,6 @@ void GpuDemEngine::step()
 						xi0 = 0.0;
 						xi1 = 0.0;
 						oldNF = 0.0;
-						oldPrevNF = 0.0;
 						oldSlipping = 0;
 						device::tangentBasis(unitN, oldT1, oldT2);
 					}
@@ -763,13 +793,13 @@ void GpuDemEngine::step()
 						ct.t1[d] = t1[d];
 						ct.t2[d] = t2[d];
 					}
-					ct.previousNormalForce = oldNF;
 					ct.normalForce = fn;
 					ct.slipping = slipping;
 				}
 			}
 
-			/* Stage this step's contacts as next step's previous cache. */			#pragma omp target parallel for map(present, alloc: parts[0:n], pairI[0:pairCount], \
+			/* Stage this step's contacts as next step's previous cache. */
+			#pragma omp target parallel for map(present, alloc: parts[0:n], pairI[0:pairCount], \
 				pairJ[0:pairCount], contacts[0:capacity], prev[0:capacity])
 			for (int k = 0; k < totalContacts; ++k)
 			{
@@ -793,19 +823,15 @@ void GpuDemEngine::step()
 					pc.t1[d] = ct.t1[d];
 					pc.t2[d] = ct.t2[d];
 				}
-				pc.depth = ct.depth;
-				pc.friction = ct.friction;
 				pc.featureTypeA = ct.featureTypeA;
 				pc.featureIndexA = ct.featureIndexA;
 				pc.triangleA = ct.triangleA;
 				pc.featureTypeB = ct.featureTypeB;
 				pc.featureIndexB = ct.featureIndexB;
 				pc.triangleB = ct.triangleB;
-				pc.manifoldCount = ct.manifoldCount;
 				pc.xi0 = ct.xi0;
 				pc.xi1 = ct.xi1;
 				pc.normalForce = ct.normalForce;
-				pc.previousNormalForce = ct.previousNormalForce;
 				pc.slipping = ct.slipping;
 				pc.active = 1;
 			}
@@ -953,7 +979,7 @@ void GpuDemEngine::step()
 					torque[1] += arm[2]*(f[0] + friction[0]) - arm[0]*(f[2] + friction[2]);
 					torque[2] += arm[0]*(f[1] + friction[1]) - arm[1]*(f[0] + friction[0]);
 
-					if (prm.muRolling > 0.0 && forc > 0.0 && !self.isMesh && !partner.isMesh)
+					if (model == 0 && prm.muRolling > 0.0 && forc > 0.0 && !self.isMesh && !partner.isMesh)
 					{
 						double wRel[3] = {self.angular[0] - partner.angular[0],
 						                  self.angular[1] - partner.angular[1],
@@ -1143,13 +1169,11 @@ std::vector<delta::core::data::ParticleRecord>& GpuDemEngine::getParticleRecords
 			{
 				for (int j = 0; j < p.triCount; ++j)
 				{
-					const GpuPoint& lp = _geom[static_cast<std::size_t>(p.triOffset + j)];
-					r._xCoordinates[static_cast<std::size_t>(j)] =
-						p.com[0] + (p.orientation[0]*lp.p[0] + p.orientation[3]*lp.p[1] + p.orientation[6]*lp.p[2]);
-					r._yCoordinates[static_cast<std::size_t>(j)] =
-						p.com[1] + (p.orientation[1]*lp.p[0] + p.orientation[4]*lp.p[1] + p.orientation[7]*lp.p[2]);
-					r._zCoordinates[static_cast<std::size_t>(j)] =
-						p.com[2] + (p.orientation[2]*lp.p[0] + p.orientation[5]*lp.p[1] + p.orientation[8]*lp.p[2]);
+					device::V3 w;
+					device::localToWorld(p, _geom[static_cast<std::size_t>(p.triOffset + j)], w);
+					r._xCoordinates[static_cast<std::size_t>(j)] = w.v[0];
+					r._yCoordinates[static_cast<std::size_t>(j)] = w.v[1];
+					r._zCoordinates[static_cast<std::size_t>(j)] = w.v[2];
 				}
 			}
 		}

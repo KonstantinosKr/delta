@@ -7,11 +7,13 @@ Updates are summarised per week (newest first).
 - **2026-12-27:** GPU offload extended beyond spheres — `--backend gpu` now
   supports `--collision-model convex` (device GJK/EPA plus fixed-size face
   manifolds for up to four contact points) and `--collision-model bruteforce`
-  (triangle-soup GJK/EPA), with device-local mesh/hull geometry, multi-contact
-  persistent friction history and full mesh inertia/torque updates. Sphere model
-  remains sphere-only and mixed sphere/mesh scenes are rejected. Added
-  device-kernel and engine parity tests for convex GJK/EPA, convex cube-face
-  manifolds and triangle-soup dynamics. See `src/dim3/backends/gpu/GpuContactKernels.h`,
+  (triangle-soup GJK/EPA, up to 8 point contacts per pair), with device-local
+  mesh/hull geometry, multi-contact persistent friction history and full mesh
+  inertia/torque updates. Sphere model remains sphere-only and mixed sphere/mesh
+  scenes are rejected; GPU mesh-model auto scenarios use the two-granulate
+  diagonal meshes. Added device-kernel and engine parity tests for convex
+  GJK/EPA, convex cube-face manifolds, >256-vertex convex prisms, shared-ID mesh
+  seam guards and triangle-soup dynamics. See `src/dim3/backends/gpu/GpuContactKernels.h`,
   `docs/ARCHITECTURE.md` §6/§11 and `tests/gpu_offload_test.cpp`.
 - **2026-12-27:** AMReX MPI multi-rank Adaptive/Reluctant — global body snapshot,
   ghost-filled partner views for cross-rank hierarchy pairs, unique global

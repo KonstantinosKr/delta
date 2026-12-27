@@ -160,6 +160,48 @@ void makeCubeSoup(iREAL half, std::vector<iREAL>& xs,
   }
 }
 
+void makePrismSoup(int nsides, iREAL radius, iREAL halfHeight,
+                   std::vector<iREAL>& xs,
+                   std::vector<iREAL>& ys, std::vector<iREAL>& zs)
+{
+  const iREAL pi = 3.14159265358979323846;
+  xs.clear(); ys.clear(); zs.clear();
+  // Ring vertices: bottom B_i then top T_i.
+  std::vector<iREAL> vx, vy, vz;
+  for (int i = 0; i < nsides; ++i)
+  {
+    const iREAL a = (i + 0.5) * 2.0 * pi / nsides;
+    const iREAL cx = radius * std::cos(a), sz = radius * std::sin(a);
+    vx.push_back(cx); vy.push_back(sz); vz.push_back(-halfHeight);
+  }
+  for (int i = 0; i < nsides; ++i)
+  {
+    const iREAL a = (i + 0.5) * 2.0 * pi / nsides;
+    const iREAL cx = radius * std::cos(a), sz = radius * std::sin(a);
+    vx.push_back(cx); vy.push_back(sz); vz.push_back(halfHeight);
+  }
+  auto B = [&](int i) { return i; };
+  auto T = [&](int i) { return nsides + i; };
+  auto add = [&](int a, int b, int c) {
+    xs.push_back(vx[a]); ys.push_back(vy[a]); zs.push_back(vz[a]);
+    xs.push_back(vx[b]); ys.push_back(vy[b]); zs.push_back(vz[b]);
+    xs.push_back(vx[c]); ys.push_back(vy[c]); zs.push_back(vz[c]);
+  };
+  // Side quads (outward winding).
+  for (int i = 0; i < nsides; ++i)
+  {
+    const int j = (i + 1) % nsides;
+    add(B(i), B(j), T(j));
+    add(B(i), T(j), T(i));
+  }
+  // Top (+z) fan and bottom (-z) fan.
+  for (int i = 1; i + 1 < nsides; ++i)
+  {
+    add(T(0), T(i), T(i + 1));
+    add(B(0), B(i + 1), B(i));
+  }
+}
+
 }  // namespace
 
 #if defined(DELTA_ENABLE_GPU)
@@ -561,7 +603,9 @@ int main()
       gpu.step();
       CHECK(serial.getContactPairs().size() == gpu.contactPairCount());
       CHECK(serial.getContactPairs().size() == 1);
-      CHECK(gpu.contactCount() > 0);
+      CHECK(gpu.contactCount() ==
+            static_cast<std::size_t>(delta::gpu::kGpuMaxContactsPerPair));
+      CHECK(serial.getContactCache().size() > gpu.contactCount());
       auto& ref = serial.getParticleRecords();
       auto& got = gpu.getParticleRecords();
       for (std::size_t i = 0; i < ref.size(); ++i)
@@ -570,7 +614,135 @@ int main()
         checkFinite(got[i]);
       }
     }
-    std::printf("gpu_offload: triangle-soup BruteForce path OK (contacts=%zu)\n",
+    std::printf("gpu_offload: triangle-soup BruteForce path OK "
+                "(capped point contacts=%zu; serial manifold cache=%zu)\n",
+                gpu.contactCount(), serial.getContactCache().size());
+  }
+
+  /* ---- 6e. Model/shape dispatch + shared-ID seam guard ------------------ */
+  {
+    std::vector<Object> spheres;
+    spheres.push_back(makeSphere(0, 0.020, 0.480, 0.500, 0.500,
+                                 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    spheres.push_back(makeSphere(1, 0.020, 0.495, 0.500, 0.500,
+                                 0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+    auto convexMeta = baseMeta(1e-5, false);
+    convexMeta.modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+    delta::gpu::GpuDemEngine gpuConvex(spheres, boundary, convexMeta);
+    gpuConvex.step();
+    CHECK(gpuConvex.contactCount() == 0);
+    auto bfMeta = baseMeta(1e-5, false);
+    bfMeta.modelScheme = delta::core::data::Meta::CollisionModel::BruteForce;
+    delta::gpu::GpuDemEngine gpuBf(spheres, boundary, bfMeta);
+    gpuBf.step();
+    CHECK(gpuBf.contactCount() == 0);
+
+    std::vector<iREAL> xs, ys, zs;
+    makeCubeSoup(0.05, xs, ys, zs);
+    delta::geometry::mesh::Mesh meshA(xs, ys, zs);
+    delta::geometry::mesh::Mesh meshB(xs, ys, zs);
+    std::vector<Object> sharedMeshes;
+    sharedMeshes.push_back(Object("mesh", 7, &meshA, {{0.5, 0.5, 0.5}},
+                                  MaterialType::WOOD, false, true, true, 0.002,
+                                  {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    sharedMeshes.push_back(Object("mesh", 7, &meshB, {{0.5, 0.5, 0.599}},
+                                  MaterialType::WOOD, false, true, true, 0.002,
+                                  {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    auto seamMeta = baseMeta(1e-5, false);
+    seamMeta.modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+    delta::core::Engine serialSeam(sharedMeshes, boundary, seamMeta);
+    delta::gpu::GpuDemEngine gpuSeam(sharedMeshes, boundary, seamMeta);
+    serialSeam.iterate();
+    gpuSeam.step();
+    CHECK(serialSeam.getContactPairs().size() == 0);
+    CHECK(gpuSeam.contactPairCount() == 0);
+    CHECK(gpuSeam.contactCount() == 0);
+    std::printf("gpu_offload: model/shape dispatch and shared-ID mesh seam guard OK\n");
+  }
+
+  /* ---- 6f. Tilted convex cube face manifold parity ---------------------- */
+  {
+    const iREAL h = 0.05;
+    const iREAL pi = 3.14159265358979323846;
+    std::vector<iREAL> xsA, ysA, zsA, xsB, ysB, zsB;
+    makeCubeSoup(h, xsA, ysA, zsA);
+    makeCubeSoup(h, xsB, ysB, zsB);
+    delta::geometry::mesh::Mesh meshA(xsA, ysA, zsA);
+    delta::geometry::mesh::Mesh meshB(xsB, ysB, zsB);
+    meshA.rotateX(2.0 * pi / 180.0);
+    meshB.rotateX(2.0 * pi / 180.0);
+    std::vector<Object> objects;
+    objects.push_back(Object("mesh", 0, &meshA, {{0.5, 0.5, 0.5}},
+                             MaterialType::WOOD, false, true, true, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    objects.push_back(Object("mesh", 1, &meshB, {{0.5, 0.5, 0.599}},
+                             MaterialType::WOOD, false, true, true, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    auto meta = baseMeta(1.0e-5, false);
+    meta.modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+    delta::core::Engine serial(objects, boundary, meta);
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    serial.iterate();
+    gpu.step();
+    CHECK(serial.getContactPairs().size() == 1);
+    CHECK(gpu.contactPairCount() == 1);
+    CHECK(gpu.contactCount() == 4);
+    CHECK(gpu.contactCount() == serial.getContactCache().size());
+    compareRecords(serial.getParticleRecords(), gpu.getParticleRecords(), 1e-8);
+    std::printf("gpu_offload: tilted convex face manifold parity OK (contacts=%zu)\n",
+                gpu.contactCount());
+  }
+
+  /* ---- 6g. High-vertex convex prism support face (>256 hull vertices) --- */
+  {
+    const iREAL r = 0.05, hh = 0.05;
+    std::vector<iREAL> xsA, ysA, zsA, xsB, ysB, zsB;
+    makePrismSoup(130, r, hh, xsA, ysA, zsA);
+    makePrismSoup(130, r, hh, xsB, ysB, zsB);
+    delta::geometry::mesh::Mesh meshA(xsA, ysA, zsA);
+    delta::geometry::mesh::Mesh meshB(xsB, ysB, zsB);
+    const iREAL faceX = r * std::cos(3.14159265358979323846 / 130.0);
+    std::vector<Object> objects;
+    objects.push_back(Object("mesh", 0, &meshA, {{0.30, 0.50, 0.50}},
+                             MaterialType::WOOD, false, true, true, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    objects.push_back(Object("mesh", 1, &meshB,
+                             {{0.30 + 2.0 * faceX - 0.001, 0.50, 0.50}},
+                             MaterialType::WOOD, false, true, true, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    auto meta = baseMeta(1.0e-5, false);
+    meta.modelScheme = delta::core::data::Meta::CollisionModel::Convex;
+    delta::core::Engine serial(objects, boundary, meta);
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    serial.iterate();
+    gpu.step();
+    CHECK(serial.getContactPairs().size() == 1);
+    CHECK(gpu.contactPairCount() == 1);
+    CHECK(gpu.contactCount() == 4);
+    CHECK(gpu.contactCount() == serial.getContactCache().size());
+    std::printf("gpu_offload: >256 hull-vertex prism manifold parity OK (contacts=%zu)\n",
+                gpu.contactCount());
+  }
+
+  /* ---- 6h. Contact-buffer growth beyond initial capacity ---------------- */
+  {
+    std::vector<iREAL> xs, ys, zs;
+    makeCubeSoup(0.02, xs, ys, zs);
+    delta::geometry::mesh::Mesh sharedMesh(xs, ys, zs);
+    std::vector<Object> objects;
+    for (int i = 0; i < 18; ++i)
+    {
+      objects.push_back(Object("mesh", i, &sharedMesh, {{0.5, 0.5, 0.5}},
+                               MaterialType::WOOD, false, true, false, 0.001,
+                               {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    }
+    auto meta = baseMeta(1.0e-7, false);
+    meta.modelScheme = delta::core::data::Meta::CollisionModel::BruteForce;
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    gpu.step();
+    CHECK(gpu.contactPairCount() > 0);
+    CHECK(gpu.contactCount() > 1152);
+    std::printf("gpu_offload: contact-buffer capacity growth OK (contacts=%zu)\n",
                 gpu.contactCount());
   }
 

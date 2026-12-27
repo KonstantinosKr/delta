@@ -31,7 +31,6 @@ struct GpuNarrowContact
 	int featureTypeB;
 	int featureIndexB;
 	int triangleB;
-	int manifoldId;
 	int manifoldCount;
 };
 
@@ -48,8 +47,7 @@ enum
 	FeatureEdge = 2,
 	FeatureFace = 3,
 	FeatureSupport = 4,
-	FeatureSphere = 5,
-	FeatureTriangle = 6
+	FeatureSphere = 5
 };
 
 struct V3 { double v[3]; };
@@ -74,7 +72,6 @@ inline V3 unitv3(const V3& a)
 	const double l = lenv3(a);
 	return (l > 0.0) ? mul3(a, 1.0 / l) : mk3(0.0, 0.0, 0.0);
 }
-inline double dmin(double a, double b) { return a < b ? a : b; }
 inline double dmax(double a, double b) { return a > b ? a : b; }
 inline double dfabs(double a) { return a < 0.0 ? -a : a; }
 inline bool finiteD(double a) { return a == a && a < 1e300 && a > -1e300; }
@@ -701,8 +698,12 @@ inline bool epaSolve(const SupportBody& a, const SupportBody& b, double scale,
 		if (iter == 95)
 			return epaFinish(verts, faces, faceCount, bf, bf.dist, tol, scale, out);
 
+		int nonVisibleCount = 0;
 		for (int i = 0; i < faceCount; ++i)
+		{
 			visible[i] = (dot3v(faces[i].n, sp.w) - faces[i].dist > visTol) ? 1 : 0;
+			if (!visible[i]) {nonVisibleCount++;}
+		}
 		if (!visible[best])
 			return epaFinish(verts, faces, faceCount, bf, bf.dist, tol, scale, out);
 
@@ -736,7 +737,7 @@ inline bool epaSolve(const SupportBody& a, const SupportBody& b, double scale,
 		}
 		if (horizonCount == 0)
 			return epaFinish(verts, faces, faceCount, bf, bf.dist, tol, scale, out);
-		if (vertCount >= EPA_MAX_VERTS || horizonCount + faceCount > EPA_MAX_FACES)
+		if (vertCount >= EPA_MAX_VERTS || horizonCount + nonVisibleCount > EPA_MAX_FACES)
 			return epaFinish(verts, faces, faceCount, bf, bf.dist, tol, scale, out);
 
 		const int newIdx = vertCount;
@@ -805,13 +806,14 @@ inline bool near2v(const V2& a, const V2& b, double tol)
 }
 inline int dedupe2D(const V2* pts, int n, V2* out, double tol)
 {
+	if (n > 128) {return -1;}
 	int m = 0;
 	for (int i = 0; i < n; ++i)
 	{
 		bool dup = false;
 		for (int j = 0; j < m; ++j)
 			if (near2v(pts[i], out[j], tol)) {dup = true; break;}
-		if (!dup && m < 64) {out[m++] = pts[i];}
+		if (!dup) {out[m++] = pts[i];}
 	}
 	return m;
 }
@@ -829,13 +831,14 @@ inline double polygonArea2D(const V2* poly, int n)
 }
 inline int convexHull2D(const V2* in, int n, V2* out, double tol)
 {
-	if (n <= 0) {return 0;}
-	V2 pts[64];
+	if (n <= 0 || n > 128) {return 0;}
+	V2 pts[128];
 	int m = 0;
-	for (int i = 0; i < n && m < 64; ++i) {pts[m++] = in[i];}
+	for (int i = 0; i < n; ++i) {pts[m++] = in[i];}
 	/* dedupe */
-	V2 dd[64];
+	V2 dd[128];
 	int nd = dedupe2D(pts, m, dd, tol);
+	if (nd < 0) {return 0;}
 	if (nd <= 2)
 	{
 		for (int i = 0; i < nd; ++i) {out[i] = dd[i];}
@@ -853,7 +856,7 @@ inline int convexHull2D(const V2* in, int n, V2* out, double tol)
 		}
 		dd[j + 1] = key;
 	}
-	V2 hull[128];
+	V2 hull[256];
 	int h = 0;
 	for (int i = 0; i < nd; ++i)
 	{
@@ -876,17 +879,18 @@ inline int convexHull2D(const V2* in, int n, V2* out, double tol)
 			hull[h - 1 - i] = tmp;
 		}
 	}
-	for (int i = 0; i < h && i < 64; ++i) {out[i] = hull[i];}
-	return h < 64 ? h : 64;
+	if (h > 128) {return 0;}
+	for (int i = 0; i < h; ++i) {out[i] = hull[i];}
+	return h;
 }
 inline int clipPolygon2D(const V2* subject, int ns, const V2* clip, int nc,
                          double eps, V2* out)
 {
-	if (nc < 3) {return 0;}
-	V2 cur[96];
-	V2 nxt[96];
+	if (nc < 3 || ns <= 0 || ns > 128) {return 0;}
+	V2 cur[128];
+	V2 nxt[128];
 	int n = ns;
-	for (int i = 0; i < n && i < 96; ++i) {cur[i] = subject[i];}
+	for (int i = 0; i < n; ++i) {cur[i] = subject[i];}
 	for (int e = 0; e < nc && n > 0; ++e)
 	{
 		const V2 a = clip[e];
@@ -907,19 +911,22 @@ inline int clipPolygon2D(const V2* subject, int ns, const V2* clip, int nc,
 				if (!inS)
 				{
 					const double denom = ds - dp;
-					if (dfabs(denom) > 1e-30 && m < 96)
+					if (dfabs(denom) > 1e-30)
 					{
+						if (m >= 128) {return 0;}
 						const double t = ds / denom;
 						nxt[m++] = mk2(s.x + (p.x - s.x) * t, s.y + (p.y - s.y) * t);
 					}
 				}
-				if (m < 96) {nxt[m++] = p;}
+				if (m >= 128) {return 0;}
+				nxt[m++] = p;
 			}
 			else if (inS)
 			{
 				const double denom = ds - dp;
-				if (dfabs(denom) > 1e-30 && m < 96)
+				if (dfabs(denom) > 1e-30)
 				{
+					if (m >= 128) {return 0;}
 					const double t = ds / denom;
 					nxt[m++] = mk2(s.x + (p.x - s.x) * t, s.y + (p.y - s.y) * t);
 				}
@@ -931,13 +938,14 @@ inline int clipPolygon2D(const V2* subject, int ns, const V2* clip, int nc,
 		n = m;
 		for (int i = 0; i < n; ++i) {cur[i] = nxt[i];}
 	}
-	for (int i = 0; i < n && i < 96; ++i) {out[i] = cur[i];}
-	return n < 96 ? n : 96;
+	for (int i = 0; i < n; ++i) {out[i] = cur[i];}
+	return n;
 }
 inline int reduceManifold2D(const V2* polyIn, int n, V2* out, double tol)
 {
-	V2 poly[64];
+	V2 poly[128];
 	int m = dedupe2D(polyIn, n, poly, tol);
+	if (m < 0) {return 0;}
 	if (m <= 4)
 	{
 		for (int i = 0; i < m; ++i) {out[i] = poly[i];}
@@ -1004,25 +1012,27 @@ inline int hullPointsOnPlaneV(const V3* pts, int n, const V3& normal,
                               const V3& origin, double scale, V3* out,
                               double& areaOut)
 {
+	areaOut = 0.0;
+	if (n < 3 || n > 64) {return 0;}
 	V3 u, v;
 	planeBasisV(normal, u, v);
 	V2 flat[64];
-	int m = 0;
-	for (int i = 0; i < n && m < 64; ++i)
+	for (int i = 0; i < n; ++i)
 	{
 		const V3 d = sub3(pts[i], origin);
-		flat[m++] = mk2(dot3v(d, u), dot3v(d, v));
+		flat[i] = mk2(dot3v(d, u), dot3v(d, v));
 	}
 	const double tol = 1e-9 * dmax(1.0, scale);
 	V2 hull[64];
-	const int hn = convexHull2D(flat, m, hull, tol);
+	const int hn = convexHull2D(flat, n, hull, tol);
+	if (hn <= 0) {return 0;}
 	areaOut = dfabs(polygonArea2D(hull, hn));
-	for (int i = 0; i < hn && i < 64; ++i)
+	for (int i = 0; i < hn; ++i)
 	{
 		const V3 l = add3(origin, add3(mul3(u, hull[i].x), mul3(v, hull[i].y)));
 		out[i] = l;
 	}
-	return hn < 64 ? hn : 64;
+	return hn;
 }
 
 struct SupportPoly
@@ -1037,6 +1047,20 @@ struct SupportPoly
 	int featureIndex;
 };
 
+inline bool triWorldOutward(const SupportBody& body, int tri, const V3& interior,
+                            double winding, V3 v[3], V3& n)
+{
+	for (int k = 0; k < 3; ++k)
+		localToWorld(*body.p, body.geom[body.offset + 3 * tri + k], v[k]);
+	n = cross3v(sub3(v[1], v[0]), sub3(v[2], v[0]));
+	const double l = lenv3(n);
+	if (!(l > 1e-300)) {return false;}
+	n = mul3(n, 1.0 / l);
+	if (winding > 0.0) {n = mul3(n, winding);}
+	else if (dot3v(n, sub3(interior, v[0])) > 0.0) {n = neg3(n);}
+	return true;
+}
+
 inline SupportPoly supportPolygonOf(const SupportBody& body, const V3& dirIn,
                                     double scale)
 {
@@ -1049,43 +1073,129 @@ inline SupportPoly supportPolygonOf(const SupportBody& body, const V3& dirIn,
 	out.featureType = FeatureNone;
 	out.featureIndex = -1;
 	const V3 dir = unitv3(dirIn);
-	if (len2v3(dir) == 0.0 || body.count <= 0) {return out;}
-	V3 world[256];
-	int wc = 0;
-	const int lim = body.count < 256 ? body.count : 256;
-	for (int i = 0; i < lim; ++i)
+	if (len2v3(dir) == 0.0 || body.count < 3 || body.geom == nullptr ||
+	    body.p == nullptr)
+		return out;
+
+	const V3 interior = mk3(body.p->com[0], body.p->com[1], body.p->com[2]);
+	const double winding = body.p->windingSign;
+	const int nverts = body.count;
+	const int ntri = nverts / 3;
+	const double planeTol = 1e-4 * scale;
+	const double dedupeTol = 1e-6 * scale;
+
+	/* Mesh-backed convex support face: find a triangle whose outward normal
+	 * matches the support direction, then collect all coplanar triangles on
+	 * that face plane (same contract as serial extractSupportFeature()). */
+	int bestTri = -1;
+	double bestCoord = -1e300;
+	V3 bestN = mk3(0.0, 0.0, 0.0);
+	V3 bestP = mk3(0.0, 0.0, 0.0);
+	for (int t = 0; t < ntri; ++t)
+	{
+		V3 v[3], n;
+		if (!triWorldOutward(body, t, interior, winding, v, n)) {continue;}
+		if (dot3v(n, dir) < 0.995) {continue;}
+		const double coord = (dot3v(v[0], dir) + dot3v(v[1], dir) +
+		                      dot3v(v[2], dir)) / 3.0;
+		if (coord > bestCoord)
+		{
+			bestCoord = coord;
+			bestTri = t;
+			bestN = n;
+			bestP = v[0];
+		}
+	}
+	if (bestTri >= 0)
+	{
+		V3 support[64];
+		int sc = 0;
+		int minTri = ntri;
+		bool overflow = false;
+		for (int t = 0; t < ntri && !overflow; ++t)
+		{
+			V3 v[3], n;
+			if (!triWorldOutward(body, t, interior, winding, v, n)) {continue;}
+			if (dot3v(n, bestN) < 0.999) {continue;}
+			const double planeOffset =
+				dfabs(dot3v(bestN, v[0]) - dot3v(bestN, bestP));
+			if (planeOffset > planeTol) {continue;}
+			if (t < minTri) {minTri = t;}
+			for (int k = 0; k < 3; ++k)
+			{
+				bool dup = false;
+				for (int j = 0; j < sc; ++j)
+					if (len2v3(sub3(support[j], v[k])) <= dedupeTol * dedupeTol)
+					{dup = true; break;}
+				if (!dup)
+				{
+					if (sc >= 64) {overflow = true; break;}
+					support[sc++] = v[k];
+				}
+			}
+		}
+		if (!overflow && sc >= 3)
+		{
+			const int np = hullPointsOnPlaneV(support, sc, bestN, bestP, scale,
+			                                  out.poly, out.area);
+			if (np >= 3 && out.area > 1e-18 * scale * scale)
+			{
+				out.hasPolygon = true;
+				out.np = np;
+				out.normal = bestN;
+				out.point = bestP;
+				out.featureType = FeatureFace;
+				out.featureIndex = minTri;
+				return out;
+			}
+		}
+	}
+
+	/* Vertex-set fallback (or sphere-like hull without a matching face):
+	 * collect support vertices on the farthest plane, matching serial. */
+	const int vcount = (body.p->hullCount > 0) ? body.p->hullCount : nverts;
+	const int voff = (body.p->hullCount > 0) ? body.p->hullOffset : body.offset;
+	double maxDot = -1e300;
+	for (int i = 0; i < vcount; ++i)
 	{
 		V3 q;
-		localToWorld(*body.p, body.geom[body.offset + i], q);
-		world[wc++] = q;
-	}
-	double maxDot = -1e300;
-	for (int i = 0; i < wc; ++i)
-	{
-		const double d = dot3v(world[i], dir);
+		localToWorld(*body.p, body.geom[voff + i], q);
+		const double d = dot3v(q, dir);
 		if (d > maxDot) {maxDot = d;}
 	}
 	const double tol = 1e-3 * scale;
 	V3 support[64];
 	int ids[64];
 	int sc = 0;
-	for (int i = 0; i < wc; ++i)
+	bool overflow = false;
+	for (int i = 0; i < vcount && !overflow; ++i)
 	{
-		if (maxDot - dot3v(world[i], dir) <= tol)
+		V3 q;
+		localToWorld(*body.p, body.geom[voff + i], q);
+		if (maxDot - dot3v(q, dir) > tol) {continue;}
+		bool dup = false;
+		for (int j = 0; j < sc; ++j)
 		{
-			bool dup = false;
-			for (int j = 0; j < sc; ++j)
-			{
-				const V3 d = sub3(support[j], world[i]);
-				if (len2v3(d) <= tol * tol) {dup = true; break;}
-			}
-			if (!dup && sc < 64)
-			{
-				support[sc] = world[i];
-				ids[sc] = i;
-				sc++;
-			}
+			const V3 d = sub3(support[j], q);
+			if (len2v3(d) <= tol * tol) {dup = true; break;}
 		}
+		if (!dup)
+		{
+			if (sc >= 64) {overflow = true; break;}
+			support[sc] = q;
+			ids[sc] = i;
+			sc++;
+		}
+	}
+	if (overflow)
+	{
+		/* Fail closed to a single support contact rather than emitting a
+		 * truncated face polygon. */
+		out.featureType = FeatureSupport;
+		out.featureIndex = (sc > 0) ? ids[0] : -1;
+		out.point = (sc > 0) ? support[0] : bestP;
+		out.normal = dir;
+		return out;
 	}
 	if (sc >= 3)
 	{
@@ -1177,16 +1287,17 @@ inline bool buildFaceManifoldDevice(const V3* polyA, int nA, const V3& normalA,
 	V3 u, v;
 	planeBasisV(nRef, u, v);
 	const double tol2 = 1e-9 * dmax(1.0, scale);
-	V2 refFlat[64], incFlat[64];
-	for (int i = 0; i < refN && i < 64; ++i)
+	if (refN > 128 || incN > 128) {return false;}
+	V2 refFlat[128], incFlat[128];
+	for (int i = 0; i < refN; ++i)
 	{
 		const V3 d = sub3(refPoly[i], refCenter);
 		refFlat[i] = mk2(dot3v(d, u), dot3v(d, v));
 	}
-	V2 ref2[64], inc2[64];
+	V2 ref2[128], inc2[128];
 	const int nr = convexHull2D(refFlat, refN, ref2, tol2);
 	if (nr < 3) {return false;}
-	for (int i = 0; i < incN && i < 64; ++i)
+	for (int i = 0; i < incN; ++i)
 	{
 		const V3 d = sub3(incPoly[i], refCenter);
 		incFlat[i] = mk2(dot3v(d, u), dot3v(d, v));
@@ -1194,7 +1305,7 @@ inline bool buildFaceManifoldDevice(const V3* polyA, int nA, const V3& normalA,
 	const int ni = convexHull2D(incFlat, incN, inc2, tol2);
 	if (ni < 3) {return false;}
 	const double clipEps = 1e-12 * dmax(1.0, scale);
-	V2 clippedRaw[96], reduced[4];
+	V2 clippedRaw[128], reduced[4];
 	const int nclip = clipPolygon2D(inc2, ni, ref2, nr, clipEps, clippedRaw);
 	if (nclip <= 0) {return false;}
 	const int nred = reduceManifold2D(clippedRaw, nclip, reduced, tol2);
@@ -1305,9 +1416,9 @@ inline void fillConvexManifold(const GpuParticle& pa, const GpuParticle& pb,
 	const double scale = dmax(bodyScaleOf(pa, geom), bodyScaleOf(pb, geom));
 	const V3 n = unitv3(contactNormal);
 	SupportBody bodyA;
-	bodyA.p = &pa; bodyA.geom = geom; bodyA.offset = pa.hullOffset; bodyA.count = pa.hullCount;
+	bodyA.p = &pa; bodyA.geom = geom; bodyA.offset = pa.triOffset; bodyA.count = pa.triCount;
 	SupportBody bodyB;
-	bodyB.p = &pb; bodyB.geom = geom; bodyB.offset = pb.hullOffset; bodyB.count = pb.hullCount;
+	bodyB.p = &pb; bodyB.geom = geom; bodyB.offset = pb.triOffset; bodyB.count = pb.triCount;
 	V3 dirA = neg3(n);
 	const V3 dirB = n;
 	const SupportPoly fa = supportPolygonOf(bodyA, dirA, scale);
@@ -1340,7 +1451,6 @@ inline void fillConvexManifold(const GpuParticle& pa, const GpuParticle& pb,
 				c.featureTypeB = FeatureFace;
 				c.featureIndexB = fb.featureIndex;
 				c.triangleB = fb.featureIndex;
-				c.manifoldId = 0;
 				c.manifoldCount = count;
 			}
 			outCount = count;
@@ -1363,7 +1473,6 @@ inline void fillConvexManifold(const GpuParticle& pa, const GpuParticle& pb,
 		c.featureTypeB = fb.featureType == FeatureNone ? FeatureSupport : fb.featureType;
 		c.featureIndexB = fb.featureIndex;
 		c.triangleB = (c.featureTypeB == FeatureFace) ? fb.featureIndex : -1;
-		c.manifoldId = 0;
 		c.manifoldCount = 1;
 		outCount = 1;
 	}
@@ -1399,9 +1508,67 @@ inline int spherePairContact(const GpuParticle& a, const GpuParticle& b,
 	c.depth = (gap < 0.0) ? -gap : 0.0;
 	c.featureTypeA = FeatureSphere; c.featureIndexA = 0; c.triangleA = -1;
 	c.featureTypeB = FeatureSphere; c.featureIndexB = 0; c.triangleB = -1;
-	c.manifoldId = 0;
 	c.manifoldCount = 1;
 	return 1;
+}
+
+inline void worldTriVerts(const GpuParticle& p, const GpuPoint* geom, int tri,
+                         V3 v[3])
+{
+	for (int k = 0; k < 3; ++k)
+		localToWorld(p, geom[p.triOffset + 3 * tri + k], v[k]);
+}
+
+/* Port of serial hardenNormal: when witness points coincide (touching or
+ * overlapping triangle pair), derive the normal from triangle A's winding,
+ * fall back to B if A is degenerate, and orient it from B toward A. */
+inline void hardenTriangleNormal(const GpuParticle& a, const GpuParticle& b,
+                                 const GpuPoint* geom, int ta, int tb,
+                                 double pairDistance, const V3& fallback,
+                                 double out[3])
+{
+	V3 va[3], vb[3];
+	worldTriVerts(a, geom, ta, va);
+	worldTriVerts(b, geom, tb, vb);
+	double edgeScale2 = 0.0;
+	for (int side = 0; side < 2; ++side)
+	{
+		const V3* tv = (side == 0) ? va : vb;
+		for (int k = 0; k < 3; ++k)
+		{
+			const V3 d = sub3(tv[(k + 1) % 3], tv[k]);
+			edgeScale2 += len2v3(d);
+		}
+	}
+	if (pairDistance > 1e-12 * std::sqrt(edgeScale2 + 1e-300))
+	{
+		for (int d = 0; d < 3; ++d) {out[d] = fallback.v[d];}
+		return;
+	}
+	const V3 cA = mul3(add3(add3(va[0], va[1]), va[2]), 1.0 / 3.0);
+	const V3 cB = mul3(add3(add3(vb[0], vb[1]), vb[2]), 1.0 / 3.0);
+	const V3 axis = sub3(cA, cB);
+	V3 n = cross3v(sub3(va[1], va[0]), sub3(va[2], va[0]));
+	double len = lenv3(n);
+	if (!(len > 0.0))
+	{
+		n = cross3v(sub3(vb[1], vb[0]), sub3(vb[2], vb[0]));
+		len = lenv3(n);
+	}
+	if (len > 0.0)
+	{
+		n = mul3(n, 1.0 / len);
+		if (dot3v(n, axis) < 0.0) {n = neg3(n);}
+		for (int d = 0; d < 3; ++d) {out[d] = n.v[d];}
+		return;
+	}
+	const double alen = lenv3(axis);
+	if (alen > 0.0)
+	{
+		for (int d = 0; d < 3; ++d) {out[d] = axis.v[d] / alen;}
+		return;
+	}
+	for (int d = 0; d < 3; ++d) {out[d] = fallback.v[d];}
 }
 
 /* model: 0 sphere, 1 convex, 2 brute-force triangle path. */
@@ -1410,8 +1577,13 @@ inline int narrowPhasePair(const GpuParticle& a, const GpuParticle& b,
                            GpuNarrowContact* out, int maxOut)
 {
 	if (maxOut <= 0) {return 0;}
+	if (a.isMesh && b.isMesh && a.globalId != 0 && a.globalId == b.globalId)
+		return 0; /* convex-decomposition seam guard, matching serial */
 	if (!a.isMesh && !b.isMesh)
+	{
+		if (model != 0) {return 0;} /* Sphere model only */
 		return spherePairContact(a, b, epsSum, out, maxOut);
+	}
 	if (a.isMesh != b.isMesh)
 		return 0;
 
@@ -1453,15 +1625,18 @@ inline int narrowPhasePair(const GpuParticle& a, const GpuParticle& b,
 			{
 				c.P[d] = r.pointA.v[d];
 				c.Q[d] = r.pointB.v[d];
-				c.normal[d] = r.normal.v[d];
 			}
+			double hardened[3];
+			hardenTriangleNormal(a, b, geom, ta, tb,
+			                     r.intersecting ? 0.0 : r.distance,
+			                     r.normal, hardened);
+			for (int d = 0; d < 3; ++d) {c.normal[d] = hardened[d];}
 			c.depth = 0.0; /* serial triangle-contact policy: zero depth */
 			c.featureTypeA = FeatureNone; c.featureIndexA = -1; c.triangleA = ta;
 			c.featureTypeB = FeatureNone; c.featureIndexB = -1; c.triangleB = tb;
 			classifyTriFeature(a, geom, ta, r.pointA, c.featureTypeA, c.featureIndexA);
 			classifyTriFeature(b, geom, tb, r.pointB, c.featureTypeB, c.featureIndexB);
-			c.manifoldId = 0;
-			c.manifoldCount = 1;
+				c.manifoldCount = 1;
 			count++;
 		}
 	}
