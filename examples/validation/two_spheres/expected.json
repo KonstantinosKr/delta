@@ -1,0 +1,24 @@
+{
+  "checks": [
+    {
+      "path": "summary.finite",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "path": "summary.particles",
+      "op": "eq",
+      "value": 2
+    },
+    {
+      "path": "summary.contacts",
+      "op": "ge",
+      "value": 1
+    },
+    {
+      "path": "summary.frameCount",
+      "op": "ge",
+      "value": 1
+    }
+  ]
+}

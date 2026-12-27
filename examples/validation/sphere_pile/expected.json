@@ -1,0 +1,29 @@
+{
+  "checks": [
+    {
+      "path": "summary.finite",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "path": "summary.particles",
+      "op": "ge",
+      "value": 100
+    },
+    {
+      "path": "summary.contacts",
+      "op": "ge",
+      "value": 1
+    },
+    {
+      "path": "summary.maxForce",
+      "op": "ge",
+      "value": 0.0
+    },
+    {
+      "path": "summary.frameCount",
+      "op": "ge",
+      "value": 1
+    }
+  ]
+}

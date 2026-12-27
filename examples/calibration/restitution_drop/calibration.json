@@ -1,0 +1,11 @@
+{
+  "metric": "restitution",
+  "vary": "dashpot",
+  "bounds": [
+    0.1,
+    0.9
+  ],
+  "samples": 5,
+  "target": 0.5,
+  "bodyId": 0
+}

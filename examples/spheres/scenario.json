@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "name": "spheres_demo",
+  "description": "A 5x5x5 sphere lattice forming a small pile on the floor.",
+  "units": "SI",
+  "domain": {
+    "lo": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "hi": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "gravity": {
+    "enabled": true,
+    "vector": [
+      0.0,
+      -9.8,
+      0.0
+    ]
+  },
+  "solver": {
+    "backend": "serial",
+    "mode": "nogrid",
+    "collisionModel": "sphere",
+    "dtSource": "fixed",
+    "dt": 1e-05,
+    "steps": 20,
+    "seed": 42
+  },
+  "contact": {
+    "spring": 200000.0,
+    "dashpot": 0.5,
+    "friction": 0.5,
+    "frictionLaw": "persistent",
+    "staticFriction": -1.0,
+    "dynamicFriction": -1.0,
+    "restitution": -1.0,
+    "rollingFriction": 0.0,
+    "youngModulus": 0.0,
+    "characteristicSize": 0.0,
+    "tangentialStiffness": 0.0,
+    "stabilityFraction": 0.2
+  },
+  "materials": [
+    {
+      "id": "wood",
+      "density": 20000.0,
+      "young": 0.0,
+      "poisson": 0.0,
+      "restitution": -1.0,
+      "staticFriction": -1.0,
+      "dynamicFriction": -1.0
+    }
+  ],
+  "bodies": [
+    {
+      "type": "lattice",
+      "shape": "grid",
+      "idStart": 100,
+      "count": [
+        5,
+        5,
+        5
+      ],
+      "origin": [
+        0.36,
+        0.2,
+        0.36
+      ],
+      "spacing": [
+        0.036,
+        0.036,
+        0.036
+      ],
+      "radius": 0.02,
+      "jitter": 0.002,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "angularVelocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "material": "wood",
+      "friction": true,
+      "epsilon": 0.01
+    }
+  ],
+  "output": {
+    "dir": "output/ui_run",
+    "saveEvery": 5,
+    "contactLogEvery": 5,
+    "summary": true
+  },
+  "ui": {
+    "title": "Sphere pile"
+  }
+}

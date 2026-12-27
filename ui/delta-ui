@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+# Launcher for the Delta UI workbench from a source checkout.
+DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+exec env PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -m delta_ui "$@"

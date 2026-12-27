@@ -63,3 +63,11 @@ tests/thesis/render_morphology.py
 
 # Benchmark result directory from tools/bench/run_all.sh
 /tools/bench/results/
+
+# UI workbench
+__pycache__/
+*.py[cod]
+node_modules/
+/assets/
+/scenarios/
+/ui/web/node_modules/

@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "name": "cal_restitution_drop",
+  "description": "Drop rebound calibration for restitution (vary dashpot).",
+  "units": "SI",
+  "domain": {
+    "lo": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "hi": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "gravity": {
+    "enabled": false,
+    "vector": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "solver": {
+    "backend": "serial",
+    "mode": "nogrid",
+    "collisionModel": "sphere",
+    "dtSource": "fixed",
+    "dt": 0.0001,
+    "steps": 120,
+    "seed": 42
+  },
+  "contact": {
+    "spring": 200000.0,
+    "dashpot": 0.5,
+    "friction": 0.5,
+    "frictionLaw": "persistent",
+    "staticFriction": -1.0,
+    "dynamicFriction": -1.0,
+    "restitution": -1.0,
+    "rollingFriction": 0.0,
+    "youngModulus": 0.0,
+    "characteristicSize": 0.0,
+    "tangentialStiffness": 0.0,
+    "stabilityFraction": 0.2
+  },
+  "materials": [
+    {
+      "id": "wood",
+      "density": 20000.0,
+      "young": 0.0,
+      "poisson": 0.0,
+      "restitution": -1.0,
+      "staticFriction": -1.0,
+      "dynamicFriction": -1.0
+    }
+  ],
+  "bodies": [
+    {
+      "type": "sphere",
+      "id": 0,
+      "radius": 0.02,
+      "center": [
+        0.5,
+        0.08,
+        0.5
+      ],
+      "velocity": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "angularVelocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "material": "wood",
+      "friction": true,
+      "epsilon": 0.005
+    },
+    {
+      "type": "mesh",
+      "id": 1,
+      "file": "assets/floor.stl",
+      "scale": 1.0,
+      "center": [
+        0.5,
+        0.0,
+        0.5
+      ],
+      "orientation": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "kinematics": "static",
+      "material": "wood",
+      "friction": true,
+      "epsilon": 0.005
+    }
+  ],
+  "output": {
+    "dir": "output/ui_run",
+    "saveEvery": 1,
+    "contactLogEvery": 0,
+    "summary": true
+  },
+  "ui": {
+    "title": "restitution_drop"
+  }
+}
