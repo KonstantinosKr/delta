@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
-from .security import SecurityError, atomic_write_text, safe_join, sanitize_name
+from .security import SecurityError, atomic_write_text, safe_join, sanitize_name, workspace_dir
 
 ALLOWED_TOP = {
     "version", "name", "description", "units", "domain", "gravity", "solver",
@@ -16,6 +16,32 @@ ALLOWED_TOP = {
 ALLOWED_SOLVER = {
     "backend", "mode", "collisionModel", "dtSource", "dt", "steps", "seed",
 }
+ALLOWED_DOMAIN = {"lo", "hi"}
+ALLOWED_GRAVITY = {"enabled", "vector"}
+ALLOWED_CONTACT = {
+    "spring", "dashpot", "friction", "frictionLaw", "staticFriction",
+    "dynamicFriction", "restitution", "rollingFriction", "youngModulus",
+    "characteristicSize", "tangentialStiffness", "stabilityFraction",
+}
+ALLOWED_MATERIAL = {
+    "id", "density", "young", "poisson", "restitution",
+    "staticFriction", "dynamicFriction",
+}
+ALLOWED_SPHERE = {
+    "type", "id", "radius", "center", "velocity", "angularVelocity",
+    "material", "friction", "epsilon", "mass",
+}
+ALLOWED_MESH = {
+    "type", "id", "file", "vertices", "triangles", "scale", "center",
+    "orientation", "kinematics", "material", "friction", "epsilon",
+    "mass", "velocity", "angularVelocity",
+}
+ALLOWED_LATTICE = {
+    "type", "shape", "idStart", "count", "origin", "spacing", "radius",
+    "jitter", "velocity", "angularVelocity", "material", "friction",
+    "epsilon",
+}
+ALLOWED_OUTPUT = {"dir", "saveEvery", "contactLogEvery", "summary"}
 BACKENDS = {"serial", "amrex", "gpu"}
 MODES = {"nogrid", "regular", "adaptive", "reluctant"}
 MODELS = {
@@ -31,6 +57,14 @@ def _is_finite_number(v: Any) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
 
 
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_bool(v: Any) -> bool:
+    return isinstance(v, bool)
+
+
 def _check_numbers(obj: Any, path: str = "$") -> None:
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -44,6 +78,30 @@ def _check_numbers(obj: Any, path: str = "$") -> None:
             raise ValueError(f"non-finite number at {path}")
 
 
+def _keys(obj: Any, allowed: set, label: str) -> None:
+    if not isinstance(obj, dict):
+        raise ValueError(f"{label} must be an object")
+    unknown = set(obj.keys()) - allowed
+    if unknown:
+        raise ValueError(f"unknown {label} key(s): " + ", ".join(sorted(unknown)))
+
+
+def _vec3(v: Any, label: str) -> None:
+    if not isinstance(v, list) or len(v) != 3 or not all(_is_finite_number(x) for x in v):
+        raise ValueError(f"{label} must be three finite numbers")
+
+
+def _quat(v: Any, label: str) -> None:
+    if not isinstance(v, list) or len(v) != 4 or not all(_is_finite_number(x) for x in v):
+        raise ValueError(f"{label} must be a unit quaternion [w, x, y, z]")
+    import math
+    norm = math.sqrt(sum(float(x) * float(x) for x in v))
+    if not (norm > 1e-12):
+        raise ValueError(f"{label} quaternion must have non-zero length")
+    if abs(norm - 1.0) > 1e-3:
+        raise ValueError(f"{label} quaternion must be unit length (norm={norm:.6g})")
+
+
 def validate_scenario(scenario: Any) -> Dict[str, Any]:
     """Validate the UI JSON schema (docs/UI-CONTRACT.md) or raise ValueError."""
     if not isinstance(scenario, dict):
@@ -52,14 +110,33 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
     unknown = set(scenario.keys()) - ALLOWED_TOP
     if unknown:
         raise ValueError("unknown scenario key(s): " + ", ".join(sorted(unknown)))
-    if scenario.get("version", 1) != 1:
+    if "version" not in scenario:
+        raise ValueError("missing required key 'version'")
+    if not _is_int(scenario["version"]) or scenario["version"] != 1:
         raise ValueError("scenario.version must be 1")
+    for key in ("name", "description", "units"):
+        if key in scenario and not isinstance(scenario[key], str):
+            raise ValueError(f"scenario.{key} must be a string")
+
+    domain = scenario.get("domain", {})
+    _keys(domain, ALLOWED_DOMAIN, "scenario.domain")
+    lo = domain.get("lo", [0.0, 0.0, 0.0])
+    hi = domain.get("hi", [1.0, 1.0, 1.0])
+    _vec3(lo, "domain.lo")
+    _vec3(hi, "domain.hi")
+    if any(b <= a for a, b in zip(lo, hi)):
+        raise ValueError("domain must be non-empty (hi must be greater than lo)")
+
+    gravity = scenario.get("gravity")
+    if gravity is not None:
+        _keys(gravity, ALLOWED_GRAVITY, "gravity")
+        if "enabled" in gravity and not _is_bool(gravity["enabled"]):
+            raise ValueError("gravity.enabled must be true or false")
+        if "vector" in gravity:
+            _vec3(gravity["vector"], "gravity.vector")
+
     solver = scenario.get("solver", {})
-    if not isinstance(solver, dict):
-        raise ValueError("solver must be an object")
-    unknown = set(solver.keys()) - ALLOWED_SOLVER
-    if unknown:
-        raise ValueError("unknown solver key(s): " + ", ".join(sorted(unknown)))
+    _keys(solver, ALLOWED_SOLVER, "solver")
     if solver.get("backend", "serial") not in BACKENDS:
         raise ValueError("solver.backend must be serial|amrex|gpu")
     if solver.get("mode", "nogrid") not in MODES:
@@ -70,97 +147,184 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
         raise ValueError("solver.dtSource must be fixed|grid")
     if "dt" in solver and (not _is_finite_number(solver["dt"]) or solver["dt"] <= 0):
         raise ValueError("solver.dt must be > 0")
-    if "steps" in solver and (not isinstance(solver["steps"], int) or solver["steps"] < 0):
-        raise ValueError("solver.steps must be a non-negative integer")
-    if "seed" in solver and (not isinstance(solver["seed"], int) or solver["seed"] < 0):
+    if "steps" in solver and (not _is_int(solver["steps"]) or solver["steps"] <= 0):
+        raise ValueError("solver.steps must be a positive integer")
+    if "seed" in solver and (not _is_int(solver["seed"]) or solver["seed"] < 0):
         raise ValueError("solver.seed must be a non-negative integer")
 
     contact = scenario.get("contact", {})
-    if not isinstance(contact, dict):
-        raise ValueError("contact must be an object")
-    if "frictionLaw" in contact and contact["frictionLaw"] not in FRICTION_LAWS:
-        raise ValueError("contact.frictionLaw must be persistent|legacy")
+    _keys(contact, ALLOWED_CONTACT, "contact")
+    for key, value in contact.items():
+        if key == "frictionLaw":
+            if value not in FRICTION_LAWS:
+                raise ValueError("contact.frictionLaw must be persistent|legacy")
+            continue
+        if not _is_finite_number(value):
+            raise ValueError(f"contact.{key} must be a finite number")
+        x = float(value)
+        if x != -1.0:
+            if key == "restitution":
+                if x < 0.0 or x > 1.0:
+                    raise ValueError("contact.restitution must be in [0, 1] (or -1)")
+            elif x < 0.0:
+                raise ValueError(f"contact.{key} must be >= 0 (or -1)")
 
     materials = scenario.get("materials", [])
     if not isinstance(materials, list):
         raise ValueError("materials must be an array")
     material_ids = set()
     for i, m in enumerate(materials):
-        if not isinstance(m, dict) or not isinstance(m.get("id"), str) or not m["id"]:
+        _keys(m, ALLOWED_MATERIAL, f"materials[{i}]")
+        mid = m.get("id")
+        if not isinstance(mid, str) or not mid:
             raise ValueError(f"materials[{i}] needs a non-empty string id")
-        if m["id"] in material_ids:
-            raise ValueError(f"duplicate material id '{m['id']}'")
-        material_ids.add(m["id"])
+        if mid in material_ids:
+            raise ValueError(f"duplicate material id '{mid}'")
+        material_ids.add(mid)
         if "density" in m and (not _is_finite_number(m["density"]) or m["density"] <= 0):
             raise ValueError(f"materials[{i}].density must be > 0")
-
-    domain = scenario.get("domain")
-    if domain is not None:
-        if not isinstance(domain, dict):
-            raise ValueError("domain must be an object")
-        lo, hi = domain.get("lo"), domain.get("hi")
-        if lo is not None:
-            if not isinstance(lo, list) or len(lo) != 3 or not all(_is_finite_number(x) for x in lo):
-                raise ValueError("domain.lo must be three finite numbers")
-        if hi is not None:
-            if not isinstance(hi, list) or len(hi) != 3 or not all(_is_finite_number(x) for x in hi):
-                raise ValueError("domain.hi must be three finite numbers")
-        if lo is not None and hi is not None and any(b <= a for a, b in zip(lo, hi)):
-            raise ValueError("domain.hi must be greater than domain.lo")
+        for key in ("young", "poisson"):
+            if key in m and (not _is_finite_number(m[key]) or m[key] < 0):
+                raise ValueError(f"materials[{i}].{key} must be >= 0")
+        if "restitution" in m:
+            x = m["restitution"]
+            if not _is_finite_number(x) or (x != -1 and not (0 <= x <= 1)):
+                raise ValueError(f"materials[{i}].restitution must be in [0, 1] (or -1)")
+        for key in ("staticFriction", "dynamicFriction"):
+            if key in m:
+                x = m[key]
+                if not _is_finite_number(x) or (x != -1 and x < 0):
+                    raise ValueError(f"materials[{i}].{key} must be >= 0 (or -1)")
 
     bodies = scenario.get("bodies")
     if not isinstance(bodies, list):
         raise ValueError("bodies must be an array")
+    backend = solver.get("backend", "serial")
     seen_ids = set()
+
+    def check_common(body: dict, label: str) -> None:
+        mat = body.get("material")
+        if mat is not None:
+            if not isinstance(mat, str) or not mat:
+                raise ValueError(f"{label}.material must be a string")
+            if mat not in material_ids:
+                known = f" (declared: {', '.join(sorted(material_ids))})" if material_ids else " (no materials declared)"
+                raise ValueError(f"{label}.material '{mat}' is unknown{known}")
+        if "friction" in body and not _is_bool(body["friction"]):
+            raise ValueError(f"{label}.friction must be true or false")
+        if "epsilon" in body and (not _is_finite_number(body["epsilon"]) or body["epsilon"] < 0):
+            raise ValueError(f"{label}.epsilon must be >= 0")
+
+    def check_id(body: dict, label: str) -> None:
+        if "id" not in body:
+            return
+        bid = body["id"]
+        if not _is_int(bid) or bid < 0:
+            raise ValueError(f"{label}.id must be an integer >= 0")
+        if bid in seen_ids and backend == "amrex":
+            raise ValueError(f"duplicate body id {bid}: AMReX backend requires unique global ids")
+        seen_ids.add(bid)
+
     for i, body in enumerate(bodies):
+        label = f"bodies[{i}]"
         if not isinstance(body, dict):
-            raise ValueError(f"bodies[{i}] must be an object")
+            raise ValueError(f"{label} must be an object")
         kind = body.get("type")
         if kind not in ("sphere", "mesh", "lattice"):
-            raise ValueError(f"bodies[{i}].type must be sphere|mesh|lattice")
-        mat = body.get("material")
-        if mat is not None and material_ids and mat not in material_ids:
-            raise ValueError(f"bodies[{i}].material '{mat}' is not declared in materials")
+            raise ValueError(f"{label}.type must be sphere|mesh|lattice")
+        allowed = {"sphere": ALLOWED_SPHERE, "mesh": ALLOWED_MESH, "lattice": ALLOWED_LATTICE}[kind]
+        _keys(body, allowed, label)
         if kind == "sphere":
-            if not _is_finite_number(body.get("radius")) or body["radius"] <= 0:
-                raise ValueError(f"bodies[{i}].radius must be > 0")
-            if not (isinstance(body.get("center"), list) and len(body["center"]) == 3):
-                raise ValueError(f"bodies[{i}].center must be three numbers")
-        if kind == "mesh":
-            inline = "vertices" in body or "triangles" in body
-            if not inline and not isinstance(body.get("file"), str):
-                raise ValueError(f"bodies[{i}] mesh needs file or vertices+triangles")
-            if body.get("kinematics", "free") not in ("static", "free"):
-                raise ValueError(f"bodies[{i}].kinematics must be static|free")
-        if kind == "lattice":
+            check_id(body, label)
+            if "radius" not in body:
+                raise ValueError(f"{label} needs radius")
+            if not _is_finite_number(body["radius"]) or body["radius"] <= 0:
+                raise ValueError(f"{label}.radius must be > 0")
+            if "center" in body:
+                _vec3(body["center"], f"{label}.center")
+            for key in ("velocity", "angularVelocity"):
+                if key in body:
+                    _vec3(body[key], f"{label}.{key}")
+            if "mass" in body and not _is_finite_number(body["mass"]):
+                raise ValueError(f"{label}.mass must be a finite number")
+            check_common(body, label)
+        elif kind == "mesh":
+            check_id(body, label)
+            has_inline = "vertices" in body or "triangles" in body
+            has_file = "file" in body
+            if has_file and has_inline:
+                raise ValueError(f"{label}: specify either file or inline vertices+triangles, not both")
+            if not has_file and not ("vertices" in body and "triangles" in body):
+                raise ValueError(f"{label} requires file or both vertices and triangles")
+            if has_file:
+                if not isinstance(body["file"], str) or not body["file"]:
+                    raise ValueError(f"{label}.file must be a non-empty string")
+            else:
+                verts = body["vertices"]
+                if not isinstance(verts, list) or not verts:
+                    raise ValueError(f"{label}.vertices must be a non-empty array of [x, y, z]")
+                for j, v in enumerate(verts):
+                    _vec3(v, f"{label}.vertices[{j}]")
+                tris = body["triangles"]
+                if not isinstance(tris, list) or not tris:
+                    raise ValueError(f"{label}.triangles must be a non-empty array of [a, b, c]")
+                for j, t in enumerate(tris):
+                    if not isinstance(t, list) or len(t) != 3 or not all(_is_int(x) and 0 <= x < len(verts) for x in t):
+                        raise ValueError(f"{label}.triangles[{j}] must reference three valid vertex indices")
+            if "scale" in body and (not _is_finite_number(body["scale"]) or body["scale"] <= 0):
+                raise ValueError(f"{label}.scale must be positive")
+            if "center" in body:
+                _vec3(body["center"], f"{label}.center")
+            if "velocity" in body:
+                _vec3(body["velocity"], f"{label}.velocity")
+            if "angularVelocity" in body:
+                _vec3(body["angularVelocity"], f"{label}.angularVelocity")
+            if "orientation" in body:
+                _quat(body["orientation"], f"{label}.orientation")
+            if "kinematics" in body and body["kinematics"] not in ("static", "free"):
+                raise ValueError(f"{label}.kinematics must be static|free")
+            if "mass" in body and not _is_finite_number(body["mass"]):
+                raise ValueError(f"{label}.mass must be a finite number")
+            check_common(body, label)
+        else:
+            if "shape" in body and body["shape"] != "grid":
+                raise ValueError(f"{label}.shape must be grid")
+            if "idStart" in body and (not _is_int(body["idStart"]) or body["idStart"] < 0):
+                raise ValueError(f"{label}.idStart must be an integer >= 0")
             cnt = body.get("count")
-            if not (isinstance(cnt, list) and len(cnt) == 3 and
-                    all(isinstance(x, int) and x >= 0 for x in cnt)):
-                raise ValueError(f"bodies[{i}].count must be three non-negative integers")
-            if not _is_finite_number(body.get("radius")) or body["radius"] <= 0:
-                raise ValueError(f"bodies[{i}].radius must be > 0")
-        bid = body.get("id")
-        if kind != "lattice" and isinstance(bid, int):
-            if bid in seen_ids:
-                if solver.get("backend", "serial") == "amrex":
-                    raise ValueError(
-                        f"duplicate body id {bid}: AMReX backend requires unique global ids")
-            seen_ids.add(bid)
-    if solver.get("backend", "serial") == "amrex":
-        seen = set()
-        for i, b in enumerate(bodies):
-            bid = b.get("id", 0)
-            if isinstance(bid, int):
-                if bid in seen:
-                    raise ValueError("AMReX backend requires unique body ids")
-                seen.add(bid)
+            if not (isinstance(cnt, list) and len(cnt) == 3 and all(_is_int(x) and x > 0 for x in cnt)):
+                raise ValueError(f"{label}.count must be three positive integers")
+            total = cnt[0] * cnt[1] * cnt[2]
+            if total > 100000000:
+                raise ValueError(f"{label}.count lattice is too large")
+            if "origin" in body:
+                _vec3(body["origin"], f"{label}.origin")
+            spacing = body.get("spacing")
+            if spacing is None:
+                raise ValueError(f"{label} needs spacing")
+            _vec3(spacing, f"{label}.spacing")
+            if any(float(x) <= 0 for x in spacing):
+                raise ValueError(f"{label}.spacing must be positive")
+            if "radius" not in body:
+                raise ValueError(f"{label} needs radius")
+            if not _is_finite_number(body["radius"]) or body["radius"] <= 0:
+                raise ValueError(f"{label}.radius must be > 0")
+            if "jitter" in body and (not _is_finite_number(body["jitter"]) or body["jitter"] < 0):
+                raise ValueError(f"{label}.jitter must be >= 0")
+            for key in ("velocity", "angularVelocity"):
+                if key in body:
+                    _vec3(body[key], f"{label}.{key}")
+            check_common(body, label)
 
     output = scenario.get("output", {})
-    if not isinstance(output, dict):
-        raise ValueError("output must be an object")
+    _keys(output, ALLOWED_OUTPUT, "output")
+    if "dir" in output and not isinstance(output["dir"], str):
+        raise ValueError("output.dir must be a string")
     for key in ("saveEvery", "contactLogEvery"):
-        if key in output and (not isinstance(output[key], int) or output[key] < 0):
+        if key in output and (not _is_int(output[key]) or output[key] < 0):
             raise ValueError(f"output.{key} must be a non-negative integer")
+    if "summary" in output and not _is_bool(output["summary"]):
+        raise ValueError("output.summary must be true or false")
     return scenario
 
 
@@ -227,9 +391,7 @@ def load_templates(workspace: Path, examples_dir: Optional[Path] = None) -> List
 
 
 def _scenarios_dir(workspace: Path) -> Path:
-    d = workspace / "scenarios"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return workspace_dir(workspace, "scenarios")
 
 
 def list_saved_scenarios(workspace: Path) -> List[Dict[str, Any]]:

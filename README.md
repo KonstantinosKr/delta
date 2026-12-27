@@ -25,8 +25,10 @@ Updates are summarised per week (newest first).
   run-control/frame/summary/contact-log CLI flags, VTU/PVD viewer with contact
   explainer and normal/feature overlay, calibration wizard, validation runner
   and HTML reports; examples for sphere pile, hopper template, calibration and
-  validation cases; `ui_api`/`ui_validation` tests and container/packaging
-  scaffolding. See `docs/UI-GUIDE.md` and `docs/UI-CONTRACT.md`.
+  validation cases; Python server unit tests (`PYTHONPATH=ui python3 -m
+  unittest discover -s ui/tests`), standalone validation runner and
+  container/packaging scaffolding. See `docs/UI-GUIDE.md` and
+  `docs/UI-CONTRACT.md`.
 - **2026-12-27:** AMReX MPI multi-rank Adaptive/Reluctant — global body snapshot,
   ghost-filled partner views for cross-rank hierarchy pairs, unique global
   `contactPairs`/`contactPairCount`, and rank-consistent `dynamicDt` controller.

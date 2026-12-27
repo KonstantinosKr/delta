@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -12,11 +14,59 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from delta_ui import calibration
+from delta_ui.jobs import JobManager
+from delta_ui.security import SecurityError
 from delta_ui.server import UIApp, create_server
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 FAKE_BINARY = HERE / "fake_delta.py"
+
+
+def http_request(port, method, path, body=None, raw=None, headers=None):
+    url = f"http://127.0.0.1:{port}{path}"
+    data = raw
+    hdrs = dict(headers or {})
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        hdrs.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, resp.headers.get("Content-Type", ""), resp.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers.get("Content-Type", ""), exc.read()
+
+
+def json_request(port, method, path, body=None, raw=None, headers=None):
+    code, ctype, data = http_request(port, method, path, body, raw, headers)
+    try:
+        parsed = json.loads(data.decode("utf-8"))
+    except Exception:
+        parsed = data.decode("utf-8", errors="replace")
+    return code, parsed
+
+
+def write_test_vtu(path, vy, x=0.5):
+    path.write_text(f'''<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="1.0" byte_order="LittleEndian">
+  <UnstructuredGrid>
+    <Piece NumberOfPoints="1" NumberOfCells="0">
+      <Points>
+        <DataArray type="Float64" NumberOfComponents="3" format="ascii">
+          {x} 0.5 0.5
+        </DataArray>
+      </Points>
+      <PointData Scalars="radius">
+        <DataArray type="Float64" Name="velocity" NumberOfComponents="3" format="ascii">
+          0 {vy} 0
+        </DataArray>
+      </PointData>
+    </Piece>
+  </UnstructuredGrid>
+</VTKFile>
+''', encoding="utf-8")
 
 
 class UIServerTests(unittest.TestCase):
@@ -34,7 +84,7 @@ class UIServerTests(unittest.TestCase):
         (dist / "index.html").write_text("<html><body><div id=app>ok</div></body></html>", encoding="utf-8")
         (dist / "assets").mkdir()
         (dist / "assets" / "app.js").write_text("console.log('ok')", encoding="utf-8")
-        cls.app = UIApp(cls.workspace, str(FAKE_BINARY), runs_root=cls.tmp / "runs",
+        cls.app = UIApp(cls.workspace, str(FAKE_BINARY),
                         examples_dir=cls.workspace / "examples", dist_dir=dist)
         cls.server = create_server(cls.app, "127.0.0.1", 0)
         cls.port = cls.server.server_address[1]
@@ -48,26 +98,10 @@ class UIServerTests(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def request(self, method, path, body=None, raw=None, headers=None):
-        url = f"http://127.0.0.1:{self.port}{path}"
-        data = raw
-        hdrs = dict(headers or {})
-        if body is not None:
-            data = json.dumps(body).encode("utf-8")
-            hdrs.setdefault("Content-Type", "application/json")
-        req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return resp.status, resp.headers.get("Content-Type", ""), resp.read()
-        except urllib.error.HTTPError as exc:
-            return exc.code, exc.headers.get("Content-Type", ""), exc.read()
+        return http_request(self.port, method, path, body, raw, headers)
 
     def jsonreq(self, method, path, body=None, raw=None, headers=None):
-        code, ctype, data = self.request(method, path, body, raw, headers)
-        try:
-            parsed = json.loads(data.decode("utf-8"))
-        except Exception:
-            parsed = data.decode("utf-8", errors="replace")
-        return code, parsed
+        return json_request(self.port, method, path, body, raw, headers)
 
     def wait_run(self, run_id, timeout=15):
         deadline = time.time() + timeout
@@ -87,9 +121,18 @@ class UIServerTests(unittest.TestCase):
         self.assertTrue(health["uiDist"])
         code, templates = self.jsonreq("GET", "/api/templates")
         self.assertEqual(code, 200)
-        names = {t["name"] for t in templates["templates"]}
-        self.assertIn("spheres", names)
-        self.assertIn("calibration/restitution_drop", names)
+        by_name = {t["name"]: t for t in templates["templates"]}
+        self.assertIn("spheres", by_name)
+        self.assertIn("calibration/restitution_drop", by_name)
+        code, one = self.jsonreq("GET", "/api/templates/spheres")
+        self.assertEqual(code, 200)
+        self.assertEqual(one["name"], "spheres")
+        self.assertEqual(one["scenario"]["name"], by_name["spheres"]["scenario"]["name"])
+        code, one = self.jsonreq("GET", "/api/templates/calibration/restitution_drop")
+        self.assertEqual(code, 200)
+        self.assertEqual(one["name"], "calibration/restitution_drop")
+        code, err = self.jsonreq("GET", "/api/templates/does-not-exist")
+        self.assertEqual(code, 404)
         code, _, data = self.request("GET", "/")
         self.assertEqual(code, 200)
         self.assertIn(b"id=app", data)
@@ -116,6 +159,36 @@ class UIServerTests(unittest.TestCase):
         self.assertEqual(code, 200)
         code, _ = self.jsonreq("GET", "/api/scenarios/my_scene")
         self.assertEqual(code, 404)
+
+        invalid_cases = []
+        c = copy.deepcopy(scenario)
+        c["solver"]["steps"] = 0
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["contact"]["bogus"] = 1
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["gravity"]["bogus"] = 1
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["materials"][0]["bogus"] = 1
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["bodies"][0]["bogus"] = 1
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["output"]["bogus"] = 1
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["materials"] = []
+        invalid_cases.append(c)  # body still references material "wood"
+        c = copy.deepcopy(scenario)
+        del c["version"]
+        invalid_cases.append(c)
+        for i, c in enumerate(invalid_cases):
+            code, err = self.jsonreq("PUT", f"/api/scenarios/bad_{i}", {"scenario": c})
+            self.assertEqual(code, 400, f"invalid case {i} accepted: {err}")
+            self.assertIn("error", err)
 
     def test_upload_and_traversal(self):
         payload = b"solid test\nendsolid test\n"
@@ -151,6 +224,10 @@ class UIServerTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn(b"Delta DEM run report", html)
         self.assertIn(run_id.encode(), html)
+        self.assertTrue((self.app.jobs.run_dir(run_id) / "report.html").is_file())
+        code, _, file_html = self.request("GET", f"/api/runs/{run_id}/files/report.html")
+        self.assertEqual(code, 200)
+        self.assertIn(b"Delta DEM run report", file_html)
         code, err = self.jsonreq("GET", f"/api/runs/{run_id}/files/../../etc/passwd")
         self.assertIn(code, (400, 404))
         self.assertNotIn(b"root:", err if isinstance(err, bytes) else json.dumps(err).encode())
@@ -180,6 +257,126 @@ class UIServerTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(info["status"], "cancelled")
 
+    def test_cancel_escalates_and_unblocks_queue(self):
+        old_grace = self.app.jobs.cancel_grace
+        self.app.jobs.cancel_grace = 0.2
+        try:
+            scenario = json.loads((self.workspace / "examples" / "spheres" / "scenario.json").read_text())
+            stuck = copy.deepcopy(scenario)
+            stuck["ui"] = {"fakeSleep": 10, "fakeIgnoreSigterm": True}
+            code, started = self.jsonreq("POST", "/api/runs", {"scenario": stuck})
+            self.assertEqual(code, 202)
+            stuck_id = started["runId"]
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                with self.app.jobs._lock:
+                    running = self.app.jobs._procs.get(stuck_id) is not None
+                if running:
+                    break
+                time.sleep(0.02)
+            self.assertTrue(running, "stuck run never got a process")
+
+            follow = copy.deepcopy(scenario)
+            follow["ui"] = {"fakeSleep": 0}
+            follow["solver"]["steps"] = 1
+            code, started = self.jsonreq("POST", "/api/runs", {"scenario": follow})
+            self.assertEqual(code, 202)
+            follow_id = started["runId"]
+
+            code, cancelled = self.jsonreq("POST", f"/api/runs/{stuck_id}/cancel")
+            self.assertEqual(code, 200)
+            self.assertEqual(cancelled["status"], "cancelled")
+
+            info = self.wait_run(stuck_id, timeout=8)
+            self.assertEqual(info["status"], "cancelled")
+            self.assertIsNotNone(info["finishedAt"])
+            info2 = self.wait_run(follow_id, timeout=8)
+            self.assertEqual(info2["status"], "succeeded")
+        finally:
+            self.app.jobs.cancel_grace = old_grace
+
+    def test_cancel_race_immediately_after_start(self):
+        old_grace = self.app.jobs.cancel_grace
+        self.app.jobs.cancel_grace = 0.2
+        try:
+            scenario = json.loads((self.workspace / "examples" / "spheres" / "scenario.json").read_text())
+            scenario["ui"] = {"fakeSleep": 10, "fakeIgnoreSigterm": True}
+            code, started = self.jsonreq("POST", "/api/runs", {"scenario": scenario})
+            self.assertEqual(code, 202)
+            run_id = started["runId"]
+            code, cancelled = self.jsonreq("POST", f"/api/runs/{run_id}/cancel")
+            self.assertEqual(code, 200)
+            self.assertEqual(cancelled["status"], "cancelled")
+            info = self.wait_run(run_id, timeout=8)
+            self.assertEqual(info["status"], "cancelled")
+            deadline = time.time() + 2
+            while time.time() < deadline:
+                with self.app.jobs._lock:
+                    if run_id not in self.app.jobs._procs:
+                        break
+                time.sleep(0.02)
+            with self.app.jobs._lock:
+                self.assertNotIn(run_id, self.app.jobs._procs)
+        finally:
+            self.app.jobs.cancel_grace = old_grace
+
+    def test_workspace_symlink_dirs_rejected(self):
+        tmp = Path(tempfile.mkdtemp(prefix="delta_ui_symlink_"))
+        ws = tmp / "workspace"
+        ws.mkdir()
+        (ws / "examples").mkdir()
+        outside = tmp / "outside"
+        outside.mkdir()
+        dist = tmp / "dist"
+        dist.mkdir()
+        (dist / "index.html").write_text("<html>ok</html>", encoding="utf-8")
+        os.symlink(outside, ws / "assets")
+        os.symlink(outside, ws / "scenarios")
+        app = UIApp(ws, str(FAKE_BINARY), dist_dir=dist)
+        server = create_server(app, "127.0.0.1", 0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            code, _ = json_request(port, "POST", "/api/uploads?name=floor.stl",
+                                   raw=b"solid test\nendsolid test\n",
+                                   headers={"Content-Type": "application/octet-stream"})
+            self.assertEqual(code, 400)
+            self.assertFalse((outside / "floor.stl").exists())
+            scenario = {"version": 1, "solver": {"steps": 1},
+                        "bodies": [{"type": "sphere", "id": 0, "radius": 0.01,
+                                    "center": [0.5, 0.5, 0.5]}]}
+            code, err = json_request(port, "PUT", "/api/scenarios/escaped", {"scenario": scenario})
+            self.assertEqual(code, 400)
+            self.assertFalse((outside / "escaped.json").exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        # A symlinked runs_root (or output dir) must also be rejected.
+        tmp2 = Path(tempfile.mkdtemp(prefix="delta_ui_runs_"))
+        ws2 = tmp2 / "workspace"
+        ws2.mkdir()
+        outside2 = tmp2 / "outside"
+        outside2.mkdir()
+        os.symlink(outside2, ws2 / "output")
+        try:
+            with self.assertRaises(SecurityError):
+                JobManager(ws2, str(FAKE_BINARY))
+        finally:
+            shutil.rmtree(tmp2, ignore_errors=True)
+
+    def test_restitution_metric_uses_peak_upward_speed(self):
+        tmp = Path(tempfile.mkdtemp(prefix="delta_ui_metric_"))
+        try:
+            for step, vy in ((0, -1.0), (1, 0.2), (2, 0.1), (3, 0.8), (4, 0.3)):
+                write_test_vtu(tmp / f"geometry_{step}.vtu", vy)
+            value = calibration.extract_metric("restitution", {}, tmp, body_id=0)
+            self.assertAlmostEqual(value, 0.8, places=6)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_calibration_fit(self):
         code, result = self.jsonreq("POST", "/api/calibration/fit", {
             "template": "calibration/restitution_drop",
@@ -198,6 +395,31 @@ class UIServerTests(unittest.TestCase):
         self.assertGreaterEqual(len(result["cases"]), 2)
         for case in result["cases"]:
             self.assertTrue(case["passed"], f"case failed: {case}")
+
+        case_dir = self.workspace / "examples" / "validation" / "_asset_case"
+        try:
+            (case_dir / "assets").mkdir(parents=True)
+            shutil.copy(self.workspace / "examples" / "hopper" / "assets" / "floor.stl",
+                        case_dir / "assets" / "floor.stl")
+            case = {
+                "version": 1, "name": "asset_case",
+                "solver": {"steps": 1},
+                "bodies": [{"type": "mesh", "id": 0, "file": "assets/floor.stl",
+                            "kinematics": "static", "epsilon": 0.002}],
+            }
+            expected = {"checks": [{"path": "summary.status", "op": "eq", "value": "ok"}]}
+            (case_dir / "case.json").write_text(json.dumps(case), encoding="utf-8")
+            (case_dir / "expected.json").write_text(json.dumps(expected), encoding="utf-8")
+            code, result = self.jsonreq("POST", "/api/validation/run", {"cases": ["_asset_case"]})
+            self.assertEqual(code, 200)
+            self.assertEqual(len(result["cases"]), 1)
+            self.assertTrue(result["cases"][0]["passed"], result["cases"][0])
+            run_id = result["cases"][0]["runId"]
+            run_scenario = json.loads((self.app.jobs.run_dir(run_id) / "scenario.json").read_text())
+            expected_file = str((case_dir / "assets" / "floor.stl").resolve())
+            self.assertEqual(run_scenario["bodies"][0]["file"], expected_file)
+        finally:
+            shutil.rmtree(case_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

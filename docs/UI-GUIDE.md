@@ -168,8 +168,9 @@ are in `docs/UI-CONTRACT.md` §5.
 - `examples/validation/<name>/case.json` is a scenario; `expected.json` holds
   `checks` against summary fields (`summary.contacts`, `summary.finite`,
   `summary.particles`, `summary.frameCount`, ...). The same evaluator powers
-  `tools/ui/run_validation_cases.py --binary builds/build_main/delta` and the
-  ctest `ui_validation` entry.
+  `tools/ui/run_validation_cases.py --binary builds/build_main/delta`; the
+  Python server/API tests run with
+  `PYTHONPATH=ui python3 -m unittest discover -s ui/tests`.
 
 ## Security and limits
 
@@ -177,8 +178,8 @@ are in `docs/UI-CONTRACT.md` §5.
 - All file reads/writes resolve canonical paths inside the workspace; path
   traversal and symlink escapes are rejected; upload names are restricted to
   `[A-Za-z0-9._-]+` and bodies capped at 50 MB.
-- Subprocesses use argument lists (no shell), one run at a time; Cancel kills
-  the child process group.
+- Subprocesses use argument lists (no shell), one run at a time; Cancel sends
+  SIGTERM to the child process group, then SIGKILL after a bounded grace period.
 - UI/GPU limitations: the GPU backend validates only through the OpenMP host
   fallback in this container (no physical GPU); AMReX/GPU do not produce contact
   logs; the viewer renders points as sphere glyphs (no built-in obstacle meshes

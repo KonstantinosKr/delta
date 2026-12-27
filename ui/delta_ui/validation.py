@@ -92,7 +92,7 @@ def run_validation(jobs: Any, cases_root: Path, names: Optional[List[str]] = Non
         try:
             scenario, expected = load_case(case_dir)
             run_id = jobs.create_run(scenario, scenario_name=f"validation:{name}",
-                                     extra_asset_root=case_dir.parent)
+                                     extra_asset_root=case_dir)
             jobs.wait_for_run(run_id, timeout=timeout)
             info = jobs.get_run_info(run_id)
             checks = evaluate_expected(expected, info.get("summary") or {},

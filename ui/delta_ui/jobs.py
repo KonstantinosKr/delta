@@ -21,7 +21,7 @@ from .scenarios import (
     resolve_scenario_assets,
     validate_scenario,
 )
-from .security import atomic_write_text, safe_join
+from .security import SecurityError, atomic_write_text, safe_join
 
 
 def _now() -> str:
@@ -43,14 +43,26 @@ class JobManager:
     def __init__(self, workspace: Path, binary: str, runs_root: Optional[Path] = None):
         self.workspace = Path(workspace).resolve()
         self.binary = self._resolve_binary(binary)
-        self.runs_root = Path(runs_root) if runs_root else (self.workspace / "output" / "ui" / "runs")
+        if runs_root is None:
+            self.runs_root = safe_join(self.workspace, "output", "ui", "runs")
+        else:
+            candidate = Path(runs_root)
+            if not candidate.is_absolute():
+                candidate = self.workspace / candidate
+            self.runs_root = candidate.resolve(strict=False)
+            try:
+                self.runs_root.relative_to(self.workspace)
+            except ValueError as exc:
+                raise SecurityError("runs_root escapes the workspace") from exc
         self.runs_root.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._queue: "queue.Queue[str]" = queue.Queue()
         self._meta: Dict[str, Dict[str, Any]] = {}
         self._cancel: set[str] = set()
+        self._terminating: set[str] = set()
         self._procs: Dict[str, subprocess.Popen] = {}
+        self.cancel_grace = float(os.environ.get("DELTA_UI_CANCEL_GRACE", "3.0"))
         self._load_existing()
         self._worker = threading.Thread(target=self._worker_loop, name="delta-ui-runner", daemon=True)
         self._worker.start()
@@ -170,19 +182,64 @@ class JobManager:
                 return {"ok": True, "status": meta["status"]}
             self._cancel.add(run_id)
             proc = self._procs.get(run_id)
-            meta["status"] = "cancelled"
-            meta["finishedAt"] = _now()
-            self._write_meta(run_id)
+            if meta["status"] == "queued" and proc is None:
+                meta["status"] = "cancelled"
+                meta["finishedAt"] = _now()
+                meta["error"] = ""
+                self._write_meta(run_id)
+                self._cond.notify_all()
+                return {"ok": True, "status": "cancelled"}
+            # Running run: keep status non-terminal until the child is reaped.
             self._cond.notify_all()
-        if proc is not None and proc.poll() is None:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-            except Exception:
-                try:
-                    proc.terminate()
-                except Exception:
-                    pass
+        if proc is not None:
+            self._request_termination(run_id, proc)
         return {"ok": True, "status": "cancelled"}
+
+    @staticmethod
+    def _signal_process(proc: subprocess.Popen, sig: int) -> None:
+        if proc.poll() is not None:
+            return
+        try:
+            os.killpg(os.getpgid(proc.pid), sig)
+            return
+        except Exception:
+            pass
+        try:
+            if sig == signal.SIGKILL:
+                proc.kill()
+            else:
+                proc.terminate()
+        except Exception:
+            pass
+
+    def _request_termination(self, run_id: str, proc: subprocess.Popen) -> None:
+        with self._lock:
+            if run_id in self._terminating:
+                return
+            self._terminating.add(run_id)
+
+        def escalate() -> None:
+            try:
+                if proc.poll() is not None:
+                    return
+                self._signal_process(proc, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=max(0.0, self.cancel_grace))
+                    return
+                except subprocess.TimeoutExpired:
+                    pass
+                if proc.poll() is None:
+                    self._signal_process(proc, signal.SIGKILL)
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                with self._lock:
+                    self._terminating.discard(run_id)
+
+        threading.Thread(target=escalate, name=f"delta-ui-cancel-{run_id}",
+                         daemon=True).start()
 
     def list_runs(self) -> List[Dict[str, Any]]:
         with self._lock:
@@ -286,11 +343,37 @@ class JobManager:
                 self._execute(run_id)
             except Exception as exc:  # keep worker alive
                 try:
-                    self._update(run_id, status="failed", error=str(exc), finishedAt=_now())
+                    self._finish(run_id, status="failed", error=str(exc), finishedAt=_now())
                 except Exception:
                     pass
             finally:
                 self._queue.task_done()
+
+    def _finish(self, run_id: str, **fields: Any) -> None:
+        with self._lock:
+            self._meta[run_id].update(fields)
+            self._write_meta(run_id)
+        try:
+            self._write_report(run_id)
+        except Exception:
+            pass
+        with self._lock:
+            self._cond.notify_all()
+
+    def _write_report(self, run_id: str) -> None:
+        from . import report as report_mod
+        info = self.get_run_info(run_id)
+        scenario: Dict[str, Any] = {}
+        sp = self.run_dir(run_id) / "scenario.json"
+        if sp.is_file():
+            scenario = json.loads(sp.read_text(encoding="utf-8"))
+        html = report_mod.generate_report(info, scenario, run_id)
+        atomic_write_text(self.run_dir(run_id) / "report.html", html)
+
+    def ensure_report(self, run_id: str) -> None:
+        rdir = self.run_dir(run_id)
+        if not (rdir / "report.html").is_file():
+            self._write_report(run_id)
 
     def _execute(self, run_id: str) -> None:
         with self._lock:
@@ -317,6 +400,9 @@ class JobManager:
                 )
                 with self._lock:
                     self._procs[run_id] = proc
+                    cancelled_now = run_id in self._cancel
+                if cancelled_now:
+                    self._request_termination(run_id, proc)
                 if proc.stdout is not None:
                     try:
                         for line in proc.stdout:
@@ -342,7 +428,7 @@ class JobManager:
 
         summary = self._read_summary(run_id)
         if cancelled:
-            self._update(run_id, status="cancelled", finishedAt=_now(),
+            self._finish(run_id, status="cancelled", finishedAt=_now(),
                          exitCode=exit_code if exit_code is not None else -15, error="")
         else:
             ok = exit_code == 0
@@ -353,5 +439,7 @@ class JobManager:
             else:
                 ok = False
                 error = error or "run did not produce summary.json"
-            self._update(run_id, status="succeeded" if ok else "failed",
+            self._finish(run_id, status="succeeded" if ok else "failed",
                          finishedAt=_now(), exitCode=exit_code, error=error)
+        with self._lock:
+            self._cancel.discard(run_id)
