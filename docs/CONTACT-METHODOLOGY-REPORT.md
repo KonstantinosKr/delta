@@ -138,6 +138,51 @@ below.
   `O(N²)` pair scan and contact capacity is `min(pairCount*8, max(1024, n*64))`
   with overflow throwing.
 
+## Scenario comparison: current vs master
+
+All seven `granulate_scenarios` scenarios were run with both the current
+`contact-methodology` tree and an `origin/master` worktree
+(`/workspace/delta-master`). Both were Release builds of the serial scenario
+runner; the physics defaults and step counts match the runner defaults.
+`hopper_sph10000` used `--frame-every 60` on both sides to limit CSV size; the
+simulation still ran all 3,600 steps. Threads per branch were matched: 4 for
+`floor1`/`diagonal2`/`hopper1`/`floor100`/`hopper100`, 6 for
+`hopper_gran1000`, 12 for `hopper_sph10000`. Raw CSV/log outputs are in
+`output/cm_runs/{current,master}/` (git-ignored).
+
+| Scenario | Dynamic particles | Final contact pairs cur / master | Mean pos diff (m) | Max pos diff (m) | Mean speed diff (m/s) | Runtime cur / master (s) | Narrowphase cur / master (s) | Forces cur / master (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `floor1` | 1 | 1 / 1 | 0.0444 | 0.0444 | 0.1156 | 0.20 / 0.12 | 0.15 / 0.08 | 0.02 / 0.01 |
+| `diagonal2` | 2 | 0 / 0 | 0.00372 | 0.00382 | 0.00413 | 0.07 / 0.07 | 0.02 / 0.01 | 0.01 / 0.01 |
+| `hopper1` | 1 | 0 / 0 | 0.0449 | 0.0449 | 0.4379 | 0.05 / 0.05 | 0.01 / 0.01 | 0.01 / 0.01 |
+| `floor100` | 100 | 201 / 170 | 0.0352 | 0.0917 | 0.101 | 52.90 / 28.82 | 45.35 / 25.76 | 5.61 / 1.20 |
+| `hopper100` | 100 | 136 / 113 | 0.0203 | 0.1077 | 0.154 | 27.80 / 23.45 | 24.19 / 21.24 | 1.70 / 0.38 |
+| `hopper_gran1000` | 1000 | 3054 / 3513 | 0.0767 | 0.376 | 0.147 | 271.80 / 152.26 | 213.90 / 134.89 | 46.61 / 5.98 |
+| `hopper_sph10000` | 10000 | 41810 / 45861 | 0.0376 | 0.258 | 0.0254 | 275.15 / 98.05 | 175.03 / 55.45 | 53.66 / 7.02 |
+
+Observations:
+
+- **Every scenario diverges from master.** The change is not only in dense
+  contact regions: single-granulate `floor1` and `hopper1` end up at different
+  resting positions/speeds because the contact manifolds and persistent
+  tangential history change how the grain settles/rolls. `floor1` current stays
+  near the centre (`z=0.0009`) with speed `0.005`, while master drifts to
+  `z=0.0443` with speed `0.121`; `hopper1` similarly differs in resting
+  height/speed. `diagonal2` (zero friction) still differs by ~3.8 mm from the
+  manifold/contact-geometry changes.
+- **Contact-pair snapshots differ:** current resolves more pairs in the dense
+  `floor100`/`hopper100` cases (201 vs 170, 136 vs 113) but fewer final pairs in
+  the large hopper cases (`hopper_gran1000` 3054 vs 3513, `hopper_sph10000`
+  41810 vs 45861), consistent with the changed contact response and settling
+  state.
+- **Cost is higher for contact-heavy scenes:** the current tree is ~1.1–2.8x
+  slower overall. `narrowphase` increases where manifold construction runs
+  (`floor100`, mesh contacts, and the sphere hopper path), and `forces` grows
+  substantially where the serial persistent-history update runs over every
+  cached contact each step (`floor100`, `hopper_gran1000`,
+  `hopper_sph10000`). Small scenes (`floor1`, `hopper1`, `diagonal2`) have
+  negligible runtime difference.
+
 ## Known gaps / risks
 
 - AMReX still lacks persistent contact-cache and calibrated friction parity
@@ -148,8 +193,8 @@ below.
   obstacle parity, device-side contact compaction, cell-list/sort broadphase
   and larger-scale tuning remain open.
 - Offline convex decomposition for concave STL is still blocked.
-- Benchmarks were not rerun in this container; performance claims rely on the
-  previous AVX2 campaign in `docs/SOLVER-FINDINGS.md`.
+- The scenario set above was run current-vs-master; the full AVX2 benchmark
+  campaign in `docs/SOLVER-FINDINGS.md` was not rerun in this container.
 
 ## Verification
 
