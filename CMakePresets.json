@@ -12,7 +12,8 @@
       "binaryDir": "${sourceDir}/builds/build_release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
-      }
+      },
+      "generator": "Unix Makefiles"
     },
     {
       "name": "amrex",
@@ -22,7 +23,8 @@
         "CMAKE_BUILD_TYPE": "Release",
         "DELTA_USE_AMREX": "ON",
         "DELTA_ENABLE_GPU": "OFF"
-      }
+      },
+      "generator": "Unix Makefiles"
     },
     {
       "name": "gpu",
@@ -33,17 +35,45 @@
         "DELTA_USE_AMREX": "OFF",
         "DELTA_ENABLE_GPU": "ON",
         "DELTA_GPU_BACKEND": "OPENMP"
-      }
+      },
+      "generator": "Unix Makefiles"
     }
   ],
   "buildPresets": [
-    { "name": "release", "configurePreset": "release" },
-    { "name": "amrex", "configurePreset": "amrex" },
-    { "name": "gpu", "configurePreset": "gpu" }
+    {
+      "name": "release",
+      "configurePreset": "release"
+    },
+    {
+      "name": "amrex",
+      "configurePreset": "amrex"
+    },
+    {
+      "name": "gpu",
+      "configurePreset": "gpu"
+    }
   ],
   "testPresets": [
-    { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
-    { "name": "amrex", "configurePreset": "amrex", "output": { "outputOnFailure": true } },
-    { "name": "gpu", "configurePreset": "gpu", "output": { "outputOnFailure": true } }
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "amrex",
+      "configurePreset": "amrex",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "gpu",
+      "configurePreset": "gpu",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
   ]
 }

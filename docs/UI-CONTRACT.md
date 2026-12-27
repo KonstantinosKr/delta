@@ -260,8 +260,8 @@ download/open + provenance + frame/PVD links). Use Bootstrap layout/components
 
 ## 6. Examples, tests, packaging
 
-- `examples/hopper/`: vertical template with scenario JSON, mesh assets (STL
-  generated/checked in) and expected metrics; small enough for UI demo.
+- `examples/hopper/`: vertical template with scenario JSON and mesh assets (STL
+  generated/checked in); small enough for UI demo.
 - `examples/spheres/`: quick 5x5x5 (125) sphere pile demo.
 - `examples/calibration/`: restitution_drop, inclined_plane, angle_of_repose
   scenario JSON + calibration metadata.
