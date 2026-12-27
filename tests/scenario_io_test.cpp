@@ -201,6 +201,39 @@ int main()
   expectThrows(minimalScenario(
                    "{\"type\":\"sphere\",\"radius\":0.1,\"material\":\"nope\"}"),
                "unknown material 'nope'", "bad_material");
+  expectThrows("{\"version\":1,\"materials\":[{\"id\":\"wood\",\"density\":1.0,"
+               "\"young\":1e9}],\"bodies\":[]}",
+               "unknown key 'young'", "material_contact_key");
+  {
+    /* Empty material is treated as unset (UI "none" option). */
+    const std::string emptyMat = minimalScenario(
+        "{\"type\":\"sphere\",\"radius\":0.02,\"material\":\"\"}");
+    writeFile("scenario_io_tmp/empty_material.json", emptyMat);
+    delta::core::io::LoadedScenario em =
+        delta::core::io::loadScenarioJson("scenario_io_tmp/empty_material.json");
+    CHECK(em.bodies.size() == 1);
+  }
+  {
+    /* Garbage/truncated legacy mbfcp must not silently become an empty scene. */
+    writeFile("scenario_io_tmp/garbage.mbfcp", "not an mbfcp file\n");
+    bool threw = false;
+    try
+    {
+      std::vector<delta::world::structure::Object> objs;
+      (void)delta::core::io::readmbfcp("scenario_io_tmp/garbage.mbfcp", objs, 0.01);
+    }
+    catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+    writeFile("scenario_io_tmp/truncated.mbfcp", "BODIES:\t1\n");
+    threw = false;
+    try
+    {
+      std::vector<delta::world::structure::Object> objs;
+      (void)delta::core::io::readmbfcp("scenario_io_tmp/truncated.mbfcp", objs, 0.01);
+    }
+    catch (const std::exception&) { threw = true; }
+    CHECK(threw);
+  }
   expectThrows("{\"version\":1,\"domain\":{\"lo\":[0,0,0],\"hi\":[1,0,1]},"
                "\"bodies\":[]}",
                "non-empty", "empty_domain");

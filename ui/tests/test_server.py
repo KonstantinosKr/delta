@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -230,6 +231,7 @@ class UIServerTests(unittest.TestCase):
         self.assertIn("geometry_0.vtu", info["files"]["frames"])
         self.assertIn("contacts_0.json", info["files"]["contactLogs"])
         self.assertEqual(info["files"]["pvd"], "geometry.pvd")
+        self.assertEqual(info["progress"], 100.0)
         code, _, data = self.request("GET", f"/api/runs/{run_id}/files/frames/geometry_0.vtu")
         self.assertEqual(code, 200)
         self.assertIn(b"VTKFile", data)
@@ -401,6 +403,17 @@ class UIServerTests(unittest.TestCase):
         self.assertIsNotNone(result["best"])
         self.assertEqual(result["best"]["contact"]["dashpot"], 0.1)
         self.assertAlmostEqual(result["best"]["metric"], 0.2, places=4)
+
+    def test_frontend_unit_tests(self):
+        node = shutil.which("node")
+        web = ROOT / "ui" / "web"
+        if not node or not (web / "node_modules").is_dir():
+            self.skipTest("node or ui/web/node_modules not present")
+        result = subprocess.run(
+            [node, "--test", "tests/ui-utils.test.mjs"], cwd=str(web),
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0,
+                         result.stdout + "\n" + result.stderr)
 
     def test_calibration_metric_resolves_body_id(self):
         tmp = Path(tempfile.mkdtemp(prefix="ui_cal_"))

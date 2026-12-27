@@ -3,6 +3,7 @@ import { ref, computed, inject, onMounted } from 'vue';
 import { getJson, sendJson, uploadRaw } from '../api.js';
 import { toast, toastError } from '../toast.js';
 import { normalizeScenario, cloneScenario } from '../scenario.js';
+import { SOLVER_MODES, COLLISION_MODELS, DT_SOURCES, cleanScenarioPayload, hasDuplicateBodyIds, nextBodyId } from '../ui-utils.js';
 import VecInput from './VecInput.vue';
 
 const state = inject('state');
@@ -39,53 +40,31 @@ const loadSaved = (e) => {
   e.target.value = '';
 };
 
-const latticeSize = (b) => (b.count || [0, 0, 0]).reduce((a, c) => a * Math.max(0, Number(c) || 0), 1);
-const idRanges = (b) => (b.type === 'lattice'
-  ? [{ lo: Number(b.idStart ?? 0), hi: Number(b.idStart ?? 0) + latticeSize(b) - 1 }]
-  : [{ lo: Number(b.id ?? 0), hi: Number(b.id ?? 0) }]);
-const idsOverlap = (r1, r2) => r1.lo <= r2.hi && r2.lo <= r1.hi;
 const warnings = computed(() => {
   const w = [];
   const sc = s.value;
-  if (sc.solver.backend === 'amrex') {
-    const ranges = sc.bodies.flatMap(idRanges);
-    let duplicate = false;
-    for (let i = 0; i < ranges.length && !duplicate; i++) {
-      for (let j = i + 1; j < ranges.length; j++) {
-        if (idsOverlap(ranges[i], ranges[j])) { duplicate = true; break; }
-      }
-    }
-    if (duplicate) w.push('Duplicate body ids are not supported by the amrex backend.');
+  if (sc.solver.backend === 'amrex' && hasDuplicateBodyIds(sc)) {
+    w.push('Duplicate body ids are not supported by the amrex backend.');
   }
   const mats = new Set(sc.materials.map((m) => m.id));
   for (const b of sc.bodies) if (b.material && !mats.has(b.material)) w.push(`Body references unknown material "${b.material}".`);
   return w;
 });
 
-const nextId = () => {
-  const ranges = s.value.bodies.flatMap(idRanges);
-  if (!ranges.length) return 0;
-  return Math.max(...ranges.map((r) => r.hi)) + 1;
-};
+const cleanScenario = () => cleanScenarioPayload(s.value);
 
 const addMaterial = () =>
   s.value.materials.push({ id: 'mat' + s.value.materials.length, density: 20000 });
 const mat0 = () => s.value.materials[0]?.id || '';
-function cleanScenario() {
-  const sc = cloneScenario(s.value);
-  for (const b of sc.bodies) {
-    if (!b.material) delete b.material;
-  }
-  return sc;
-}
 function addBody(type) {
   const common = { friction: true, epsilon: 0.01 };
   if (mat0()) common.material = mat0();
   const v = { velocity: [0, 0, 0], angularVelocity: [0, 0, 0] };
+  const id = nextBodyId(s.value);
   const b = {
-    sphere: { type, id: nextId(), radius: 0.02, center: [0.5, 0.5, 0.5], ...v, ...common, mass: 0 },
-    mesh: { type, id: nextId(), file: '', scale: 1, center: [0.5, 0, 0.5], orientation: [1, 0, 0, 0], kinematics: 'static', ...common },
-    lattice: { type, shape: 'grid', idStart: nextId(), count: [5, 5, 5], origin: [0.2, 0.2, 0.2], spacing: [0.04, 0.04, 0.04], radius: 0.02, jitter: 0, ...v, ...common },
+    sphere: { type, id, radius: 0.02, center: [0.5, 0.5, 0.5], ...v, ...common, mass: 0 },
+    mesh: { type, id, file: '', scale: 1, center: [0.5, 0, 0.5], orientation: [1, 0, 0, 0], kinematics: 'static', ...common },
+    lattice: { type, shape: 'grid', idStart: id, count: [5, 5, 5], origin: [0.2, 0.2, 0.2], spacing: [0.04, 0.04, 0.04], radius: 0.02, jitter: 0, ...v, ...common },
   }[type];
   s.value.bodies.push(b);
 }
@@ -201,11 +180,11 @@ const dup = () => (state.scenario = cloneScenario(state.scenario));
         <div class="col-6"><label class="form-label">Backend</label>
           <select v-model="s.solver.backend" class="form-select"><option>serial</option><option>gpu</option><option>amrex</option></select></div>
         <div class="col-6"><label class="form-label">Mode</label>
-          <select v-model="s.solver.mode" class="form-select"><option>nogrid</option><option>regular</option><option>adaptive</option><option>reluctant</option></select></div>
+          <select v-model="s.solver.mode" class="form-select"><option v-for="m in SOLVER_MODES" :key="m">{{ m }}</option></select></div>
         <div class="col-6"><label class="form-label">Collision</label>
-          <select v-model="s.solver.collisionModel" class="form-select"><option>sphere</option><option>convex</option><option>bruteforce</option><option>penalty</option><option>penalty-boundary-aware</option><option>hybrid</option><option>hybrid2d</option></select></div>
+          <select v-model="s.solver.collisionModel" class="form-select"><option v-for="m in COLLISION_MODELS" :key="m">{{ m }}</option></select></div>
         <div class="col-6"><label class="form-label">dt source</label>
-          <select v-model="s.solver.dtSource" class="form-select"><option>fixed</option><option>grid</option></select></div>
+          <select v-model="s.solver.dtSource" class="form-select"><option v-for="m in DT_SOURCES" :key="m">{{ m }}</option></select></div>
         <div class="col-4"><label class="form-label">dt</label><input v-model.number="s.solver.dt" type="number" step="any" class="form-control" /></div>
         <div class="col-4"><label class="form-label">Steps</label><input v-model.number="s.solver.steps" type="number" class="form-control" /></div>
         <div class="col-4"><label class="form-label">Seed</label><input v-model.number="s.solver.seed" type="number" class="form-control" /></div>
