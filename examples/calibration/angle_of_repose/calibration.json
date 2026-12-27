@@ -1,0 +1,11 @@
+{
+  "metric": "meanX",
+  "vary": "friction",
+  "bounds": [
+    0.05,
+    0.9
+  ],
+  "samples": 5,
+  "target": 0.6,
+  "bodyId": 0
+}
