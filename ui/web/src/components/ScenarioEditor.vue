@@ -3,7 +3,7 @@ import { ref, computed, inject, onMounted } from 'vue';
 import { getJson, sendJson, uploadRaw } from '../api.js';
 import { toast, toastError } from '../toast.js';
 import { normalizeScenario, cloneScenario } from '../scenario.js';
-import { SOLVER_MODES, COLLISION_MODELS, DT_SOURCES, cleanScenarioPayload, hasDuplicateBodyIds, nextBodyId } from '../ui-utils.js';
+import { SOLVER_MODES, COLLISION_MODELS, DT_SOURCES, FRICTION_LAWS, cleanScenarioPayload, hasDuplicateBodyIds, nextBodyId } from '../ui-utils.js';
 import VecInput from './VecInput.vue';
 
 const state = inject('state');
@@ -201,7 +201,7 @@ const dup = () => (state.scenario = cloneScenario(state.scenario));
       <div class="card mb-3"><div class="card-header">Contact</div><div class="card-body row g-2">
         <div v-for="(v, k) in s.contact" :key="k" class="col-6 col-md-3">
           <label class="form-label small">{{ k }}</label>
-          <select v-if="k === 'frictionLaw'" v-model="s.contact[k]" class="form-select form-select-sm"><option>persistent</option><option>legacy</option></select>
+          <select v-if="k === 'frictionLaw'" v-model="s.contact[k]" class="form-select form-select-sm"><option v-for="law in FRICTION_LAWS" :key="law">{{ law }}</option></select>
           <input v-else v-model.number="s.contact[k]" type="number" step="any" class="form-control form-control-sm" />
         </div>
       </div></div>

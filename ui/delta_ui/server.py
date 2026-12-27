@@ -64,24 +64,28 @@ class UIApp:
     def templates(self) -> Dict[str, Any]:
         return {"templates": load_templates(self.workspace, self.examples_dir)}
 
-    def scenario_for_request(self, body: Dict[str, Any]) -> tuple[Dict[str, Any], str]:
+    def scenario_for_request(self, body: Dict[str, Any]) -> tuple[Dict[str, Any], str, Optional[Path]]:
         if "scenario" in body:
             scenario = body["scenario"]
             validate_scenario(scenario)
             name = body.get("scenarioName") or scenario.get("name") or "scenario"
-            return scenario, str(name)
+            return scenario, str(name), None
         if "template" in body:
             t = template_by_name(self.workspace, str(body["template"]), self.examples_dir)
-            return t["scenario"], t["name"]
+            tp = Path(t["path"])
+            if not tp.is_absolute():
+                tp = self.workspace / tp
+            return t["scenario"], t["name"], tp.parent
         if "scenarioName" in body:
             saved = get_saved_scenario(self.workspace, str(body["scenarioName"]))
-            return saved["scenario"], saved["name"]
+            return saved["scenario"], saved["name"], None
         raise ApiError(400, "POST /api/runs needs one of scenario, template or scenarioName")
 
     def start_run(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        scenario, name = self.scenario_for_request(body)
+        scenario, name, template_root = self.scenario_for_request(body)
         run_id = self.jobs.create_run(scenario, scenario_name=name,
-                                      overrides=body.get("overrides"))
+                                      overrides=body.get("overrides"),
+                                      extra_asset_root=template_root)
         return {"runId": run_id, "status": "queued"}
 
     def validation_root(self) -> Path:
@@ -340,6 +344,7 @@ class UIRequestHandler(BaseHTTPRequestHandler):
                 metric=body.get("metric"), vary=body.get("vary"),
                 bounds=body.get("bounds"), samples=body.get("samples"),
                 target=body.get("target"), body_id=body.get("bodyId"),
+                examples_dir=app.examples_dir,
             )
             self._json(200, result)
             return

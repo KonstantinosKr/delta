@@ -110,7 +110,8 @@ Notes:
   positive radii/dt/steps, valid material references, non-empty domain, and
   loadable mesh files are validated with clear messages.
 - Duplicate body ids: accepted by serial/GPU (shared-ID seam pieces), but
-  JSON validation in the UI warns when `solver.backend == "amrex"`.
+  validation rejects them when `solver.backend == "amrex"` (HTTP 400 / CLI
+  error), matching the backend's unique-id requirement.
 
 ## 3. Run summary JSON (`<out>/summary.json`)
 
@@ -261,15 +262,16 @@ download/open + provenance + frame/PVD links). Use Bootstrap layout/components
 
 - `examples/hopper/`: vertical template with scenario JSON, mesh assets (STL
   generated/checked in) and expected metrics; small enough for UI demo.
-- `examples/spheres/`: quick 10^3 sphere pile demo.
+- `examples/spheres/`: quick 5x5x5 (125) sphere pile demo.
 - `examples/calibration/`: restitution_drop, inclined_plane, angle_of_repose
-  scenario JSON + expected metric extraction rules.
-- `examples/validation/`: at least 2 cases (e.g. cube stack / sphere pile,
-  hopper discharge smoke) with expected tolerances; runner reused by ctest
-  `ui_validation_cases`.
-- Python unit tests under `ui/tests/` run via ctest (`ui_api`, `ui_validation`)
-  using the built `delta` binary (or skip gracefully if binary missing in
-  serial-only configure; CMake registers with `DELTA_BINARY` path).
+  scenario JSON + calibration metadata.
+- `examples/validation/`: `sphere_pile` and `two_spheres` cases with
+  `expected.json` checks; runner reused by ctest `ui_validation`.
+- Python unit tests under `ui/tests/` (fake-binary HTTP/API and process tests)
+  run via ctest `ui_api`; ctest `ui_validation` runs `tools/ui/run_validation_cases.py`
+  against the built `delta` binary; frontend pure unit tests live in
+  `ui/web/tests/` (`cd ui/web && npm test`) and are invoked from `ui_api` when
+  node + `ui/web/node_modules` are present (skipped otherwise).
 - `cmake --install` rules install `delta`, `delta2d`, public headers/lib, UI
   package + `delta-ui` launcher; `Dockerfile` runs the UI server; `CMakePresets.json`
   for Release/AMReX/GPU.

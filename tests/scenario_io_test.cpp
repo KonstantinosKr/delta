@@ -292,6 +292,10 @@ int main()
     CHECK(conv.bodies.size() == 2);
     CHECK(conv.gravityEnabled && conv.gravity[2] == -10.0);
     CHECK(conv.contact.spring == 1e6);
+    /* Legacy bulk YOUNG must not override the surface SPRING through the
+     * calibrated youngModulus path when SPRING is already set. */
+    CHECK(conv.contact.youngModulus == 0.0);
+    CHECK(conv.contact.resolvedNormalStiffness() == 1e6);
     CHECK(conv.contact.dashpot == 0.5);
     CHECK(conv.contact.friction == 0.5);
     CHECK(conv.materials.size() == 1 && conv.materials[0].density == 1000.0);

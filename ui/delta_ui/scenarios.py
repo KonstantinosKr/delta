@@ -349,13 +349,19 @@ def _rewrite_template_paths(workspace: Path, template_dir: Path, scenario: Dict[
 
 def load_templates(workspace: Path, examples_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
     ws = Path(workspace).resolve()
-    root = examples_dir or (ws / "examples")
+    root = (Path(examples_dir) if examples_dir else (ws / "examples")).resolve()
     templates: List[Dict[str, Any]] = []
     if not root.is_dir():
         return templates
-    for scenario_path in sorted(root.rglob("scenario.json")):
+    for raw_path in sorted(root.rglob("scenario.json")):
         try:
-            scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
+            scenario_path = safe_join(raw_path.parent, raw_path.name)
+            scenario_path.relative_to(root)
+        except (SecurityError, ValueError, OSError):
+            continue
+        try:
+            scenario_text = safe_join(scenario_path.parent, "scenario.json").read_text(encoding="utf-8")
+            scenario = json.loads(scenario_text)
             validate_scenario(scenario)
         except Exception:
             continue
@@ -371,15 +377,15 @@ def load_templates(workspace: Path, examples_dir: Optional[Path] = None) -> List
             "title": title or scenario.get("name") or name,
             "description": scenario.get("description", ""),
             "path": (scenario_path.relative_to(ws).as_posix()
-                     if scenario_path.resolve().is_relative_to(ws) else str(scenario_path.resolve())),
+                     if scenario_path.is_relative_to(ws) else str(scenario_path)),
             "scenario": scenario,
         }
-        cal_path = scenario_path.parent / "calibration.json"
-        if cal_path.is_file():
-            try:
+        try:
+            cal_path = safe_join(scenario_path.parent, "calibration.json")
+            if cal_path.is_file():
                 entry["calibration"] = json.loads(cal_path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+        except Exception:
+            pass
         templates.append(entry)
     return templates
 
@@ -430,10 +436,28 @@ def delete_scenario(workspace: Path, name: str) -> None:
         path.unlink()
 
 
-def resolve_scenario_assets(workspace: Path, scenario: Dict[str, Any]) -> Dict[str, Any]:
-    """Resolve mesh file paths to absolute paths inside the workspace."""
+def resolve_scenario_assets(workspace: Path, scenario: Dict[str, Any],
+                            extra_roots: Optional[List[Path]] = None) -> Dict[str, Any]:
+    """Resolve mesh paths to absolute paths inside the workspace or trusted extra roots.
+
+    extra_roots are server-supplied trusted template/validation directories
+    (e.g. installed examples); arbitrary client scenarios get workspace only.
+    """
     ws = Path(workspace).resolve()
+    roots = [ws]
+    for r in extra_roots or []:
+        roots.append(Path(r).resolve())
     out = copy.deepcopy(scenario)
+
+    def allowed(resolved: Path) -> bool:
+        for r in roots:
+            try:
+                resolved.relative_to(r)
+                return True
+            except ValueError:
+                continue
+        return False
+
     for i, body in enumerate(out.get("bodies", [])):
         if not isinstance(body, dict) or body.get("type") != "mesh":
             continue
@@ -443,12 +467,19 @@ def resolve_scenario_assets(workspace: Path, scenario: Dict[str, Any]) -> Dict[s
         p = Path(f)
         if p.is_absolute():
             resolved = p.resolve(strict=False)
-            try:
-                resolved.relative_to(ws)
-            except ValueError as exc:
-                raise SecurityError(f"bodies[{i}].file escapes workspace: {f}") from exc
+            if not allowed(resolved):
+                raise SecurityError(f"bodies[{i}].file escapes trusted roots: {f}")
         else:
-            resolved = safe_join(ws, f)
+            if ".." in p.parts:
+                raise SecurityError(f"bodies[{i}].file must not traverse directories: {f}")
+            resolved = None
+            for r in roots:
+                cand = safe_join(r, f)
+                if cand.is_file():
+                    resolved = cand
+                    break
+            if resolved is None:
+                resolved = safe_join(ws, f)
         body["file"] = str(resolved)
     return out
 

@@ -442,6 +442,88 @@ class UIServerTests(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_symlink_escapes_skipped_in_templates_and_validation(self):
+        outside = Path(tempfile.mkdtemp(prefix="ui_outside_"))
+        try:
+            secret = outside / "secret.json"
+            secret.write_text(json.dumps({"version": 1, "bogus": str(outside)}), encoding="utf-8")
+            # Symlinked template scenario.json pointing outside examples root.
+            evil_tpl = self.workspace / "examples" / "_symlink_evil"
+            evil_tpl.mkdir(parents=True, exist_ok=True)
+            (evil_tpl / "scenario.json").symlink_to(secret)
+            code, templates = self.jsonreq("GET", "/api/templates")
+            self.assertEqual(code, 200)
+            names = {t["name"] for t in templates["templates"]}
+            self.assertNotIn("_symlink_evil", names)
+            shutil.rmtree(evil_tpl, ignore_errors=True)
+
+            # Symlinked validation directory pointing outside cases root.
+            case_src = outside / "escape_case"
+            case_src.mkdir()
+            (case_src / "case.json").write_text(json.dumps({"version": 1, "bodies": []}), encoding="utf-8")
+            (case_src / "expected.json").write_text(json.dumps({"checks": []}), encoding="utf-8")
+            link_dir = self.workspace / "examples" / "validation" / "_symlink_case"
+            link_dir.symlink_to(case_src, target_is_directory=True)
+            code, res = self.jsonreq("POST", "/api/validation/run", {"cases": ["_symlink_case"]})
+            self.assertEqual(code, 200)
+            self.assertEqual(res["cases"], [])
+            link_dir.unlink()
+
+            # Symlinked case.json inside a real case directory.
+            bad_dir = self.workspace / "examples" / "validation" / "_symlink_file_case"
+            bad_dir.mkdir()
+            (bad_dir / "case.json").symlink_to(secret)
+            (bad_dir / "expected.json").write_text(json.dumps({"checks": []}), encoding="utf-8")
+            code, res = self.jsonreq("POST", "/api/validation/run", {"cases": ["_symlink_file_case"]})
+            self.assertEqual(code, 200)
+            self.assertEqual(res["cases"], [])
+            shutil.rmtree(bad_dir, ignore_errors=True)
+        finally:
+            shutil.rmtree(outside, ignore_errors=True)
+
+    def test_external_examples_dir(self):
+        ext = Path(tempfile.mkdtemp(prefix="ui_ext_examples_"))
+        ws2 = Path(tempfile.mkdtemp(prefix="ui_ext_ws_"))
+        srv2 = None
+        try:
+            shutil.copytree(ROOT / "examples", ext / "examples")
+            app2 = UIApp(ws2, str(FAKE_BINARY), runs_root=ws2 / "output" / "ui" / "runs",
+                         examples_dir=ext / "examples",
+                         dist_dir=self.tmp / "dist")
+            srv2 = create_server(app2, "127.0.0.1", 0)
+            port2 = srv2.server_address[1]
+            threading.Thread(target=srv2.serve_forever, daemon=True).start()
+            code, _, data = http_request(port2, "GET", "/api/templates")
+            self.assertEqual(code, 200)
+            names = {t["name"] for t in json.loads(data)["templates"]}
+            self.assertIn("hopper", names)
+            code, _, data = http_request(port2, "POST", "/api/runs", {"template": "hopper"})
+            self.assertEqual(code, 202)
+            run_id = json.loads(data)["runId"]
+            deadline = time.time() + 10
+            info = None
+            while time.time() < deadline:
+                code, _, info_raw = http_request(port2, "GET", f"/api/runs/{run_id}")
+                info = json.loads(info_raw)
+                if info["status"] in ("succeeded", "failed", "cancelled"):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(info["status"], "succeeded", info)
+            run_scenario = json.loads((app2.jobs.run_dir(run_id) / "scenario.json").read_text())
+            mesh_paths = [b["file"] for b in run_scenario["bodies"] if b.get("type") == "mesh"]
+            self.assertTrue(mesh_paths)
+            self.assertTrue(all(str((ext / "examples").resolve()) in p for p in mesh_paths))
+            code, _, data = http_request(port2, "POST", "/api/calibration/fit",
+                                         {"template": "calibration/restitution_drop", "samples": 2})
+            self.assertEqual(code, 200)
+            self.assertEqual(len(json.loads(data)["runs"]), 2)
+        finally:
+            if srv2 is not None:
+                srv2.shutdown()
+                srv2.server_close()
+            shutil.rmtree(ext, ignore_errors=True)
+            shutil.rmtree(ws2, ignore_errors=True)
+
     def test_validation_run(self):
         code, result = self.jsonreq("POST", "/api/validation/run", {})
         self.assertEqual(code, 200)
