@@ -88,18 +88,20 @@ struct FrameStaging
  * (it is compiled only when DELTA_HAVE_VTK).
  */
 void writeVTU(const std::string& path, const std::string& name, int step,
-              const FrameStaging& buffer);
+              const FrameStaging& buffer, double timeScale = 1.0);
 
 void writeVTUAscii(const std::string& path, const std::string& name, int step,
-                   const FrameStaging& buffer);
+                   const FrameStaging& buffer, double timeScale = 1.0);
 
 /* True when writeVTU() is compiled in; false means only the ascii emitter
  * exists, and callers that want a file should use writeVTUAscii(). */
 bool hasVtkWriter();
 
 /* Rewrite the ParaView collection beside the .vtu files. Stateless: rescans
- * the directory on every call. */
-void writePVD(const std::string& path, const std::string& name);
+ * the directory on every call. The .pvd timestep for frame step k is
+ * k * timeScale (default 1 keeps the historical frame-index timesteps). */
+void writePVD(const std::string& path, const std::string& name,
+              double timeScale = 1.0);
 
 }  // namespace io
 }  // namespace core

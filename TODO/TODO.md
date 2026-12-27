@@ -50,6 +50,15 @@ container; speedup is unmeasured.
   rank-consistent `dynamicDt`; covered at np1/np2/np4 by
   `dem_phase1_amrex_np*` (Regular/Adaptive/Reluctant pair equality with serial
   brute force, serial velocity parity, partition invariance, dynamicDt).
+- C++/CLI UI workbench half (contract sections 1-4): version-1 scenario JSON
+  loader/validator with sphere/mesh/STL/inline-mesh/lattice bodies, materials,
+  contact params incl `frictionLaw`, recursive `--out`, frame-0/every-N/final
+  VTU frames with physical PVD timesteps, summary JSON on success/failure,
+  serial contact-log JSON and `supported:false` fallback for AMReX/GPU,
+  `--convert-mbfcp` with inline CONVEXES mesh, `--input` for JSON/legacy
+  `.mbfcp`, strict `delta`/`delta2d` flags with top-level try/catch,
+  install rules + `CMakePresets.json`, and `scenario_io`/`contact_log`/`cli`
+  ctests (optional `ui_api`/`ui_validation` registered when UI files exist).
 - Sphere-only GPU offload backend (`src/dim3/backends/gpu/GpuDemEngine.*`,
   `GpuDemKernels.h`): `DELTA_ENABLE_GPU`/`DELTA_GPU_BACKEND=OPENMP` compile-time
   switch, GPU-resident particle state, device sphere broadphase/narrowphase,
@@ -76,10 +85,6 @@ container; speedup is unmeasured.
 - [ ] AMReX parity for the persistent contact cache/static friction (serial
       Engine only; AMReX parity tests pin the legacy law) — the DtController
       stability cap is seeded from ContactParams when dynamicDt is enabled.
-- [ ] Scenario key / CLI flag for `ContactParams::frictionLaw` and the other
-      Phase-2/3 contact parameters: today the law selection is library-level
-      (`setParams`) only, so an app user cannot revert to
-      `LegacyVelocityDamping` from a scenario file.
 - [ ] Optional GPU OpenMP-reduction mapping audit: `GpuDemEngine.cpp` uses
       `map(tofrom:)` on the two reduction variables (`dtBound`, `maxF`); the
       interaction of an explicitly mapped list item that is also a reduction

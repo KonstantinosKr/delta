@@ -13,12 +13,60 @@
 
 #include "write.h"
 
+#include <stdexcept>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+namespace {
+
+bool isDirectory(const std::string& path)
+{
+  struct stat st;
+  return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* The CLI points --out at a possibly deep path; frames must land there even
+ * when the directory does not exist yet. */
+void ensureDirectoryRecursive(const std::string& path)
+{
+  std::string dir = path;
+  while (dir.size() > 1 && dir[dir.size() - 1] == '/')
+    dir.erase(dir.size() - 1);
+  if (dir.empty() || dir == "." || dir == "/") return;
+  std::string current;
+  std::size_t i = 0;
+  if (dir[0] == '/') { current = "/"; i = 1; }
+  while (i < dir.size())
+  {
+    const std::size_t next = dir.find('/', i);
+    const std::string part =
+        dir.substr(i, next == std::string::npos ? std::string::npos : next - i);
+    if (!part.empty())
+    {
+      if (!current.empty() && current != "/") current += "/";
+      current += part;
+      if (!isDirectory(current))
+      {
+        if (::mkdir(current.c_str(), 0777) != 0 && !isDirectory(current))
+          throw std::runtime_error("writeParticleGeometryToVTK: cannot create directory '" +
+                                   current + "'");
+      }
+    }
+    if (next == std::string::npos) break;
+    i = next + 1;
+  }
+}
+
+}  // namespace
+
 
 
 void delta::core::io::writeParticleGeometryToVTK(
     std::string                                     path,
     int                                             step,
-    std::vector<delta::core::data::ParticleRecord>& geometries) {
+    std::vector<delta::core::data::ParticleRecord>& geometries,
+    double                                          timeScale) {
+
 
   FrameStaging buffer;
   buffer.pointFields.push_back({"velocity", 3, false, {}});
@@ -76,7 +124,8 @@ void delta::core::io::writeParticleGeometryToVTK(
   }
 
   buffer.activeScalars = "radius";
-  writeVTU(path, "geometry", step, buffer);
+  ensureDirectoryRecursive(path);
+  writeVTU(path, "geometry", step, buffer, timeScale);
 }
 
 void delta::core::io::writeSpaceDecompositionToVTK(

@@ -1,0 +1,49 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 20,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Release (AMReX when available, else serial)",
+      "binaryDir": "${sourceDir}/builds/build_release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "amrex",
+      "displayName": "Release + AMReX backend",
+      "binaryDir": "${sourceDir}/builds/build_amrex",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DELTA_USE_AMREX": "ON",
+        "DELTA_ENABLE_GPU": "OFF"
+      }
+    },
+    {
+      "name": "gpu",
+      "displayName": "Release + OpenMP-target GPU backend (serial core)",
+      "binaryDir": "${sourceDir}/builds/build_gpu",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "DELTA_USE_AMREX": "OFF",
+        "DELTA_ENABLE_GPU": "ON",
+        "DELTA_GPU_BACKEND": "OPENMP"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "release", "configurePreset": "release" },
+    { "name": "amrex", "configurePreset": "amrex" },
+    { "name": "gpu", "configurePreset": "gpu" }
+  ],
+  "testPresets": [
+    { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },
+    { "name": "amrex", "configurePreset": "amrex", "output": { "outputOnFailure": true } },
+    { "name": "gpu", "configurePreset": "gpu", "output": { "outputOnFailure": true } }
+  ]
+}

@@ -27,11 +27,13 @@ namespace delta {
 	namespace io {
 
 	/* One body per record, drawn as its mesh triangles (or as a sphere when the
-	 * record carries no mesh). */
+	 * record carries no mesh). `timeScale` maps frame step k to the physical
+	 * time k*timeScale written into geometry.pvd. */
 	void writeParticleGeometryToVTK(
 		std::string 									path,
 		int 											step,
-		std::vector<delta::core::data::ParticleRecord>& geometries);
+		std::vector<delta::core::data::ParticleRecord>& geometries,
+		double											timeScale = 1.0);
 
 	/* The space decomposition: one wireframe box per subdomain, drawn as
 	 * VTK_LINE edges. Named for what it is rather than for the AMReX type the

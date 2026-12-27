@@ -9,13 +9,17 @@
  * set. Everything has a default that runs.
  */
 
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <sys/stat.h>
 #include <cstring>
+#include <limits>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <vector>
 
 #include "core/ContactParams.h"
@@ -25,6 +29,91 @@
 using namespace delta::dem2d;
 
 namespace {
+
+bool hasLeadingSpace(const char* raw)
+{
+  return raw[0] == ' ' || raw[0] == '\t' || raw[0] == '\n' || raw[0] == '\r';
+}
+
+bool parseLongStrict(const char* raw, long long& out)
+{
+  if (raw == nullptr || *raw == '\0' || hasLeadingSpace(raw)) return false;
+  errno = 0;
+  char* end = nullptr;
+  const long long value = std::strtoll(raw, &end, 10);
+  if (end == raw || *end != '\0' || errno == ERANGE) return false;
+  out = value;
+  return true;
+}
+
+bool parseIntStrict(const char* raw, int& out)
+{
+  long long value = 0;
+  if (!parseLongStrict(raw, value)) return false;
+  if (value < static_cast<long long>(std::numeric_limits<int>::min()) ||
+      value > static_cast<long long>(std::numeric_limits<int>::max()))
+    return false;
+  out = static_cast<int>(value);
+  return true;
+}
+
+bool parseUnsignedStrict(const char* raw, unsigned& out)
+{
+  if (raw == nullptr || *raw == '\0' || hasLeadingSpace(raw) || raw[0] == '-')
+    return false;
+  errno = 0;
+  char* end = nullptr;
+  const unsigned long long value = std::strtoull(raw, &end, 10);
+  if (end == raw || *end != '\0' || errno == ERANGE) return false;
+  if (value > std::numeric_limits<unsigned>::max()) return false;
+  out = static_cast<unsigned>(value);
+  return true;
+}
+
+bool parseDoubleStrict(const char* raw, double& out)
+{
+  if (raw == nullptr || *raw == '\0' || hasLeadingSpace(raw)) return false;
+  errno = 0;
+  char* end = nullptr;
+  const double value = std::strtod(raw, &end);
+  if (end == raw || *end != '\0' || errno == ERANGE || !std::isfinite(value))
+    return false;
+  out = value;
+  return true;
+}
+
+bool isDirectoryPath(const std::string& path)
+{
+  struct stat st;
+  return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+void mkdirRecursive(const std::string& path)
+{
+  if (path.empty() || path == "." || path == "/") return;
+  std::string dir = path;
+  while (dir.size() > 1 && dir[dir.size() - 1] == '/') dir.erase(dir.size() - 1);
+  std::string current;
+  std::size_t i = 0;
+  if (dir[0] == '/') { current = "/"; i = 1; }
+  while (i < dir.size())
+  {
+    const std::size_t next = dir.find('/', i);
+    const std::string part = dir.substr(i, next == std::string::npos ? std::string::npos : next - i);
+    if (!part.empty())
+    {
+      if (!current.empty() && current != "/") current += "/";
+      current += part;
+      if (!isDirectoryPath(current))
+      {
+        if (::mkdir(current.c_str(), 0777) != 0 && !isDirectoryPath(current))
+          throw std::runtime_error("cannot create directory '" + current + "'");
+      }
+    }
+    if (next == std::string::npos) break;
+    i = next + 1;
+  }
+}
 
 struct Options
 {
@@ -85,7 +174,7 @@ bool finiteState(const std::vector<Particle2D>& ps, int& badId, const char*& fie
 
 }  // namespace
 
-int main(int argc, const char** argv)
+int runDem2d(int argc, const char** argv)
 {
   Options opt;
 
@@ -98,17 +187,59 @@ int main(int argc, const char** argv)
     /* Every flag below takes a value. */
     if (!value) { std::fprintf(stderr, "%s needs a value\n", flag.c_str()); return 2; }
 
-    if      (flag == "--steps")      opt.steps     = std::atoi(value);
-    else if (flag == "--bodies")     opt.bodies    = std::atoi(value);
-    else if (flag == "--save-every") opt.saveEvery = std::atoi(value);
-    else if (flag == "--dt")         opt.dt        = std::atof(value);
-    else if (flag == "--domain")     opt.domain    = std::atof(value);
-    else if (flag == "--out")        opt.out       = value;
-    else if (flag == "--seed")       opt.seed      = (unsigned)std::strtoul(value, nullptr, 10);
-    else if (flag == "--spring")     opt.contact.spring   = std::atof(value);
-    else if (flag == "--dashpot")    opt.contact.dashpot  = std::atof(value);
-    else if (flag == "--friction")   opt.contact.friction = std::atof(value);
-    else { std::fprintf(stderr, "unknown flag %s\n", flag.c_str()); usage(); return 2; }
+    if (flag == "--steps") {
+      if (!parseIntStrict(value, opt.steps) || opt.steps < 0) {
+        std::fprintf(stderr, "--steps must be a non-negative integer (got '%s')\n", value);
+        return 2;
+      }
+    } else if (flag == "--bodies") {
+      if (!parseIntStrict(value, opt.bodies) || opt.bodies < 0) {
+        std::fprintf(stderr, "--bodies must be a non-negative integer (got '%s')\n", value);
+        return 2;
+      }
+    } else if (flag == "--save-every") {
+      if (!parseIntStrict(value, opt.saveEvery) || opt.saveEvery < 0) {
+        std::fprintf(stderr, "--save-every must be a non-negative integer (got '%s')\n", value);
+        return 2;
+      }
+    } else if (flag == "--dt") {
+      if (!parseDoubleStrict(value, opt.dt) || !(opt.dt > 0.0)) {
+        std::fprintf(stderr, "--dt must be a positive finite number (got '%s')\n", value);
+        return 2;
+      }
+    } else if (flag == "--domain") {
+      if (!parseDoubleStrict(value, opt.domain) || !(opt.domain > 0.0)) {
+        std::fprintf(stderr, "--domain must be a positive finite number (got '%s')\n", value);
+        return 2;
+      }
+    } else if (flag == "--out") {
+      if (value[0] == '\0') { std::fprintf(stderr, "--out requires a non-empty path\n"); return 2; }
+      opt.out = value;
+    } else if (flag == "--seed") {
+      if (!parseUnsignedStrict(value, opt.seed)) {
+        std::fprintf(stderr, "--seed must be a non-negative integer (got '%s')\n", value);
+        return 2;
+      }
+    } else if (flag == "--spring") {
+      if (!parseDoubleStrict(value, opt.contact.spring) || !(opt.contact.spring > 0.0)) {
+        std::fprintf(stderr, "--spring must be a positive finite number (got '%s')\n", value);
+        return 2;
+      }
+    } else if (flag == "--dashpot") {
+      if (!parseDoubleStrict(value, opt.contact.dashpot) || opt.contact.dashpot < 0.0) {
+        std::fprintf(stderr, "--dashpot must be a non-negative finite number (got '%s')\n", value);
+        return 2;
+      }
+    } else if (flag == "--friction") {
+      if (!parseDoubleStrict(value, opt.contact.friction) || opt.contact.friction < 0.0) {
+        std::fprintf(stderr, "--friction must be a non-negative finite number (got '%s')\n", value);
+        return 2;
+      }
+    } else {
+      std::fprintf(stderr, "unknown flag %s\n", flag.c_str());
+      usage();
+      return 2;
+    }
     ++a;   /* consumed the value */
   }
 
@@ -151,11 +282,9 @@ int main(int argc, const char** argv)
   std::printf("dem2d: bodies=%d (moving %d) domain=%.3g steps=%d dt=%.3g seed=%u\n",
               (int)ps.size(), opt.bodies, D, opt.steps, opt.dt, opt.seed);
 
-  /* The writer does not create its directory; make it here so --out works
-   * for a path that does not exist yet. */
-  if (opt.saveEvery > 0) {
-    ::mkdir(opt.out.c_str(), 0777);   /* EEXIST is fine */
-  }
+  /* Create the output directory recursively so --out works for a path that
+   * does not exist yet (including nested paths). */
+  mkdirRecursive(opt.out);
 
   int frame = 0;
   if (opt.saveEvery > 0) {
@@ -168,7 +297,7 @@ int main(int argc, const char** argv)
     int badId = -1;
     const char* field = "";
     if (!finiteState(engine.particles(), badId, field)) {
-      std::fprintf(stderr, "step %d: non-finite %s on body %d\n", s, field, badId);
+      std::fprintf(stderr, "error: step %d: non-finite %s on body %d\n", s, field, badId);
       return 1;
     }
 
@@ -192,4 +321,17 @@ int main(int argc, const char** argv)
               (int)engine.contacts().size(), settled, opt.bodies,
               maxSpeed, frame, opt.out.c_str());
   return 0;
+}
+
+int main(int argc, const char** argv)
+{
+  try {
+    return runDem2d(argc, argv);
+  } catch (const std::exception& e) {
+    std::fprintf(stderr, "error: %s\n", e.what());
+    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "error: unknown exception\n");
+    return 1;
+  }
 }

@@ -34,6 +34,8 @@ cmake --build builds/build_main -j
 ./builds/build_main/delta --help
 ./builds/build_main/delta --scenario diagonal --collision-model convex
 ./builds/build_main/delta --backend amrex --mode adaptive --dt-source grid
+./builds/build_main/delta --input examples/hopper/scenario.json --out output/ui_run \
+      --steps 100 --save-every 10 --summary output/ui_run/summary.json --contact-log-every 10
 
 # Optional sphere-only OpenMP-target offloaded GPU backend (separate tree).
 # GNU builds add -fopenmp -foffload=nvptx-none automatically.
@@ -68,6 +70,11 @@ nvptx-none compile check, while runtime tests explicitly set
 VTK and assimp are optional. Without VTK only the built-in ASCII `.vtu`
 emitter is built; without assimp the native STL reader handles meshes.
 
+`CMakePresets.json` provides `release`, `amrex` and `gpu` configure/build/test
+presets. `cmake --install` installs `delta`, `delta2d`, the static core
+libraries, public headers, `CMakePresets.json`, and (when present at configure
+time) the `ui/` package and any `delta-ui` launcher under `bin/`.
+
 ---
 
 ## 2. Repository layout
@@ -83,7 +90,9 @@ src/core/                 shared types and IO plumbing
   data/Structure.*        owns ParticleRecord vector
   data/Meta.h             CollisionModel, Plot enums, Simulation meta
   io/read.*               native STL + `.mbfcp` readers
-  io/FrameStaging.*       validation + .vtu/.pvd ASCII and VTK emitters
+  io/scenario.{h,cpp}     scenario JSON v1 loader/validator + .mbfcp -> JSON converter
+  io/json.hpp             vendored nlohmann/json single header (MIT, license beside it)
+  io/FrameStaging.*       validation + .vtu/.pvd ASCII and VTK emitters (physical PVD time)
 
 src/dim2/                 plane DEM solver
   Vec2.h, Dem2D.{h,cpp}   particles, contact routines, Engine2D
@@ -122,7 +131,8 @@ src/dim3/
     structure/Object.*     body definition (mesh/sphere, mass/inertia/state)
     scenario/scenarios.*   named scenarios (hopper, two-particle diagonal, ...)
     scenario/configuration.* lattice/layout + mass/radius generation
-  io/write.{h,cpp}         FrameStaging bridge for 3D frames
+  io/write.{h,cpp}         FrameStaging bridge for 3D frames (mkdir -p, physical PVD time)
+  io/contact_log.{h,cpp}   serial contact snapshot JSON + supported:false fallback
   backends/
     serial/Engine.*        serial reference engine (OpenMP-driven)
     amrex/                 AMReX particle backend
@@ -134,7 +144,7 @@ src/dim3/
       GpuDemEngine.*       GPU-resident sphere state, step driver, host sync
       GpuDemKernels.h      device helpers/POD state in an omp declare target region
 
-apps/dem3d/               `delta` CLI (serial / amrex / gpu via Backend adapter)
+apps/dem3d/               `delta` CLI (serial / amrex / gpu via Backend adapter; scenario JSON)
 apps/dem2d/               `delta2d` CLI
 tests/                    ctest suites (see §11)
 tests/thesis/             opt-in thesis reference implementation (not linked)
@@ -784,7 +794,18 @@ Dynamics (`dynamics.cpp`):
   loaders; binary count/size validation, truncated/partial rejection) and
   `readmbfcp()` for hopper scenario files (particles, obstacles, materials,
   gravity, surface spring/dashpot/friction).
-- `dim3/io/write.*` builds a `FrameStaging` from `ParticleRecord`/grid data.
+- `dim3/io/write.*` builds a `FrameStaging` from `ParticleRecord`/grid data;
+  `writeParticleGeometryToVTK` creates missing parent directories recursively
+  and passes the app's `dt` to the PVD so frame `k` records physical time `k*dt`.
+- `core/io/scenario.*` loads and strictly validates version-1 JSON scenarios
+  (sphere / STL or inline mesh / lattice bodies, materials, contact params
+  including `frictionLaw`, solver, domain, gravity, output); unknown keys and
+  invalid numbers/references fail with the JSON path. `convertMbfcpToScenarioJson`
+  converts legacy `.mbfcp` files with inline `vertices`/`triangles` for CONVEXES.
+- `dim3/io/contact_log.*` writes `<out>/contacts_<step>.json` from the serial
+  Engine's read-only active-collision list (one canonical endpoint copy per
+  pair); `apps/dem3d/backend.h` exposes an optional contact-log hook and emits
+  `supported:false`/empty contacts for AMReX/GPU.
 - `core/io/FrameStaging.*`:
   - `validate()` checks point/cell counts, components (`≥1`), finite sizes;
   - `writeVTU` through VTK when compiled (`DELTA_HAVE_VTK`), multi-component
@@ -792,7 +813,8 @@ Dynamics (`dynamics.cpp`):
   - `writeVTUAscii` always available, same validation, emits Int64 via `%lld`,
     throws on open/close failure;
   - both call `writePVD()` which scans existing frames via `glob`, sorts frames,
-    writes/replaces `.pvd`, throws on failure.
+    writes/replaces `.pvd` with `timestep = frame_step * timeScale` (default
+    1.0 keeps the historical frame-index timesteps), throws on failure.
 - The stale `apps/dem3d/viz/state.pvsm` ParaView session was removed (it had
   hard-coded developer paths); VTU output is emitted through `FrameStaging`.
 
@@ -806,17 +828,30 @@ Dynamics (`dynamics.cpp`):
   `regular`/`adaptive`/`reluctant` GridHierarchy), `--collision-model
   sphere|convex|bruteforce|penalty|penalty-boundary-aware|hybrid|hybrid2d|hybridbatches`,
   `--dt-source fixed|grid`, `--scenario auto|diagonal|two-particles-crash-diagonal`,
-  `--apply-scenario-contact`, `-h/--help`; unknown/missing flags exit 2.
+  `--input FILE`/`--scenario-file FILE` (`.json` v1 or legacy `.mbfcp`, wins
+  over `--scenario`), `--steps N`, `--dt S`, `--seed N`, `--out DIR`
+  (recursive), `--save-every N`, `--summary FILE`, `--contact-log-every N`,
+  `--convert-mbfcp IN --scenario-out FILE`, `--apply-scenario-contact`,
+  `-h/--help`; unknown/missing/invalid values exit 2, load/run exceptions are
+  caught and print `error: <what>` with exit 1.
 - loads `input/dim3/hopper.mbfcp` if present, else 10³ sphere pile; diagonal
-  scenario builds the thesis 7.3 two-body setup with zero gravity.
+  scenario builds the thesis 7.3 two-body setup with zero gravity. The scenario
+  loader resolves mesh paths relative to the scenario file and owns mesh
+  storage for the run.
+- writes frames via `writeParticleGeometryToVTK` at frame 0, every Nth
+  completed step and the final step; `<out>/summary.json` (default when `--out`
+  is set) records status/metrics/provenance and is also written on a
+  non-finite failure; contact logs go through the backend hook (serial only,
+  `supported:false` for AMReX/GPU).
 - `apps/dem3d/backend.h` adapts serial `Engine`, `DemAmrexEngine` and (when
   `DELTA_ENABLE_GPU=ON`) `GpuDemEngine` (init `amrex::Initialize` in app, seed
   AMReX container from serial state, gravity gating, `--dt-source grid`
   restriction; GPU rejects mesh/non-sphere scenes and uses the sphere pile for
-  its auto scenario).
+  its auto scenario; optional contact-log hook).
 - prints diagnostics per step and can write VTU frames (`plotScheme`).
 
-`apps/dem2d/main.cpp`: 2D CLI and demo writer.
+`apps/dem2d/main.cpp`: 2D CLI and demo writer; strict numeric flag parsing,
+recursive `--out` creation, and a top-level try/catch (`error: <what>`, exit 1).
 
 Tools:
 - `tools/bench/run_all.sh`: master benchmark runner; old `bench.py`/`verify.sh`
@@ -832,7 +867,7 @@ Tools:
 
 ---
 
-## 11. Tests (current serial ctest: 37)
+## 11. Tests (current serial ctest: 45; optional UI tests when ui/ is present)
 
 | ctest | source | covers |
 |---|---|---|
@@ -872,10 +907,17 @@ Tools:
 | `gpu_offload` | `tests/gpu_offload_test.cpp` | compile-time switch OFF vs ON; ON GPU-vs-serial equivalence (contacts, boundary walls, shared global IDs, legacy friction law, dt cap), repeated-run determinism, multi-step stability, non-sphere/mesh rejection, host-fallback path |
 | `gpu_cli_diagonal` / `gpu_cli_disabled` | `delta` + `tests/gpu_offload_test.cpp` | `delta --backend gpu --scenario diagonal` works when ON, rejects cleanly when OFF |
 | `frame_staging` | `tests/frame_staging_test.cpp` | FrameStaging validation/ASCII round-trip |
+| `scenario_io` | `tests/scenario_io_test.cpp` | scenario JSON loader/validation, lattice/jitter determinism, `.mbfcp` conversion, physical PVD timestep and writer directory creation |
+| `contact_log` | `tests/contact_log_test.cpp` | serial active-collision snapshot, canonical endpoint copy, contact-log schema and `supported:false` output |
+| `cli` | `tests/cli_test.cpp` | end-to-end `delta`/`delta2d` CLI contract: overrides, recursive output dirs, frames/PVD/summary/contact logs, converter, failure summary, strict flags |
 
 AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
 `dem_phase1_amrex` (MPI gated). Opt-in thesis reference:
-`thesis_grid`, `thesis_physics`.
+`thesis_grid`, `thesis_physics`. Optional UI tests (`ui_api`, `ui_validation`)
+are registered by CMake only when `ui/tests` and
+`tools/ui/run_validation_cases.py` + `examples/validation` exist at configure
+time (FindPython3 interpreter, project-root working directory, `DELTA_BINARY`
+pointing at `delta`).
 
 ---
 
@@ -894,7 +936,8 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
    `integrated_scene` require bit-identical 1 vs N threads. Nested kernel
    parallel regions are suppressed by `omp_set_max_active_levels(1)`.
 5. **Global ContactParams**: `params()` is process-wide; reset/change via
-   `forces::setParams`. Scenario contact values are opt-in CLI.
+   `forces::setParams`. JSON scenarios always apply their `contact` block;
+   legacy `.mbfcp` contact values remain opt-in via `--apply-scenario-contact`.
 6. **Mass/obstacles**: obstacles store mass 0 (infinite); force path uses
    inverse mass 0 not `1/0`. Mesh obstacle inverse inertia is zeroed.
 7. **Halo/epsilon units**: `getHaloDiameter` returns a diameter; sphere overlay
@@ -903,7 +946,8 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
 8. **Mesh ownership**: `Object::setMesh(Mesh&)` stores a raw pointer without
    copying; `Object` destructor does not delete. Configuration lattice mesh
    allocations are intentionally not deleted by callers; `BodySpec::mesh` wraps
-   fresh reads in `unique_ptr` until handed to `Object`.
+   fresh reads in `unique_ptr` until handed to `Object`; `LoadedScenario`
+   keeps its `ownedMeshes` alive for the whole CLI run.
 9. **Cache invalidation**: `Engine::getParticleRecords()` returns mutable
    records; after editing obstacle vertices call `invalidateObstacleBvh()`.
    The adaptive `GridCandidateCache` rebuilds on particle/free-list or obstacle
@@ -952,8 +996,9 @@ AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
   `SPEC.md` and physics tests.
 - **New geometry/scenario**: `geometry/mesh|hull`, `world/scenario`; validate
   mass/radius/spacing in `configuration.cpp`.
-- **New IO format**: `core/io/read.*` or `FrameStaging.*`; keep validation and
-  failure throwing.
+- **New IO format**: `core/io/read.*`, `scenario.*` or `FrameStaging.*`; keep
+  validation and failure throwing. Scenario JSON schema additions belong in
+  `core/io/scenario.cpp` and `docs/UI-CONTRACT.md`.
 - **Performance work**: profile first; see `docs/ROADMAP.md` (SIMD batching,
   dynamic dt subcycling, GPU cell-list broadphase/device scan and hardware
   benchmarking, AMReX multi-rank hierarchy). Keep benchmarks off dev

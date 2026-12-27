@@ -242,3 +242,42 @@ velocity with restitution `-0.5`, damp the other two velocity components by
 5. **Physics sanity**: two-body head-on collision conserves linear momentum to
    1e-10 and does not increase energy; resting contact does not sink through the
    floor beyond `depth ~ m*g/kn`.
+
+
+## 5. Scenario JSON v1 and workbench outputs (current)
+
+The CLI/UI integration contract is `docs/UI-CONTRACT.md`; the C++ side
+implements:
+
+* `delta` flags `--input/--scenario-file` (`.json` v1 or legacy `.mbfcp`),
+  `--steps`, `--dt`, `--seed`, `--out` (recursively created),
+  `--save-every`, `--summary`, `--contact-log-every`,
+  `--convert-mbfcp`/`--scenario-out`, plus the existing solver/scenario flags.
+  Unknown or malformed values exit 2; runtime/validation exceptions print
+  `error: <what>` and exit 1 (both `delta` and `delta2d`).
+* Version-1 scenario JSON: `domain`, `gravity`, `solver`, `contact` (mapped
+  1:1 to `ContactParams`, `frictionLaw` `persistent|legacy`), `materials`,
+  `bodies` (`sphere`; `mesh` from STL or inline `vertices`/`triangles` with
+  `scale`/`center`/unit-quaternion `orientation`/`kinematics static|free`;
+  `lattice` grid with deterministic seeded jitter), `output`. Unknown keys other
+  than `ui`/`description`, non-finite numbers, invalid radii/dt/steps, bad
+  material references, empty domains and unreadable meshes are rejected with
+  the JSON path.
+* `LoadedScenario` bodies use material density (default 20000) for derived
+  mass; mesh mass/inertia are rescaled from the geometry to the material or
+  explicit `mass`; static bodies have zero inverse mass/inertia.
+* Frame output through `writeParticleGeometryToVTK` creates missing parent
+  directories; `geometry.pvd` `timestep` for frame `k` is physical time
+  `k*dt`. `saveEvery > 0` writes frame 0, every Nth completed step and the
+  final step.
+* `<out>/summary.json` (default when `--out`/`--summary` is set) records
+  `status`, scenario/solver fields, counts, `contacts`, `maxForce`,
+  `maxVelocity`, `finite`, wall time, frames/PVD, `contactLogSupported`,
+  contact logs, binary/build provenance and `error`. A non-finite state exits
+  non-zero and still writes `status:"failed"` + `error`.
+* `<out>/contacts_<step>.json` snapshots the serial Engine's active collisions
+  after each logged step (step 0, every Nth, final) as canonical endpoint pairs
+  with position/normal/depth/feature/triangle/manifold/master/slave fields;
+  AMReX and GPU emit `supported:false` with empty contacts.
+* `--convert-mbfcp` writes the equivalent JSON scenario (inline mesh for
+  CONVEXES); legacy `.mbfcp` input uses `readmbfcp` with epsilon 0.002.
