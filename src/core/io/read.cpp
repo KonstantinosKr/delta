@@ -524,6 +524,11 @@ delta::core::io::Scenario delta::core::io::readmbfcp(
         }
     }
 
+    if (objects.empty())
+    {
+        throw std::runtime_error("readmbfcp: no bodies parsed from '" + filename +
+                                 "' (missing or truncated BODIES section)");
+    }
     return scenario;
 }
 

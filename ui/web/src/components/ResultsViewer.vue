@@ -66,10 +66,12 @@ async function loadContacts(step) {
   contactLog.value = null;
   selected.value = null;
   const logs = run.value?.files?.contactLogs || [];
-  const best = logs.filter((l) => num(l) <= step).sort((a, b) => num(b) - num(a))[0];
-  if (best) {
+  // Only show contacts captured at this exact frame step; a log from an earlier
+  // step would overlay stale positions when saveEvery != contactLogEvery.
+  const exact = logs.find((l) => num(l) === step);
+  if (exact) {
     try {
-      contactLog.value = await api(fileUrl(best.startsWith('contacts_') ? best : best));
+      contactLog.value = await api(fileUrl(exact));
     } catch (e) {
       toastError(e);
     }
@@ -139,11 +141,28 @@ function build() {
   }
 }
 
+function displayContacts() {
+  // Serial logs may carry both endpoint copies of a pair (negated normal).
+  // Collapse duplicates for display while keeping every manifold point.
+  const seen = new Set();
+  const out = [];
+  for (const c of contactLog.value?.contacts || []) {
+    const a = Math.min(Number(c.a ?? 0), Number(c.b ?? 0));
+    const b = Math.max(Number(c.a ?? 0), Number(c.b ?? 0));
+    const pos = (c.position || [0, 0, 0]).map((x) => Math.round(Number(x) * 1e6)).join(',');
+    const key = `${a}:${b}:${pos}:${c.manifoldId ?? 0}:${Math.round(Number(c.depth ?? 0) * 1e6)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(c);
+  }
+  return out;
+}
+
 function drawContacts() {
   disposeObj(cpoints);
   disposeObj(clines);
   cpoints = clines = null;
-  const cs = contactLog.value?.contacts || [];
+  const cs = displayContacts();
   if (!showContacts.value || !cs.length) return;
   const p = [], l = [];
   const len = (cur ? 0.02 : 0.02);
@@ -160,7 +179,7 @@ function drawContacts() {
 }
 
 function onClick(e) {
-  const cs = contactLog.value?.contacts;
+  const cs = displayContacts();
   if (!cs?.length || !showContacts.value) return;
   const r = renderer.domElement.getBoundingClientRect();
   const v = new THREE.Vector3();

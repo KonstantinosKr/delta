@@ -30,6 +30,7 @@ onMounted(load);
       <a class="btn btn-outline-secondary" :href="base() + '/report'" :download="state.runId + '-report.html'">Download</a>
       <a v-if="run.files?.pvd" class="btn btn-outline-secondary" :href="base() + '/files/frames/' + run.files.pvd" target="_blank">PVD</a>
       <a class="btn btn-outline-secondary" :href="base() + '/files/summary.json'" target="_blank">summary.json</a>
+      <a class="btn btn-outline-primary" :href="base() + '/files/report.html'" target="_blank">report.html</a>
     </template>
   </div></div>
   <div v-if="run" class="row g-3">
@@ -42,6 +43,13 @@ onMounted(load);
         <tr><th>commit</th><td>{{ run.summary?.gitCommit }}</td></tr>
         <tr><th>frames</th><td>{{ run.files?.frames?.length }}</td></tr>
       </tbody></table></div></div>
-    <div class="col-lg-9"><iframe class="w-100 border rounded bg-white" style="height:75vh" :src="base() + '/report'" title="Run report"></iframe></div>
+    <div class="col-lg-9">
+      <iframe class="w-100 border rounded bg-white" style="height:60vh" :src="base() + '/report'" title="Run report"></iframe>
+      <div v-if="run.files?.frames?.length" class="card mt-3"><div class="card-header">Frames ({{ run.files.frames.length }})</div>
+        <div class="card-body d-flex flex-wrap gap-2">
+          <a v-for="f in run.files.frames" :key="f" class="btn btn-sm btn-outline-secondary" :href="base() + '/files/frames/' + f" target="_blank">{{ f }}</a>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

@@ -39,21 +39,37 @@ const loadSaved = (e) => {
   e.target.value = '';
 };
 
+const latticeSize = (b) => (b.count || [0, 0, 0]).reduce((a, c) => a * Math.max(0, Number(c) || 0), 1);
+const idRanges = (b) => (b.type === 'lattice'
+  ? [{ lo: Number(b.idStart ?? 0), hi: Number(b.idStart ?? 0) + latticeSize(b) - 1 }]
+  : [{ lo: Number(b.id ?? 0), hi: Number(b.id ?? 0) }]);
+const idsOverlap = (r1, r2) => r1.lo <= r2.hi && r2.lo <= r1.hi;
 const warnings = computed(() => {
   const w = [];
   const sc = s.value;
   if (sc.solver.backend === 'amrex') {
-    const ids = sc.bodies.filter((b) => b.type !== 'lattice').map((b) => b.id);
-    if (new Set(ids).size !== ids.length) w.push('Duplicate body ids are not supported by the amrex backend.');
+    const ranges = sc.bodies.flatMap(idRanges);
+    let duplicate = false;
+    for (let i = 0; i < ranges.length && !duplicate; i++) {
+      for (let j = i + 1; j < ranges.length; j++) {
+        if (idsOverlap(ranges[i], ranges[j])) { duplicate = true; break; }
+      }
+    }
+    if (duplicate) w.push('Duplicate body ids are not supported by the amrex backend.');
   }
   const mats = new Set(sc.materials.map((m) => m.id));
   for (const b of sc.bodies) if (b.material && !mats.has(b.material)) w.push(`Body references unknown material "${b.material}".`);
   return w;
 });
 
+const nextId = () => {
+  const ranges = s.value.bodies.flatMap(idRanges);
+  if (!ranges.length) return 0;
+  return Math.max(...ranges.map((r) => r.hi)) + 1;
+};
+
 const addMaterial = () =>
   s.value.materials.push({ id: 'mat' + s.value.materials.length, density: 20000, young: 0, poisson: 0, restitution: -1, staticFriction: -1, dynamicFriction: -1 });
-const nextId = () => Math.max(-1, ...s.value.bodies.map((b) => b.id ?? -1)) + 1;
 const mat0 = () => s.value.materials[0]?.id || '';
 function addBody(type) {
   const common = { material: mat0(), friction: true, epsilon: 0.01 };

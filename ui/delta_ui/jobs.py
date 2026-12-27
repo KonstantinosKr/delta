@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -295,9 +296,38 @@ class JobManager:
             contact_logs = [p.name for p in sorted(frames_dir.glob("contacts_*.json"), key=_sort_key)]
         pvd = "geometry.pvd" if (frames_dir / "geometry.pvd").is_file() else None
         summary = self._read_summary(run_id)
+        progress = 0.0
+        status = meta.get("status", "queued")
+        if status == "succeeded":
+            progress = 100.0
+        elif status in ("failed", "cancelled"):
+            progress = 100.0 if summary else 0.0
+        elif status == "running":
+            steps = 0
+            sp = rdir / "scenario.json"
+            if sp.is_file():
+                try:
+                    steps = int((json.loads(sp.read_text(encoding="utf-8"))
+                                 .get("solver", {}).get("steps", 0)))
+                except Exception:
+                    steps = 0
+            last = -1
+            for line in reversed(log_tail):
+                m = re.search(r"\bstep\s+(\d+)\b|\bi:(\d+)\b", line)
+                if m:
+                    last = int(m.group(1) or m.group(2))
+                    break
+            if last < 0 and frames:
+                try:
+                    last = int(re.sub(r"\D", "", frames[-1]) or "-1")
+                except ValueError:
+                    last = -1
+            if steps > 0 and last >= 0:
+                progress = min(99.0, 100.0 * (last + 1) / steps)
         return {
             "runId": run_id,
-            "status": meta.get("status", "queued"),
+            "status": status,
+            "progress": round(progress, 2),
             "scenarioName": meta.get("scenarioName", ""),
             "createdAt": meta.get("createdAt"),
             "startedAt": meta.get("startedAt"),

@@ -477,7 +477,7 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ui/tests
       WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     set_tests_properties(ui_api PROPERTIES
-      ENVIRONMENT "DELTA_BINARY=$<TARGET_FILE:delta>")
+      ENVIRONMENT "PYTHONPATH=${PROJECT_SOURCE_DIR}/ui;DELTA_BINARY=$<TARGET_FILE:delta>")
   endif()
   if(EXISTS "${PROJECT_SOURCE_DIR}/tools/ui/run_validation_cases.py"
      AND EXISTS "${PROJECT_SOURCE_DIR}/examples/validation")

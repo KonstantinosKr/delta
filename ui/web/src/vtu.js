@@ -7,6 +7,8 @@ function arrays(parent) {
   const out = {};
   if (!parent) return out;
   for (const el of parent.getElementsByTagName('DataArray')) {
+    const fmt = el.getAttribute('format') || 'ascii';
+    if (fmt !== 'ascii') throw new Error(`Unsupported VTU DataArray format "${fmt}" (ASCII required)`);
     const txt = el.textContent.trim();
     const data = txt ? Float64Array.from(txt.split(/\s+/), Number) : new Float64Array(0);
     out[el.getAttribute('Name') || ''] = {
@@ -24,7 +26,8 @@ export function parseVtu(text) {
   if (!piece) throw new Error('VTU has no Piece');
   const nPoints = Number(piece.getAttribute('NumberOfPoints'));
   const nCells = Number(piece.getAttribute('NumberOfCells'));
-  const points = arrays(section(doc, 'Points'))[''];
+  const ptsArrays = arrays(section(doc, 'Points'));
+  const points = ptsArrays[''] || Object.values(ptsArrays)[0] || null;
   const cells = arrays(section(doc, 'Cells'));
   const pointData = arrays(section(doc, 'PointData'));
   const cellData = arrays(section(doc, 'CellData'));
@@ -52,4 +55,13 @@ export function parseVtu(text) {
     pointData,
     cellData,
   };
+}
+
+export function parsePvd(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('Invalid PVD XML');
+  return Array.from(doc.getElementsByTagName('DataSet')).map((el) => ({
+    timestep: Number(el.getAttribute('timestep') || 0),
+    file: el.getAttribute('file') || '',
+  }));
 }

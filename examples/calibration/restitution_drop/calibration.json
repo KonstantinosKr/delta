@@ -1,11 +1,11 @@
 {
-  "metric": "restitution",
+  "metric": "summary.maxForce",
   "vary": "dashpot",
   "bounds": [
     0.1,
     0.9
   ],
   "samples": 5,
-  "target": 0.5,
+  "target": 800.0,
   "bodyId": 0
 }
