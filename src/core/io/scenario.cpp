@@ -341,16 +341,6 @@ void parseMaterials(const Json& root, LoadedScenario& loaded,
       failAt(mctx + ".id", "duplicate material id '" + pm.data.id + "'");
     const Json* v = member(m, "density");
     if (v) { pm.data.density = numberAt(*v, mctx + ".density"); if (!(pm.data.density > 0.0)) failAt(mctx + ".density", "must be positive"); }
-    v = member(m, "young");
-    if (v) { pm.data.young = numberAt(*v, mctx + ".young"); if (pm.data.young < 0.0) failAt(mctx + ".young", "must be >= 0"); }
-    v = member(m, "poisson");
-    if (v) { pm.data.poisson = numberAt(*v, mctx + ".poisson"); if (pm.data.poisson < 0.0) failAt(mctx + ".poisson", "must be >= 0"); }
-    v = member(m, "restitution");
-    if (v) { pm.data.restitution = numberAt(*v, mctx + ".restitution"); if (pm.data.restitution != -1.0 && (pm.data.restitution < 0.0 || pm.data.restitution > 1.0)) failAt(mctx + ".restitution", "must be in [0, 1] (or -1)"); }
-    v = member(m, "staticFriction");
-    if (v) { pm.data.staticFriction = numberAt(*v, mctx + ".staticFriction"); if (pm.data.staticFriction != -1.0 && pm.data.staticFriction < 0.0) failAt(mctx + ".staticFriction", "must be >= 0 (or -1)"); }
-    v = member(m, "dynamicFriction");
-    if (v) { pm.data.dynamicFriction = numberAt(*v, mctx + ".dynamicFriction"); if (pm.data.dynamicFriction != -1.0 && pm.data.dynamicFriction < 0.0) failAt(mctx + ".dynamicFriction", "must be >= 0 (or -1)"); }
     pm.type = materialTypeFor(pm.data.id);
     loaded.materials.push_back(pm.data);
     byId[pm.data.id] = pm;
@@ -456,6 +446,8 @@ void parseSphereBody(const Json& body, const std::string& ctx,
   const Json* v = member(body, "id");
   int id = nextId;
   if (v) { id = integerAt(*v, ctx + ".id"); if (id < 0) failAt(ctx + ".id", "must be >= 0"); }
+  if (id >= std::numeric_limits<int>::max())
+    failAt(ctx + ".id", "too large (would overflow the implicit next id)");
   if (id >= nextId) nextId = id + 1;
 
   v = member(body, "radius");
@@ -500,6 +492,8 @@ void parseMeshBody(const Json& body, const std::string& ctx,
   const Json* v = member(body, "id");
   int id = nextId;
   if (v) { id = integerAt(*v, ctx + ".id"); if (id < 0) failAt(ctx + ".id", "must be >= 0"); }
+  if (id >= std::numeric_limits<int>::max())
+    failAt(ctx + ".id", "too large (would overflow the implicit next id)");
   if (id >= nextId) nextId = id + 1;
 
   const Json* file = member(body, "file");
@@ -641,7 +635,9 @@ void parseLatticeBody(const Json& body, const std::string& ctx,
     if (count[d] <= 0) failAt(ctx + ".count[" + std::to_string(d) + "]", "must be positive");
   }
   const long long total = static_cast<long long>(count[0]) * count[1] * count[2];
-  if (total > 100000000LL || idStart + total > std::numeric_limits<int>::max())
+  if (idStart < 0 || idStart >= std::numeric_limits<int>::max())
+    failAt(ctx + ".idStart", "must be a non-negative int below INT_MAX");
+  if (total > 100000000LL || idStart + total >= std::numeric_limits<int>::max())
     failAt(ctx + ".count", "lattice is too large");
 
   std::array<iREAL, 3> origin = {{0.0, 0.0, 0.0}};
@@ -905,6 +901,17 @@ LoadedScenario loadScenarioJson(const std::string& path,
   }
 
   parseBodies(root, loaded, byId, ctx);
+  if (loaded.backend == "amrex")
+  {
+    std::set<int> seen;
+    for (std::size_t i = 0; i < loaded.bodies.size(); ++i)
+    {
+      const int id = loaded.bodies[i].getGlobalParticleId();
+      if (!seen.insert(id).second)
+        failAt(ctx + ".bodies", "duplicate global body id " + std::to_string(id) +
+                                    ": AMReX backend requires unique global ids");
+    }
+  }
   return loaded;
 }
 
@@ -917,8 +924,14 @@ void convertMbfcpToScenarioJson(const std::string& inputPath,
   std::vector<delta::world::structure::Object> objects;
   const delta::core::io::Scenario legacy = readmbfcp(inputPath, objects, 0.002);
 
-  const std::string materialId =
-      legacy.bulk.label.empty() ? std::string("bulk") : legacy.bulk.label;
+  auto trim = [](std::string t) {
+    std::string::size_type a = 0, b = t.size();
+    while (a < b && std::isspace(static_cast<unsigned char>(t[a]))) ++a;
+    while (b > a && std::isspace(static_cast<unsigned char>(t[b - 1]))) --b;
+    return t.substr(a, b - a);
+  };
+  std::string materialId = trim(legacy.bulk.label);
+  if (materialId.empty()) materialId = "bulk";
   const iREAL density = legacy.bulk.density > 0.0 ? legacy.bulk.density : 20000.0;
 
   Json root = Json::object();
@@ -962,6 +975,22 @@ void convertMbfcpToScenarioJson(const std::string& inputPath,
   root["contact"]["characteristicSize"] = 0.0;
   root["contact"]["tangentialStiffness"] = 0.0;
   root["contact"]["stabilityFraction"] = 0.2;
+  /* Legacy applyLegacyScenarioContact uses Young * smallest body diameter only
+   * when no surface SPRING was given; preserve that rule on conversion. */
+  if (!(legacy.surface.spring > 0.0) && legacy.bulk.young > 0.0)
+  {
+    iREAL characterSize = 0.0;
+    for (std::size_t i = 0; i < objects.size(); ++i)
+    {
+      const iREAL d = objects[i].getDiameter();
+      if (d > 0.0 && (characterSize <= 0.0 || d < characterSize)) {characterSize = d;}
+    }
+    if (characterSize > 0.0)
+    {
+      root["contact"]["youngModulus"] = static_cast<double>(legacy.bulk.young);
+      root["contact"]["characteristicSize"] = static_cast<double>(characterSize);
+    }
+  }
 
   root["materials"] = Json::array();
   Json material = Json::object();

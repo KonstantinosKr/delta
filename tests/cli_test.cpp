@@ -361,6 +361,42 @@ int main(int argc, const char** argv)
     CHECK(failed["error"].get<std::string>().find("non-finite") != std::string::npos);
   }
 
+  /* AMReX duplicate body IDs fail cleanly before backend initialisation. */
+  {
+    writeFile("cli_test_tmp/dup_amrex.json",
+              "{\"version\":1,\"solver\":{\"backend\":\"amrex\",\"steps\":1},"
+              "\"bodies\":[{\"type\":\"sphere\",\"id\":0,\"radius\":0.02},"
+              "{\"type\":\"sphere\",\"id\":0,\"radius\":0.02}]}");
+    const std::string cmd = shellQuote(delta) +
+                            " --input cli_test_tmp/dup_amrex.json --steps 1 > " +
+                            stdoutPath + " 2> " + stderrPath;
+    const int rc = run(cmd);
+    const std::string err = slurp(stderrPath);
+    if (rc != 1 || err.find("duplicate global body id") == std::string::npos)
+    {
+      std::fprintf(stderr, "FAIL duplicate amrex id rc=%d stderr='%s'\n",
+                   rc, err.c_str());
+      return 1;
+    }
+    /* CLI --backend override must enforce the same unique-ID rule. */
+    writeFile("cli_test_tmp/dup_serial.json",
+              "{\"version\":1,\"solver\":{\"backend\":\"serial\",\"steps\":1},"
+              "\"bodies\":[{\"type\":\"sphere\",\"id\":0,\"radius\":0.02},"
+              "{\"type\":\"lattice\",\"idStart\":0,\"count\":[2,1,1],"
+              "\"origin\":[0,0,0],\"spacing\":[0.1,0.1,0.1],\"radius\":0.02}]}");
+    const std::string cmd2 = shellQuote(delta) +
+                             " --input cli_test_tmp/dup_serial.json --backend amrex "
+                             "--steps 1 > " + stdoutPath + " 2> " + stderrPath;
+    const int rc2 = run(cmd2);
+    const std::string err2 = slurp(stderrPath);
+    if (rc2 != 1 || err2.find("duplicate global body id") == std::string::npos)
+    {
+      std::fprintf(stderr, "FAIL duplicate override id rc=%d stderr='%s'\n",
+                   rc2, err2.c_str());
+      return 1;
+    }
+  }
+
   /* Existing scenario behaviour still runs without new flags. */
   {
     const std::string cmd = shellQuote(delta) +

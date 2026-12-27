@@ -20,20 +20,36 @@ export function latticeSize(body) {
   return (body.count || [0, 0, 0]).reduce((a, c) => a * Math.max(0, Number(c) || 0), 1);
 }
 
-export function idRanges(body) {
-  if (body.type === 'lattice') {
-    const lo = Number(body.idStart ?? 0);
-    return [{ lo, hi: lo + latticeSize(body) - 1 }];
-  }
-  return [{ lo: Number(body.id ?? 0), hi: Number(body.id ?? 0) }];
-}
-
 export function idsOverlap(r1, r2) {
   return r1.lo <= r2.hi && r2.lo <= r1.hi;
 }
 
+// Mirrors the C++ loader's sequential ID defaulting: omitted id/idStart takes
+// the running nextId, explicit ids advance nextId to id+1, lattice ranges
+// advance to idStart + count-product.
+export function scenarioIdRanges(scenario) {
+  const ranges = [];
+  let next = 0;
+  for (const b of scenario?.bodies || []) {
+    if (b.type === 'lattice') {
+      const count = latticeSize(b);
+      const lo = b.idStart !== undefined && b.idStart !== null && b.idStart !== ''
+        ? Number(b.idStart) : next;
+      const hi = lo + count - 1;
+      ranges.push({ lo, hi });
+      next = Math.max(next, hi + 1);
+    } else {
+      const id = b.id !== undefined && b.id !== null && b.id !== ''
+        ? Number(b.id) : next;
+      ranges.push({ lo: id, hi: id });
+      next = Math.max(next, id + 1);
+    }
+  }
+  return ranges;
+}
+
 export function hasDuplicateBodyIds(scenario) {
-  const ranges = (scenario.bodies || []).flatMap(idRanges);
+  const ranges = scenarioIdRanges(scenario);
   for (let i = 0; i < ranges.length; i++) {
     for (let j = i + 1; j < ranges.length; j++) {
       if (idsOverlap(ranges[i], ranges[j])) return true;
@@ -43,7 +59,7 @@ export function hasDuplicateBodyIds(scenario) {
 }
 
 export function nextBodyId(scenario) {
-  const ranges = (scenario.bodies || []).flatMap(idRanges);
+  const ranges = scenarioIdRanges(scenario);
   if (!ranges.length) return 0;
   return Math.max(...ranges.map((r) => r.hi)) + 1;
 }

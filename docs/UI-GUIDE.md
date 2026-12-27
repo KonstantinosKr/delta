@@ -29,7 +29,7 @@ PYTHONPATH=ui python3 -m delta_ui \
 
 The frontend bundle is committed in `ui/web/dist/`, so `npm` is only needed when
 changing the frontend (`cd ui/web && npm install && npm run build`); frontend
-unit tests run with `cd ui/web && npm test` (8 tests, also invoked from `ui_api`
+unit tests run with `cd ui/web && npm test` (9 tests, also invoked from `ui_api`
 when Node + `node_modules` are present). There are no Python third-party
 dependencies.
 

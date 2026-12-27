@@ -53,8 +53,12 @@ const warnings = computed(() => {
 
 const cleanScenario = () => cleanScenarioPayload(s.value);
 
-const addMaterial = () =>
-  s.value.materials.push({ id: 'mat' + s.value.materials.length, density: 20000 });
+const addMaterial = () => {
+  const used = new Set(s.value.materials.map((m) => m.id));
+  let i = s.value.materials.length;
+  while (used.has('mat' + i)) i += 1;
+  s.value.materials.push({ id: 'mat' + i, density: 20000 });
+};
 const mat0 = () => s.value.materials[0]?.id || '';
 function addBody(type) {
   const common = { friction: true, epsilon: 0.01 };

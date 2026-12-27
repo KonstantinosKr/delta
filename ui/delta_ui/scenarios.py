@@ -49,13 +49,21 @@ MODELS = {
 FRICTION_LAWS = {"persistent", "legacy"}
 
 
+INT_MAX = 2**31 - 1
+
+
 def _is_finite_number(v: Any) -> bool:
     import math
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(v))
+    except (OverflowError, ValueError, TypeError):
+        return False
 
 
 def _is_int(v: Any) -> bool:
-    return isinstance(v, int) and not isinstance(v, bool)
+    return isinstance(v, int) and not isinstance(v, bool) and -2**31 <= v <= INT_MAX
 
 
 def _is_bool(v: Any) -> bool:
@@ -124,8 +132,8 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
     if any(b <= a for a, b in zip(lo, hi)):
         raise ValueError("domain must be non-empty (hi must be greater than lo)")
 
-    gravity = scenario.get("gravity")
-    if gravity is not None:
+    if "gravity" in scenario:
+        gravity = scenario["gravity"]
         _keys(gravity, ALLOWED_GRAVITY, "gravity")
         if "enabled" in gravity and not _is_bool(gravity["enabled"]):
             raise ValueError("gravity.enabled must be true or false")
@@ -186,7 +194,35 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
     if not isinstance(bodies, list):
         raise ValueError("bodies must be an array")
     backend = solver.get("backend", "serial")
-    seen_ids = set()
+    next_auto_id = 0
+    id_ranges: List[tuple] = []
+
+    def reserve_ids(lo: int, hi: int, label: str) -> None:
+        nonlocal next_auto_id
+        if not _is_int(lo) or lo < 0 or not _is_int(hi) or hi < lo:
+            raise ValueError(f"{label}.id/idStart must be an integer in 0..{INT_MAX}")
+        if hi > INT_MAX - 1:
+            raise ValueError(f"{label}.id range exceeds {INT_MAX - 1}")
+        if backend == "amrex":
+            for (a, b, other) in id_ranges:
+                if lo <= b and a <= hi:
+                    raise ValueError(
+                        f"duplicate body id range {lo}..{hi} at {label} (overlaps {other}): "
+                        "AMReX backend requires unique global ids")
+        id_ranges.append((lo, hi, label))
+        if hi + 1 > next_auto_id:
+            next_auto_id = hi + 1
+
+    def allocate_single_id(body: dict, label: str) -> int:
+        nonlocal next_auto_id
+        if "id" in body:
+            bid = body["id"]
+            if not _is_int(bid) or bid < 0:
+                raise ValueError(f"{label}.id must be an integer >= 0")
+        else:
+            bid = next_auto_id
+        reserve_ids(bid, bid, label)
+        return bid
 
     def check_common(body: dict, label: str) -> None:
         mat = body.get("material")
@@ -201,16 +237,6 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
         if "epsilon" in body and (not _is_finite_number(body["epsilon"]) or body["epsilon"] < 0):
             raise ValueError(f"{label}.epsilon must be >= 0")
 
-    def check_id(body: dict, label: str) -> None:
-        if "id" not in body:
-            return
-        bid = body["id"]
-        if not _is_int(bid) or bid < 0:
-            raise ValueError(f"{label}.id must be an integer >= 0")
-        if bid in seen_ids and backend == "amrex":
-            raise ValueError(f"duplicate body id {bid}: AMReX backend requires unique global ids")
-        seen_ids.add(bid)
-
     for i, body in enumerate(bodies):
         label = f"bodies[{i}]"
         if not isinstance(body, dict):
@@ -221,7 +247,7 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
         allowed = {"sphere": ALLOWED_SPHERE, "mesh": ALLOWED_MESH, "lattice": ALLOWED_LATTICE}[kind]
         _keys(body, allowed, label)
         if kind == "sphere":
-            check_id(body, label)
+            allocate_single_id(body, label)
             if "radius" not in body:
                 raise ValueError(f"{label} needs radius")
             if not _is_finite_number(body["radius"]) or body["radius"] <= 0:
@@ -235,7 +261,7 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
                 raise ValueError(f"{label}.mass must be a finite number")
             check_common(body, label)
         elif kind == "mesh":
-            check_id(body, label)
+            allocate_single_id(body, label)
             has_inline = "vertices" in body or "triangles" in body
             has_file = "file" in body
             if has_file and has_inline:
@@ -283,6 +309,8 @@ def validate_scenario(scenario: Any) -> Dict[str, Any]:
             total = cnt[0] * cnt[1] * cnt[2]
             if total > 100000000:
                 raise ValueError(f"{label}.count lattice is too large")
+            id_start = body["idStart"] if "idStart" in body else next_auto_id
+            reserve_ids(id_start, id_start + total - 1, label)
             if "origin" in body:
                 _vec3(body["origin"], f"{label}.origin")
             spacing = body.get("spacing")
@@ -340,10 +368,15 @@ def _rewrite_template_paths(workspace: Path, template_dir: Path, scenario: Dict[
             continue
         candidate = (template_dir / f).resolve()
         try:
+            candidate.relative_to(template_dir.resolve())
+        except ValueError:
+            continue  # symlinked mesh escaping its template directory
+        try:
             rel = candidate.relative_to(workspace.resolve())
             body["file"] = rel.as_posix()
         except ValueError:
-            pass
+            # external/installed examples: use trusted absolute template asset
+            body["file"] = str(candidate)
     return out
 
 
@@ -402,6 +435,8 @@ def list_saved_scenarios(workspace: Path) -> List[Dict[str, Any]]:
         try:
             safe_join(d, p.name)
             scenario = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(scenario, dict):
+                continue
         except Exception:
             continue
         out.append({
@@ -418,6 +453,8 @@ def get_saved_scenario(workspace: Path, name: str) -> Dict[str, Any]:
     if not path.is_file():
         raise KeyError(name)
     scenario = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(scenario, dict):
+        raise ValueError(f"scenario '{name}' must be a JSON object")
     return {"name": name, "scenario": scenario}
 
 
@@ -437,16 +474,18 @@ def delete_scenario(workspace: Path, name: str) -> None:
 
 
 def resolve_scenario_assets(workspace: Path, scenario: Dict[str, Any],
-                            extra_roots: Optional[List[Path]] = None) -> Dict[str, Any]:
+                            extra_roots: Optional[List[Path]] = None,
+                            prefer_extra: bool = False) -> Dict[str, Any]:
     """Resolve mesh paths to absolute paths inside the workspace or trusted extra roots.
 
     extra_roots are server-supplied trusted template/validation directories
     (e.g. installed examples); arbitrary client scenarios get workspace only.
+    prefer_extra tries trusted template/case roots before the workspace so an
+    uploaded workspace asset cannot shadow a template's own mesh.
     """
     ws = Path(workspace).resolve()
-    roots = [ws]
-    for r in extra_roots or []:
-        roots.append(Path(r).resolve())
+    extra = [Path(r).resolve() for r in (extra_roots or [])]
+    roots = extra + [ws] if prefer_extra else [ws] + extra
     out = copy.deepcopy(scenario)
 
     def allowed(resolved: Path) -> bool:

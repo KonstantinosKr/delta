@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "cal_angle_of_repose",
-  "description": "Rough surrogate for repose/runout calibration (meanX vs friction).",
+  "description": "Sphere pushed across a flat floor (proxy runout/repose calibration).",
   "units": "SI",
   "domain": {
     "lo": [
@@ -29,7 +29,7 @@
     "collisionModel": "sphere",
     "dtSource": "fixed",
     "dt": 0.0001,
-    "steps": 160,
+    "steps": 2000,
     "seed": 42
   },
   "contact": {
@@ -100,7 +100,7 @@
   ],
   "output": {
     "dir": "output/ui_run",
-    "saveEvery": 4,
+    "saveEvery": 100,
     "contactLogEvery": 0,
     "summary": true
   },

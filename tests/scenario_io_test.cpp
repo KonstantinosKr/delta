@@ -240,6 +240,14 @@ int main()
   expectThrows("{\"version\":1,\"solver\":{\"steps\":0},\"bodies\":[]}",
                "steps", "bad_steps");
   expectThrows("{\"version\":1,\"solver\":{\"backend\":\"amrex\"},\"bodies\":["
+               "{\"type\":\"lattice\",\"idStart\":0,\"count\":[2,1,1],"
+               "\"origin\":[0,0,0],\"spacing\":[0.1,0.1,0.1],\"radius\":0.02},"
+               "{\"type\":\"sphere\",\"id\":1,\"radius\":0.02}]}",
+               "duplicate global body id", "amrex_dup_lattice");
+  expectThrows(minimalScenario(
+                   "{\"type\":\"sphere\",\"id\":2147483647,\"radius\":0.02}"),
+               "too large", "id_overflow");
+  expectThrows("{\"version\":1,\"solver\":{\"backend\":\"amrex\"},\"bodies\":["
                "{\"type\":\"mesh\",\"file\":\"missing.stl\",\"kinematics\":\"static\"}]}",
                "cannot load mesh", "missing_mesh");
   expectThrows("{\"version\":1,\"contact\":{\"frictionLaw\":\"weird\"},"
@@ -299,10 +307,27 @@ int main()
     CHECK(conv.contact.dashpot == 0.5);
     CHECK(conv.contact.friction == 0.5);
     CHECK(conv.materials.size() == 1 && conv.materials[0].density == 1000.0);
+    CHECK(conv.materials[0].id == "BULK_MATERIAL_0");
     int convObstacles = 0;
     for (std::size_t i = 0; i < conv.bodies.size(); ++i)
       if (conv.bodies[i].getIsObstacle()) ++convObstacles;
     CHECK(convObstacles == 1);
+
+    /* SPRING unset: legacy Young*diameter stiffness maps to calibrated input. */
+    std::string mbfcpYoung = mbfcp.str();
+    const std::string springLine = "SPRING:\t1e+06\n";
+    const std::size_t sp = mbfcpYoung.find(springLine);
+    CHECK(sp != std::string::npos);
+    mbfcpYoung.replace(sp, springLine.size(), "SPRING:\t0\n");
+    writeFile("scenario_io_tmp/tiny_young.mbfcp", mbfcpYoung);
+    delta::core::io::convertMbfcpToScenarioJson("scenario_io_tmp/tiny_young.mbfcp",
+                                                "scenario_io_tmp/converted_young.json");
+    delta::core::io::LoadedScenario convYoung =
+        delta::core::io::loadScenarioJson("scenario_io_tmp/converted_young.json");
+    CHECK(convYoung.contact.youngModulus == 1e9);
+    CHECK(convYoung.contact.characteristicSize > 0.0);
+    CHECK(convYoung.contact.resolvedNormalStiffness() ==
+          convYoung.contact.youngModulus * convYoung.contact.characteristicSize);
   }
 
   /* Physical PVD timestep: frame k uses k * dt, not the frame index. */

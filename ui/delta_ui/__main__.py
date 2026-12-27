@@ -67,7 +67,10 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("\nshutting down")
     finally:
-        server.server_close()
+        try:
+            app.jobs.shutdown()
+        finally:
+            server.server_close()
     return 0
 
 

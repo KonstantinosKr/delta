@@ -24,24 +24,48 @@ const info = ref('');
 const cache = new Map();
 let renderer, scene, camera, controls, raf, playTimer, fitted = false;
 let glyphs = null, tris = null, cpoints = null, clines = null, cur = null;
+let showToken = 0;
 
 const num = (n) => Number((/(\d+)/.exec(n) || [0, 0])[1]);
 const fileUrl = (n) => `/api/runs/${encodeURIComponent(state.runId)}/files/frames/${n}`;
 
+function disposeAll() {
+  disposeObj(glyphs);
+  disposeObj(tris);
+  disposeObj(cpoints);
+  disposeObj(clines);
+  glyphs = tris = cpoints = clines = null;
+}
+
+function clearView() {
+  disposeAll();
+  cur = null;
+  contactLog.value = null;
+  selected.value = null;
+  info.value = '';
+  fitted = false;
+}
+
 async function load() {
-  state.runId = input.value.trim();
+  const requested = input.value.trim();
+  state.runId = requested;
   cache.clear();
   frames.value = [];
   run.value = null;
-  if (!state.runId) return;
+  playing.value = false;
+  clearInterval(playTimer);
+  clearView();
+  const token = ++showToken;
+  if (!requested) return;
   try {
-    run.value = await getJson(`/api/runs/${encodeURIComponent(state.runId)}`);
+    const infoResp = await getJson(`/api/runs/${encodeURIComponent(requested)}`);
+    if (token !== showToken || state.runId !== requested) return;
+    run.value = infoResp;
     frames.value = [...(run.value.files?.frames || [])].sort((a, b) => num(a) - num(b));
     idx.value = 0;
-    fitted = false;
     await show();
   } catch (e) {
-    toastError(e);
+    if (token === showToken) toastError(e);
   }
 }
 
@@ -51,19 +75,28 @@ async function getFrame(name) {
 }
 
 async function show() {
+  const token = ++showToken;
   const name = frames.value[idx.value];
-  if (!name) return;
+  if (!name) {
+    clearView();
+    return;
+  }
   try {
-    cur = await getFrame(name);
+    const frame = await getFrame(name);
+    if (token !== showToken) return;
+    cur = frame;
     build();
-    await loadContacts(num(name));
+    await loadContacts(num(name), token);
   } catch (e) {
-    playing.value = false;
-    toastError(e);
+    if (token === showToken) {
+      clearView();
+      playing.value = false;
+      toastError(e);
+    }
   }
 }
 
-async function loadContacts(step) {
+async function loadContacts(step, token) {
   contactLog.value = null;
   selected.value = null;
   const logs = run.value?.files?.contactLogs || [];
@@ -72,11 +105,14 @@ async function loadContacts(step) {
   const exact = logs.find((l) => num(l) === step);
   if (exact) {
     try {
-      contactLog.value = await api(fileUrl(exact));
+      const log = await api(fileUrl(exact));
+      if (token !== undefined && token !== showToken) return;
+      contactLog.value = log;
     } catch (e) {
-      toastError(e);
+      if (token === undefined || token === showToken) toastError(e);
     }
   }
+  if (token !== undefined && token !== showToken) return;
   drawContacts();
 }
 
@@ -105,7 +141,12 @@ function build() {
   for (let i = 0; i < f.nPoints; i++) if (!used[i] && (!radius || radius[i] > 0)) pts.push(i);
   const scalar = (i) => (colorBy.value === 'radius' ? (radius ? radius[i] : 0) : vel ? Math.hypot(vel[3 * i], vel[3 * i + 1], vel[3 * i + 2]) : 0);
   const vals = pts.map(scalar);
-  const lo = Math.min(...vals), hi = Math.max(...vals);
+  let lo = vals.length ? vals[0] : 0;
+  let hi = vals.length ? vals[0] : 0;
+  for (let k = 1; k < vals.length; k++) {
+    if (vals[k] < lo) lo = vals[k];
+    if (vals[k] > hi) hi = vals[k];
+  }
   const span = hi - lo || 1;
   info.value = `${pts.length} particles, ${f.triangles.length / 3} triangles; ${colorBy.value} ${fmtNum(lo)}…${fmtNum(hi)}`;
   if (pts.length) {
@@ -203,7 +244,7 @@ function togglePlay() {
   }
 }
 
-watch(idx, show);
+watch(idx, () => show());
 watch([colorBy, sizeScale], build);
 watch(showContacts, drawContacts);
 
@@ -229,8 +270,11 @@ onUnmounted(() => {
   clearInterval(playTimer);
   cancelAnimationFrame(raf);
   window.removeEventListener('resize', resize);
+  if (renderer?.domElement) renderer.domElement.removeEventListener('click', onClick);
+  clearView();
   controls.dispose();
   renderer.dispose();
+  renderer.forceContextLoss?.();
 });
 </script>
 

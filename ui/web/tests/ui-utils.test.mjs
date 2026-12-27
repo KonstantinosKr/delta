@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DOMParser } from '@xmldom/xmldom';
 import {
-  SOLVER_MODES, COLLISION_MODELS, DT_SOURCES, cleanScenarioPayload,
+  SOLVER_MODES, COLLISION_MODELS, DT_SOURCES, FRICTION_LAWS, cleanScenarioPayload,
   hasDuplicateBodyIds, nextBodyId, calibrationMetaMap, applyCalibrationMeta,
   progressPercent, displayContacts,
 } from '../src/ui-utils.js';
@@ -14,6 +14,7 @@ test('solver enum lists match the CLI/API contract', () => {
   assert.deepEqual(SOLVER_MODES, ['nogrid', 'regular', 'adaptive', 'reluctant']);
   assert.deepEqual(COLLISION_MODELS, ['sphere', 'convex', 'bruteforce', 'penalty', 'penalty-boundary-aware', 'hybrid', 'hybrid2d']);
   assert.deepEqual(DT_SOURCES, ['fixed', 'grid']);
+  assert.deepEqual(FRICTION_LAWS, ['persistent', 'legacy']);
 });
 
 test('cleanScenarioPayload omits empty material but keeps valid references', () => {
@@ -31,7 +32,7 @@ test('cleanScenarioPayload omits empty material but keeps valid references', () 
   assert.equal('material' in sc.bodies[0], true); // does not mutate source
 });
 
-test('duplicate body ids include lattice-derived ranges and nextBodyId skips them', () => {
+test('duplicate body ids include lattice ranges and C++ sequential auto IDs', () => {
   assert.equal(hasDuplicateBodyIds({ bodies: [
     { type: 'lattice', idStart: 0, count: [2, 1, 1] }, { type: 'sphere', id: 0 },
   ] }), true);
@@ -41,6 +42,22 @@ test('duplicate body ids include lattice-derived ranges and nextBodyId skips the
   assert.equal(hasDuplicateBodyIds({ bodies: [
     { type: 'lattice', idStart: 10, count: [2, 2, 2] }, { type: 'lattice', idStart: 17, count: [1, 1, 1] },
   ] }), true);
+  // Omitted id takes the running nextId: [4, auto->5] is valid and next is 6.
+  assert.equal(hasDuplicateBodyIds({ bodies: [
+    { type: 'sphere', id: 4 }, { type: 'sphere' },
+  ] }), false);
+  assert.equal(nextBodyId({ bodies: [{ type: 'sphere', id: 4 }, { type: 'sphere' }] }), 6);
+  // Omitted id first (0) collides with explicit 0 later.
+  assert.equal(hasDuplicateBodyIds({ bodies: [
+    { type: 'sphere' }, { type: 'sphere', id: 0 },
+  ] }), true);
+  // Lattice without idStart starts at running nextId (1 after explicit 0).
+  assert.equal(hasDuplicateBodyIds({ bodies: [
+    { type: 'sphere', id: 0 }, { type: 'lattice', count: [2, 1, 1] },
+  ] }), false);
+  assert.equal(nextBodyId({ bodies: [
+    { type: 'sphere', id: 0 }, { type: 'lattice', count: [2, 1, 1] },
+  ] }), 3);
   assert.equal(nextBodyId({ bodies: [
     { type: 'sphere', id: 4 }, { type: 'lattice', idStart: 10, count: [2, 2, 2] },
   ] }), 18);
@@ -105,6 +122,18 @@ test('parseVtu handles named Points, triangles and point/cell data', () => {
   assert.throws(() => parseVtu(text.replace('format="ascii"', 'format="binary"')), /ASCII required/);
 });
 
+test('parseVtu rejects malformed cells and out-of-range indices', () => {
+  const base = `<VTKFile type="UnstructuredGrid"><UnstructuredGrid><Piece NumberOfPoints="3" NumberOfCells="1">
+<Points><DataArray type="Float64" Name="Points" NumberOfComponents="3" format="ascii">0 0 0 1 0 0 0 1 0</DataArray></Points>
+<Cells><DataArray type="Int64" Name="connectivity" format="ascii">0 1 9</DataArray>
+<DataArray type="Int64" Name="offsets" format="ascii">3</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">5</DataArray></Cells>
+<PointData></PointData><CellData></CellData></Piece></UnstructuredGrid></VTKFile>`;
+  assert.throws(() => parseVtu(base), /out of range/);
+  assert.throws(() => parseVtu(base.replace('NumberOfPoints="3"', 'NumberOfPoints="2"')), /Points array length/);
+  assert.throws(() => parseVtu(base.replace('>3<', '>99<')), /invalid offset/);
+});
+
 test('parsePvd returns timesteps and file links', () => {
   const pvd = `<VTKFile type="Collection"><Collection>
 <DataSet timestep="0" file="geometry_0.vtu"/><DataSet timestep="0.001" file="geometry_10.vtu"/>
@@ -113,4 +142,5 @@ test('parsePvd returns timesteps and file links', () => {
     { timestep: 0, file: 'geometry_0.vtu' },
     { timestep: 0.001, file: 'geometry_10.vtu' },
   ]);
+  assert.throws(() => parsePvd('<VTKFile><Collection>'), /Invalid PVD XML/);
 });

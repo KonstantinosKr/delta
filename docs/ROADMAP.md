@@ -9,16 +9,16 @@ Completed rows are removed; see `docs/ARCHITECTURE.md` for the detailed open lis
 
 | # | Goal | Why it blocks use today |
 |---|---|---|
-| 1 | **`delta` runs a scenario from the CLI** | `--help`, `--scenario auto|diagonal`, `--collision-model`, `--mode`, `--dt-source` exist. Still missing `--steps`, `--dt`, `--out`, `--save-every`; `steps` is a literal 10. |
-| 3 | **One-command demo** | Build → run → view is split across README and `tools/report/`; the stale `state.pvsm` session was removed and a regenerated CLI-driven ParaView session + `make demo` equivalent is still missing. |
-| 4 | **Regenerate benchmark/CI table** | Current campaign tables live in `docs/SOLVER-FINDINGS.md`; `tools/bench/run_all.sh` runs tests + benchmarks, but no CI gates speed/physics yet. |
+| 1 | **`delta` runs a scenario from the CLI** | Delivered: `--input/--steps/--dt/--seed/--out/--save-every/--summary/--contact-log-every` and the UI workbench scenario workflow. |
+| 3 | **One-command demo** | Delivered: `tools/demo.sh` starts the browser UI workbench, template scenarios and built VTU/PVD viewer. |
+| 4 | **Regenerate benchmark/CI table** | Current campaign tables live in `docs/SOLVER-FINDINGS.md`; `tools/bench/run_all.sh` runs tests + benchmarks; CI gates speed/physics remain open. |
 
 ## P1 — short term (usable by others)
 
 | # | Goal | Notes |
 |---|---|---|
-| 6 | 2D and 3D take the same input format | `dem2d` is a flag set, `dem3d` reads `.mbfcp`; no shared scenario format. |
-| 8 | VTU output on the default path | `dem3d` still defaults to no frames; writer is not a CLI stride flag. |
+| 6 | 2D and 3D take the same input format | JSON scenario format + CLI flags shipped for 3D/UI; `dem2d` still uses its flag set. |
+| 8 | VTU output on the default path | Delivered: `--out DIR --save-every N` writes VTU/PVD + summary/contact logs; dem2d defaults remain. |
 | 10 | `--dt-source grid` becomes the default where safe | Controller is wired for adaptive/reluctant and rejected for nogrid/regular; still opt-in. |
 
 ## P2 — long term (thesis / performance)
@@ -36,6 +36,7 @@ calibration parity, dynamic-dt subcycling, threading/NUMA) are tracked in
 ## Explicitly not planned
 
 - More geometry formats. STL covers the shipped input; assimp handles the rest when present.
-- A GUI. VTU/PVD output + ParaView can be the visualisation layer once a
-  regenerated session/CLI frame flag exists.
+- A desktop CAD/CFD GUI suite. The browser UI workbench (`tools/demo.sh`, Vue 3
+  + Bootstrap 5 + Three.js, VTU/PVD + ParaView export) is the visualisation and
+  workflow layer; full CAD responsivity/CFD coupling is not planned here.
 - Reimplementing every thesis chapter; `docs/THESIS-MAPPING.md` is the source of truth.

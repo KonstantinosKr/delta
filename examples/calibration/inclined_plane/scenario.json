@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "cal_inclined_plane",
-  "description": "Final speed calibration (vary friction).",
+  "description": "Sphere sliding on a flat floor under gravity (proxy incline/friction calibration).",
   "units": "SI",
   "domain": {
     "lo": [
@@ -29,7 +29,7 @@
     "collisionModel": "sphere",
     "dtSource": "fixed",
     "dt": 0.0001,
-    "steps": 120,
+    "steps": 800,
     "seed": 42
   },
   "contact": {
@@ -100,7 +100,7 @@
   ],
   "output": {
     "dir": "output/ui_run",
-    "saveEvery": 4,
+    "saveEvery": 40,
     "contactLogEvery": 0,
     "summary": true
   },

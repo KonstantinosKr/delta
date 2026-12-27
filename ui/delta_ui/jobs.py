@@ -65,6 +65,7 @@ class JobManager:
         self._procs: Dict[str, subprocess.Popen] = {}
         self.cancel_grace = float(os.environ.get("DELTA_UI_CANCEL_GRACE", "3.0"))
         self._load_existing()
+        self._shutdown = False
         self._worker = threading.Thread(target=self._worker_loop, name="delta-ui-runner", daemon=True)
         self._worker.start()
 
@@ -81,8 +82,14 @@ class JobManager:
         return self.workspace / raw
 
     def _load_existing(self) -> None:
-        for run_file in sorted(self.runs_root.glob("*/run.json")):
+        for entry in sorted(self.runs_root.iterdir(), key=lambda p: p.name):
             try:
+                if not entry.is_dir():
+                    continue
+                rdir = safe_join(self.runs_root, entry.name)
+                run_file = safe_join(rdir, "run.json")
+                if not run_file.is_file():
+                    continue
                 meta = json.loads(run_file.read_text(encoding="utf-8"))
                 if isinstance(meta, dict) and meta.get("runId"):
                     if meta.get("status") in ("queued", "running"):
@@ -99,7 +106,8 @@ class JobManager:
 
     def _write_meta(self, run_id: str) -> None:
         meta = self._meta[run_id]
-        atomic_write_text(self.run_dir(run_id) / "run.json", json.dumps(meta, indent=2) + "\n")
+        path = safe_join(self.run_dir(run_id), "run.json")
+        atomic_write_text(path, json.dumps(meta, indent=2) + "\n")
 
     def _update(self, run_id: str, **fields: Any) -> None:
         with self._lock:
@@ -110,14 +118,14 @@ class JobManager:
     # ---- public API -------------------------------------------------------
     def create_run(self, scenario: Dict[str, Any], scenario_name: Optional[str] = None,
                    overrides: Optional[Dict[str, Any]] = None,
-                   extra_asset_root: Optional[Path] = None) -> str:
+                   extra_asset_root: Optional[Path] = None,
+                   prefer_extra_assets: bool = False) -> str:
         scenario = copy.deepcopy(scenario)
-        if extra_asset_root is not None:
-            scenario = self._rebase_assets(scenario, Path(extra_asset_root))
         scenario = apply_overrides(scenario, overrides)
         scenario = resolve_scenario_assets(
             self.workspace, scenario,
-            [Path(extra_asset_root)] if extra_asset_root is not None else None)
+            [Path(extra_asset_root)] if extra_asset_root is not None else None,
+            prefer_extra=prefer_extra_assets)
         validate_scenario(scenario)
 
         with self._lock:
@@ -146,22 +154,6 @@ class JobManager:
             self._cond.notify_all()
         return run_id
 
-    def _rebase_assets(self, scenario: Dict[str, Any], root: Path) -> Dict[str, Any]:
-        """Allow validation/calibration cases to reference assets next to case.json."""
-        ws = self.workspace.resolve()
-        root = root.resolve()
-        out = copy.deepcopy(scenario)
-        for body in out.get("bodies", []):
-            if isinstance(body, dict) and body.get("type") == "mesh" and isinstance(body.get("file"), str):
-                f = Path(body["file"])
-                if not f.is_absolute() and (root / f).exists():
-                    try:
-                        rel = (root / f).resolve().relative_to(ws)
-                        body["file"] = rel.as_posix()
-                    except ValueError:
-                        pass
-        return out
-
     def wait_for_run(self, run_id: str, timeout: float = 300.0) -> Dict[str, Any]:
         deadline = time.time() + timeout
         with self._cond:
@@ -173,8 +165,43 @@ class JobManager:
                     return self.get_run_info(run_id)
                 remaining = deadline - time.time()
                 if remaining <= 0:
+                    # Cancel/reap the timed-out run so the single worker queue
+                    # is not blocked behind a hung sample.
+                    self.cancel_run(run_id)
+                    reap_deadline = time.time() + max(0.0, self.cancel_grace) + 2.0
+                    while time.time() < reap_deadline:
+                        meta = self._meta.get(run_id) or {}
+                        if meta.get("status") in ("succeeded", "failed", "cancelled"):
+                            break
+                        self._cond.wait(timeout=0.1)
                     raise TimeoutError(f"run {run_id} did not finish within {timeout}s")
                 self._cond.wait(timeout=min(remaining, 0.25))
+
+    def shutdown(self) -> None:
+        """Terminate active/queued runs and stop the background worker."""
+        with self._lock:
+            self._shutdown = True
+            for rid, meta in self._meta.items():
+                if meta.get("status") in ("queued", "running"):
+                    self._cancel.add(rid)
+                    if meta["status"] == "queued":
+                        meta["status"] = "cancelled"
+                        meta["finishedAt"] = _now()
+                        meta["error"] = "server shutdown"
+                        self._write_meta(rid)
+            procs = list(self._procs.items())
+            self._cond.notify_all()
+        for _rid, proc in procs:
+            self._signal_process(proc, signal.SIGTERM)
+        deadline = time.time() + max(0.0, self.cancel_grace)
+        while time.time() < deadline and any(p.poll() is None for _, p in procs):
+            time.sleep(0.05)
+        for _rid, proc in procs:
+            if proc.poll() is None:
+                self._signal_process(proc, signal.SIGKILL)
+        self._queue.put(None)
+        if self._worker.is_alive():
+            self._worker.join(timeout=2.0)
 
     def cancel_run(self, run_id: str) -> Dict[str, Any]:
         with self._lock:
@@ -261,10 +288,10 @@ class JobManager:
         return out
 
     def _read_summary(self, run_id: str) -> Optional[Dict[str, Any]]:
-        path = self.run_dir(run_id) / "summary.json"
-        if not path.is_file():
-            return None
         try:
+            path = safe_join(self.run_dir(run_id), "summary.json")
+            if not path.is_file():
+                return None
             return json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return None
@@ -276,28 +303,38 @@ class JobManager:
         with self._lock:
             meta = self._meta.get(run_id)
         if meta is None:
-            run_file = rdir / "run.json"
-            if not run_file.is_file():
+            try:
+                run_file = safe_join(rdir, "run.json")
+                if not run_file.is_file():
+                    raise KeyError(run_id)
+                meta = json.loads(run_file.read_text(encoding="utf-8"))
+            except SecurityError:
                 raise KeyError(run_id)
-            meta = json.loads(run_file.read_text(encoding="utf-8"))
             with self._lock:
                 self._meta[run_id] = meta
         log_tail: List[str] = []
-        log_file = rdir / "run.log"
-        if log_file.is_file():
-            try:
-                lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-                log_tail = lines[-80:]
-            except Exception:
-                pass
-        frames_dir = rdir / "frames"
+        try:
+            log_file = safe_join(rdir, "run.log")
+            if log_file.is_file():
+                try:
+                    lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                    log_tail = lines[-80:]
+                except Exception:
+                    pass
+        except SecurityError:
+            pass
         frames = []
-        if frames_dir.is_dir():
-            frames = [p.name for p in sorted(frames_dir.glob("geometry_*.vtu"), key=_sort_key)]
         contact_logs = []
-        if frames_dir.is_dir():
-            contact_logs = [p.name for p in sorted(frames_dir.glob("contacts_*.json"), key=_sort_key)]
-        pvd = "geometry.pvd" if (frames_dir / "geometry.pvd").is_file() else None
+        pvd = None
+        try:
+            frames_dir = safe_join(rdir, "frames")
+            if frames_dir.is_dir():
+                frames = [p.name for p in sorted(frames_dir.glob("geometry_*.vtu"), key=_sort_key)]
+                contact_logs = [p.name for p in sorted(frames_dir.glob("contacts_*.json"), key=_sort_key)]
+                pvd_file = safe_join(frames_dir, "geometry.pvd")
+                pvd = "geometry.pvd" if pvd_file.is_file() else None
+        except SecurityError:
+            pass
         summary = self._read_summary(run_id)
         progress = 0.0
         status = meta.get("status", "queued")
@@ -307,13 +344,16 @@ class JobManager:
             progress = 100.0 if summary else 0.0
         elif status == "running":
             steps = 0
-            sp = rdir / "scenario.json"
-            if sp.is_file():
-                try:
-                    steps = int((json.loads(sp.read_text(encoding="utf-8"))
-                                 .get("solver", {}).get("steps", 0)))
-                except Exception:
-                    steps = 0
+            try:
+                sp = safe_join(rdir, "scenario.json")
+                if sp.is_file():
+                    try:
+                        steps = int((json.loads(sp.read_text(encoding="utf-8"))
+                                     .get("solver", {}).get("steps", 0)))
+                    except Exception:
+                        steps = 0
+            except SecurityError:
+                steps = 0
             last = -1
             for line in reversed(log_tail):
                 m = re.search(r"\bstep\s+(\d+)\b|\bi:(\d+)\b", line)
@@ -350,7 +390,7 @@ class JobManager:
     # ---- worker -----------------------------------------------------------
     def _command_for(self, run_id: str) -> List[str]:
         rdir = self.run_dir(run_id)
-        scenario = json.loads((rdir / "scenario.json").read_text(encoding="utf-8"))
+        scenario = json.loads(safe_join(rdir, "scenario.json").read_text(encoding="utf-8"))
         solver = scenario.get("solver", {})
         output = scenario.get("output", {})
         cmd = [
@@ -372,6 +412,9 @@ class JobManager:
     def _worker_loop(self) -> None:
         while True:
             run_id = self._queue.get()
+            if run_id is None:
+                self._queue.task_done()
+                return
             try:
                 self._execute(run_id)
             except Exception as exc:  # keep worker alive
@@ -397,15 +440,15 @@ class JobManager:
         from . import report as report_mod
         info = self.get_run_info(run_id)
         scenario: Dict[str, Any] = {}
-        sp = self.run_dir(run_id) / "scenario.json"
+        sp = safe_join(self.run_dir(run_id), "scenario.json")
         if sp.is_file():
             scenario = json.loads(sp.read_text(encoding="utf-8"))
         html = report_mod.generate_report(info, scenario, run_id)
-        atomic_write_text(self.run_dir(run_id) / "report.html", html)
+        atomic_write_text(safe_join(self.run_dir(run_id), "report.html"), html)
 
     def ensure_report(self, run_id: str) -> None:
         rdir = self.run_dir(run_id)
-        if not (rdir / "report.html").is_file():
+        if not safe_join(rdir, "report.html").is_file():
             self._write_report(run_id)
 
     def _execute(self, run_id: str) -> None:
@@ -422,7 +465,7 @@ class JobManager:
             self._write_meta(run_id)
             self._cond.notify_all()
 
-        log_path = rdir / "run.log"
+        log_path = safe_join(rdir, "run.log")
         exit_code: Optional[int] = None
         error = ""
         try:

@@ -96,6 +96,10 @@ class UIServerTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.shutdown()
         cls.server.server_close()
+        try:
+            cls.app.jobs.shutdown()
+        except Exception:
+            pass
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def request(self, method, path, body=None, raw=None, headers=None):
@@ -188,6 +192,31 @@ class UIServerTests(unittest.TestCase):
         invalid_cases.append(c)  # body still references material "wood"
         c = copy.deepcopy(scenario)
         del c["version"]
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["solver"]["backend"] = "amrex"
+        c["bodies"] = [
+            {"type": "lattice", "idStart": 0, "count": [2, 1, 1],
+             "origin": [0.2, 0.2, 0.2], "spacing": [0.1, 0.1, 0.1],
+             "radius": 0.02},
+            {"type": "sphere", "id": 1, "radius": 0.02, "center": [0.5, 0.5, 0.5]},
+        ]
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["solver"]["backend"] = "amrex"
+        c["bodies"] = [
+            {"type": "sphere", "radius": 0.02, "center": [0.4, 0.5, 0.5]},
+            {"type": "sphere", "id": 0, "radius": 0.02, "center": [0.6, 0.5, 0.5]},
+        ]
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["bodies"][0]["radius"] = 10 ** 400
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["gravity"] = None
+        invalid_cases.append(c)
+        c = copy.deepcopy(scenario)
+        c["solver"]["steps"] = 2 ** 31
         invalid_cases.append(c)
         c = copy.deepcopy(scenario)
         c["materials"][0]["young"] = 1e9
@@ -439,6 +468,9 @@ class UIServerTests(unittest.TestCase):
             self.assertAlmostEqual(calibration.extract_metric("restitution", {}, tmp, body_id=0), 0.5, places=6)
             self.assertAlmostEqual(calibration.extract_metric("meanX", {}, tmp, body_id=0), 4.0)
             self.assertAlmostEqual(calibration.extract_metric("finalSpeed", {}, tmp, body_id=0), 1.0)
+            self.assertAlmostEqual(calibration.extract_metric("maxY", {}, tmp, body_id=0), 5.0)
+            self.assertAlmostEqual(
+                calibration.extract_metric("summary.maxForce", {"maxForce": 123.5}, tmp, body_id=0), 123.5)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -495,24 +527,34 @@ class UIServerTests(unittest.TestCase):
             threading.Thread(target=srv2.serve_forever, daemon=True).start()
             code, _, data = http_request(port2, "GET", "/api/templates")
             self.assertEqual(code, 200)
-            names = {t["name"] for t in json.loads(data)["templates"]}
-            self.assertIn("hopper", names)
-            code, _, data = http_request(port2, "POST", "/api/runs", {"template": "hopper"})
-            self.assertEqual(code, 202)
-            run_id = json.loads(data)["runId"]
-            deadline = time.time() + 10
-            info = None
-            while time.time() < deadline:
-                code, _, info_raw = http_request(port2, "GET", f"/api/runs/{run_id}")
-                info = json.loads(info_raw)
-                if info["status"] in ("succeeded", "failed", "cancelled"):
-                    break
-                time.sleep(0.05)
-            self.assertEqual(info["status"], "succeeded", info)
-            run_scenario = json.loads((app2.jobs.run_dir(run_id) / "scenario.json").read_text())
-            mesh_paths = [b["file"] for b in run_scenario["bodies"] if b.get("type") == "mesh"]
-            self.assertTrue(mesh_paths)
-            self.assertTrue(all(str((ext / "examples").resolve()) in p for p in mesh_paths))
+            templates = json.loads(data)["templates"]
+            by_name = {t["name"]: t for t in templates}
+            self.assertIn("hopper", by_name)
+            hopper_scenario = by_name["hopper"]["scenario"]
+            # A conflicting workspace asset must not shadow the template asset.
+            (ws2 / "assets").mkdir(parents=True, exist_ok=True)
+            (ws2 / "assets" / "floor.stl").write_text("workspace conflict", encoding="utf-8")
+            ext_root = (ext / "examples").resolve()
+            for body_payload in ({"template": "hopper"},
+                                 {"scenario": hopper_scenario}):
+                code, _, data = http_request(port2, "POST", "/api/runs", body_payload)
+                self.assertEqual(code, 202)
+                run_id = json.loads(data)["runId"]
+                deadline = time.time() + 10
+                info = None
+                while time.time() < deadline:
+                    code, _, info_raw = http_request(port2, "GET", f"/api/runs/{run_id}")
+                    info = json.loads(info_raw)
+                    if info["status"] in ("succeeded", "failed", "cancelled"):
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(info["status"], "succeeded", info)
+                run_scenario = json.loads((app2.jobs.run_dir(run_id) / "scenario.json").read_text())
+                mesh_paths = [Path(b["file"]).resolve() for b in run_scenario["bodies"] if b.get("type") == "mesh"]
+                self.assertTrue(mesh_paths)
+                for mp in mesh_paths:
+                    self.assertTrue(mp.is_relative_to(ext_root), f"{mp} not under {ext_root}")
+                    self.assertFalse(mp.is_relative_to(ws2.resolve()), f"{mp} shadowed workspace asset")
             code, _, data = http_request(port2, "POST", "/api/calibration/fit",
                                          {"template": "calibration/restitution_drop", "samples": 2})
             self.assertEqual(code, 200)
@@ -523,6 +565,79 @@ class UIServerTests(unittest.TestCase):
                 srv2.server_close()
             shutil.rmtree(ext, ignore_errors=True)
             shutil.rmtree(ws2, ignore_errors=True)
+
+    def test_internal_symlink_reads_rejected(self):
+        scenario = json.loads((self.workspace / "examples" / "spheres" / "scenario.json").read_text())
+        scenario["solver"]["steps"] = 1
+        scenario["output"] = {"saveEvery": 1, "contactLogEvery": 1, "summary": True}
+        code, started = self.jsonreq("POST", "/api/runs", {"scenario": scenario})
+        self.assertEqual(code, 202)
+        run_id = started["runId"]
+        self.wait_run(run_id)
+        rdir = self.app.jobs.run_dir(run_id)
+        secret = self.tmp / "secret.json"
+        secret.write_text(json.dumps({"secret": "LEAK"}), encoding="utf-8")
+        (rdir / "summary.json").unlink(missing_ok=True)
+        (rdir / "summary.json").symlink_to(secret)
+        (rdir / "run.log").unlink(missing_ok=True)
+        (rdir / "run.log").symlink_to(secret)
+        code, info = self.jsonreq("GET", f"/api/runs/{run_id}")
+        self.assertEqual(code, 200)
+        self.assertNotIn("secret", json.dumps(info))
+        self.assertIsNone(info["summary"])
+        self.assertEqual(info["logTail"], [])
+        outside_frames = self.tmp / "outside_frames"
+        outside_frames.mkdir(exist_ok=True)
+        (outside_frames / "geometry_0.vtu").write_text("SECRET", encoding="utf-8")
+        frames_dir = rdir / "frames"
+        shutil.rmtree(frames_dir, ignore_errors=True)
+        frames_dir.symlink_to(outside_frames, target_is_directory=True)
+        code, info = self.jsonreq("GET", f"/api/runs/{run_id}")
+        self.assertEqual(code, 200)
+        self.assertEqual(info["files"]["frames"], [])
+        code, err = self.jsonreq("GET", f"/api/runs/{run_id}/files/frames/geometry_0.vtu")
+        self.assertIn(code, (400, 404))
+
+    def test_calibration_input_validation(self):
+        for body in (
+            {"template": "calibration/restitution_drop", "bodyId": {}},
+            {"template": "calibration/restitution_drop", "samples": "many"},
+            {"template": "calibration/restitution_drop", "bounds": [float("inf"), 1.0]},
+            {"template": "calibration/restitution_drop", "bounds": [1.0, 0.5]},
+            {"template": "calibration/restitution_drop", "vary": "not_a_param"},
+        ):
+            code, err = self.jsonreq("POST", "/api/calibration/fit", body)
+            self.assertEqual(code, 400, f"{body}: {err}")
+
+    def test_timeout_cancels_and_shutdown(self):
+        from delta_ui.jobs import JobManager
+        tmp = Path(tempfile.mkdtemp(prefix="ui_jobs_"))
+        try:
+            jobs = JobManager(tmp, str(FAKE_BINARY), runs_root=tmp / "runs")
+            scenario = json.loads((ROOT / "examples" / "spheres" / "scenario.json").read_text())
+            scenario["ui"] = {"fakeSleep": 10}
+            scenario["solver"]["steps"] = 2
+            rid = jobs.create_run(scenario, scenario_name="sleep_timeout")
+            with self.assertRaises(TimeoutError):
+                jobs.wait_for_run(rid, timeout=0.2)
+            info = jobs.get_run_info(rid)
+            self.assertEqual(info["status"], "cancelled")
+            # Queue is unblocked: a second normal run succeeds after timeout.
+            rid2 = jobs.create_run(json.loads((ROOT / "examples" / "spheres" / "scenario.json").read_text()))
+            info2 = jobs.wait_for_run(rid2, timeout=10)
+            self.assertEqual(info2["status"], "succeeded")
+            # Shutdown terminates active children and stops the worker.
+            rid3 = jobs.create_run(scenario, scenario_name="sleep_shutdown")
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                if jobs.get_run_info(rid3)["status"] == "running":
+                    break
+                time.sleep(0.05)
+            jobs.shutdown()
+            self.assertEqual(jobs.get_run_info(rid3)["status"], "cancelled")
+            self.assertFalse(jobs._worker.is_alive())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
     def test_validation_run(self):
         code, result = self.jsonreq("POST", "/api/validation/run", {})

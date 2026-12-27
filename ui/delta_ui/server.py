@@ -64,28 +64,32 @@ class UIApp:
     def templates(self) -> Dict[str, Any]:
         return {"templates": load_templates(self.workspace, self.examples_dir)}
 
-    def scenario_for_request(self, body: Dict[str, Any]) -> tuple[Dict[str, Any], str, Optional[Path]]:
+    def scenario_for_request(self, body: Dict[str, Any]) -> tuple[Dict[str, Any], str, Optional[Path], bool]:
         if "scenario" in body:
             scenario = body["scenario"]
             validate_scenario(scenario)
             name = body.get("scenarioName") or scenario.get("name") or "scenario"
-            return scenario, str(name), None
+            # Trusted examples root lets edited template scenarios keep absolute
+            # asset paths (e.g. installed examples); workspace stays first for
+            # ordinary relative user assets.
+            return scenario, str(name), self.examples_dir, False
         if "template" in body:
             t = template_by_name(self.workspace, str(body["template"]), self.examples_dir)
             tp = Path(t["path"])
             if not tp.is_absolute():
                 tp = self.workspace / tp
-            return t["scenario"], t["name"], tp.parent
+            return t["scenario"], t["name"], tp.parent, True
         if "scenarioName" in body:
             saved = get_saved_scenario(self.workspace, str(body["scenarioName"]))
-            return saved["scenario"], saved["name"], None
+            return saved["scenario"], saved["name"], self.examples_dir, False
         raise ApiError(400, "POST /api/runs needs one of scenario, template or scenarioName")
 
     def start_run(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        scenario, name, template_root = self.scenario_for_request(body)
+        scenario, name, extra_root, prefer_extra = self.scenario_for_request(body)
         run_id = self.jobs.create_run(scenario, scenario_name=name,
                                       overrides=body.get("overrides"),
-                                      extra_asset_root=template_root)
+                                      extra_asset_root=extra_root,
+                                      prefer_extra_assets=prefer_extra)
         return {"runId": run_id, "status": "queued"}
 
     def validation_root(self) -> Path:
@@ -183,7 +187,7 @@ class UIRequestHandler(BaseHTTPRequestHandler):
             self._error(400, str(exc))
         except KeyError as exc:
             self._error(404, f"not found: {exc.args[0] if exc.args else exc}")
-        except ValueError as exc:
+        except (ValueError, TypeError, OverflowError) as exc:
             self._error(400, str(exc))
         except BrokenPipeError:
             pass
@@ -227,11 +231,11 @@ class UIRequestHandler(BaseHTTPRequestHandler):
             info = app.jobs.get_run_info(run_id)
             rdir = app.jobs.run_dir(run_id)
             scenario: Dict[str, Any] = {}
-            sp = rdir / "scenario.json"
+            sp = safe_join(rdir, "scenario.json")
             if sp.is_file():
                 scenario = json.loads(sp.read_text(encoding="utf-8"))
             html = report.generate_report(info, scenario, run_id)
-            atomic_write_text(rdir / "report.html", html)
+            atomic_write_text(safe_join(rdir, "report.html"), html)
             self._send_bytes(200, html.encode("utf-8"), "text/html; charset=utf-8")
             return
         m = re.fullmatch(r"/api/runs/([^/]+)/files/(.+)", path)
@@ -262,10 +266,10 @@ class UIRequestHandler(BaseHTTPRequestHandler):
         except SecurityError:
             raise ApiError(404, "not found")
         if target.is_dir():
-            target = target / "index.html"
+            target = safe_join(target, "index.html")
         if not target.is_file():
             if "." not in Path(rel).name:
-                target = app.dist_dir / "index.html"
+                target = safe_join(app.dist_dir, "index.html")
             else:
                 raise ApiError(404, "not found")
         self._serve_file(target)

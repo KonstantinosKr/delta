@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -736,6 +737,21 @@ static int runDelta(int argc, const char** argv)
 		if (mass < minMass) { minMass = mass; }
 	}
 	if (minMass == 1E99) minMass = 0.0;
+
+	if (backendName == "amrex")
+	{
+		std::set<int> seenIds;
+		for (std::size_t i = 0; i < particles.size(); ++i)
+		{
+			const int id = particles[i].getGlobalParticleId();
+			if (!seenIds.insert(id).second)
+			{
+				std::cerr << "error: duplicate global body id " << id
+						  << ": AMReX backend requires unique global ids" << std::endl;
+				return 1;
+			}
+		}
+	}
 
 	std::cout << "loaded particles=" << particles.size()
 			  << " spheres=" << (particles.size() - static_cast<std::size_t>(obstacles))

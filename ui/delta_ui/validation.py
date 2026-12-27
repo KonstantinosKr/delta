@@ -108,10 +108,12 @@ def run_validation(jobs: Any, cases_root: Path, names: Optional[List[str]] = Non
             continue
         if not cp.is_file() or not ep.is_file():
             continue
+        run_id = None
         try:
             scenario, expected = load_case(case_dir)
             run_id = jobs.create_run(scenario, scenario_name=f"validation:{name}",
-                                     extra_asset_root=case_dir)
+                                     extra_asset_root=case_dir,
+                                     prefer_extra_assets=True)
             jobs.wait_for_run(run_id, timeout=timeout)
             info = jobs.get_run_info(run_id)
             checks = evaluate_expected(expected, info.get("summary") or {},
@@ -120,9 +122,16 @@ def run_validation(jobs: Any, cases_root: Path, names: Optional[List[str]] = Non
             results.append({"name": name, "passed": bool(passed), "checks": checks,
                             "runId": run_id})
         except Exception as exc:
+            if run_id is not None:
+                try:
+                    jobs.cancel_run(run_id)
+                except Exception:
+                    pass
             results.append({"name": name, "passed": False,
                             "checks": [{"path": "run", "op": "eq", "expected": "ok",
                                         "actual": "error", "passed": False,
                                         "message": str(exc)}],
-                            "runId": None})
+                            "runId": run_id})
+            if isinstance(exc, TimeoutError):
+                break
     return results

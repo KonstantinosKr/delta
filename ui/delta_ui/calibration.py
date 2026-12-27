@@ -143,18 +143,44 @@ def fit(jobs: Any, workspace: Path, template: str, metric: Optional[str] = None,
     meta_path = safe_join(cdir, "calibration.json")
     if meta_path.is_file():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    metric = metric or meta.get("metric", "summary.maxForce")
-    vary = vary or meta.get("vary", "dashpot")
-    bounds = bounds or meta.get("bounds", [0.05, 0.95])
-    samples = int(samples or meta.get("samples", 5))
-    body_id = int(body_id if body_id is not None else meta.get("bodyId", 0))
-    if target is None:
-        target = meta.get("target")
-    if not (isinstance(bounds, list) and len(bounds) == 2 and
-            all(isinstance(x, (int, float)) for x in bounds) and bounds[1] > bounds[0]):
-        raise ValueError("bounds must be [lo, hi] with hi > lo")
+    metric = metric if metric is not None else meta.get("metric", "summary.maxForce")
+    vary = vary if vary is not None else meta.get("vary", "dashpot")
+    bounds = bounds if bounds is not None else meta.get("bounds", [0.05, 0.95])
+    if not isinstance(metric, str) or not metric:
+        raise ValueError("metric must be a non-empty string")
+    if not isinstance(vary, str) or not vary or vary not in (
+            "spring", "dashpot", "friction", "frictionLaw", "staticFriction",
+            "dynamicFriction", "restitution", "rollingFriction", "youngModulus",
+            "characteristicSize", "tangentialStiffness", "stabilityFraction"):
+        raise ValueError("vary must name a numeric contact parameter")
+    try:
+        samples = int(samples if samples is not None else meta.get("samples", 5))
+        body_id = int(body_id if body_id is not None else meta.get("bodyId", 0))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("samples/bodyId must be integers") from exc
     if samples < 2:
         raise ValueError("samples must be >= 2")
+    if body_id < 0 or body_id > 2**31 - 1:
+        raise ValueError("bodyId must be a non-negative 32-bit integer")
+    if target is None:
+        target = meta.get("target")
+    if target is not None:
+        try:
+            target = float(target)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("target must be a finite number") from exc
+        if not math.isfinite(target):
+            raise ValueError("target must be a finite number")
+    if not (isinstance(bounds, list) and len(bounds) == 2 and
+            all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in bounds)):
+        raise ValueError("bounds must be [lo, hi] with hi > lo")
+    try:
+        lo_f, hi_f = float(bounds[0]), float(bounds[1])
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("bounds must be finite numbers") from exc
+    if not (math.isfinite(lo_f) and math.isfinite(hi_f)) or not (hi_f > lo_f):
+        raise ValueError("bounds must be [lo, hi] with finite hi > lo")
+    bounds = [lo_f, hi_f]
     if samples > 25:
         samples = 25
     if timeout is None:
@@ -163,20 +189,23 @@ def fit(jobs: Any, workspace: Path, template: str, metric: Optional[str] = None,
     values = [bounds[0] + (bounds[1] - bounds[0]) * i / (samples - 1) for i in range(samples)]
     runs = []
     best = None
+    fatal = False
     for v in values:
         item: Dict[str, Any] = {"value": v, "metric": None, "runId": None, "error": None}
+        run_id = None
         try:
             run_id = jobs.create_run(copy.deepcopy(scenario),
                                      scenario_name=f"calibration:{template}",
                                      overrides={"contact": {vary: v}},
-                                     extra_asset_root=cdir)
+                                     extra_asset_root=cdir,
+                                     prefer_extra_assets=True)
             item["runId"] = run_id
             jobs.wait_for_run(run_id, timeout=timeout)
             info = jobs.get_run_info(run_id)
             if info.get("status") != "succeeded":
                 item["error"] = info.get("error") or f"run status {info.get('status')}"
             else:
-                frames_dir = jobs.run_dir(run_id) / "frames"
+                frames_dir = safe_join(jobs.run_dir(run_id), "frames")
                 mval = extract_metric(metric, info.get("summary") or {}, frames_dir, body_id)
                 item["metric"] = mval
                 err = abs(float(mval) - float(target)) if target is not None else abs(float(mval))
@@ -186,6 +215,15 @@ def fit(jobs: Any, workspace: Path, template: str, metric: Optional[str] = None,
                             "runId": run_id, "contact": {vary: v}}
         except Exception as exc:
             item["error"] = str(exc)
+            if run_id is not None:
+                try:
+                    jobs.cancel_run(run_id)
+                except Exception:
+                    pass
+            if isinstance(exc, TimeoutError):
+                fatal = True
         runs.append(item)
+        if fatal:
+            break
     return {"runs": runs, "best": best, "metric": metric, "vary": vary,
             "target": target}
