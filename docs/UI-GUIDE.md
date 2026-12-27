@@ -28,8 +28,10 @@ PYTHONPATH=ui python3 -m delta_ui \
 ```
 
 The frontend bundle is committed in `ui/web/dist/`, so `npm` is only needed when
-changing the frontend (`cd ui/web && npm install && npm run build`). There are
-no Python third-party dependencies.
+changing the frontend (`cd ui/web && npm install && npm run build`); frontend
+unit tests run with `cd ui/web && npm test` (8 tests, also invoked from `ui_api`
+when Node + `node_modules` are present). There are no Python third-party
+dependencies.
 
 `tools/demo.sh` accepts extra server flags through the environment:
 `DELTA_BINARY=/path/to/delta DELTA_UI_PORT=8765 tools/demo.sh`.
