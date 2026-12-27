@@ -20,6 +20,7 @@
 
 #include "core/data/Meta.h"
 #include "core/data/ParticleRecord.h"
+#include "dim3/io/contact_log.h"
 #include "dim3/backends/serial/Engine.h"
 #include "dim3/world/structure/Object.h"
 #ifdef DELTA_USE_AMREX
@@ -42,6 +43,15 @@ public:
 	virtual std::vector<delta::core::data::ParticleRecord>& records() = 0;
 	virtual std::size_t contacts() = 0;
 	virtual iREAL maxForce() = 0;
+
+	/* Optional contact-log snapshot. Backends that cannot expose their active
+	 * collision list keep the default and write supported:false/empty contacts. */
+	virtual bool contactLogSupported() const { return false; }
+	virtual void writeContactLog(const std::string& path, int step, double time)
+	{
+		std::vector<delta::core::io::ContactLogEntry> empty;
+		delta::core::io::writeContactLog(path, step, time, false, empty);
+	}
 };
 
 /* The serial Engine: owns its state, no global initialisation required. */
@@ -61,6 +71,15 @@ public:
 	}
 	std::size_t contacts() { return _engine.getContactPairs().size(); }
 	iREAL maxForce() { return _engine.getMaxForceMagnitude(); }
+
+	bool contactLogSupported() const { return true; }
+	void writeContactLog(const std::string& path, int step, double time)
+	{
+		const std::vector<delta::core::io::ContactLogEntry> entries =
+			delta::core::io::collectContacts(_engine.getActiveCollisions(),
+			                                 _engine.getParticleRecords());
+		delta::core::io::writeContactLog(path, step, time, true, entries);
+	}
 
 private:
 	delta::core::Engine _engine;

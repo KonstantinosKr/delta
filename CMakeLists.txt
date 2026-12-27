@@ -91,6 +91,15 @@ target_compile_definitions(delta3d_core PUBLIC iREAL=double byteAlignment=32)
 #binaries run from any cwd instead of only from build/.
 target_compile_definitions(delta3d_core PUBLIC DELTA_INPUT_DIR="${PROJECT_SOURCE_DIR}/input/dim3")
 target_include_directories(delta3d_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
+#Optional provenance strings embedded in summary.json (fallback dev/unknown).
+set(DELTA_BUILD_VERSION "" CACHE STRING "Build version string written to summary.json")
+set(DELTA_GIT_COMMIT "" CACHE STRING "Git commit hash written to summary.json")
+if(DELTA_BUILD_VERSION)
+  target_compile_definitions(delta3d_core PUBLIC DELTA_BUILD_VERSION="${DELTA_BUILD_VERSION}")
+endif()
+if(DELTA_GIT_COMMIT)
+  target_compile_definitions(delta3d_core PUBLIC DELTA_GIT_COMMIT="${DELTA_GIT_COMMIT}")
+endif()
 if(DELTA_ENABLE_AVX2)
   set_source_files_properties("${PROJECT_SOURCE_DIR}/src/dim3/contact/detection/penalty.cpp"
     PROPERTIES COMPILE_OPTIONS "-mavx2" COMPILE_DEFINITIONS "DELTA_ENABLE_AVX2=1")
@@ -441,6 +450,46 @@ elseif(DELTA_USE_AMREX)
   message(STATUS "delta_dem_amrex_test skipped: AMReX was built without MPI")
 endif()
 
+# Scenario JSON loader, contact-log writer and CLI contract tests.
+add_executable(delta_scenario_io_test "${PROJECT_SOURCE_DIR}/tests/scenario_io_test.cpp")
+target_link_libraries(delta_scenario_io_test PRIVATE delta3d_core)
+if(VTK_FOUND)
+  vtk_module_autoinit(TARGETS delta_scenario_io_test MODULES ${VTK_LIBRARIES})
+endif()
+add_test(NAME scenario_io COMMAND delta_scenario_io_test)
+
+add_executable(delta_contact_log_test "${PROJECT_SOURCE_DIR}/tests/contact_log_test.cpp")
+target_link_libraries(delta_contact_log_test PRIVATE delta3d_core)
+if(VTK_FOUND)
+  vtk_module_autoinit(TARGETS delta_contact_log_test MODULES ${VTK_LIBRARIES})
+endif()
+add_test(NAME contact_log COMMAND delta_contact_log_test)
+
+add_executable(delta_cli_test "${PROJECT_SOURCE_DIR}/tests/cli_test.cpp")
+target_link_libraries(delta_cli_test PRIVATE delta3d_core)
+add_test(NAME cli COMMAND delta_cli_test $<TARGET_FILE:delta> $<TARGET_FILE:delta2d>)
+
+# Optional Python/Vue workbench tests: only when the UI lane files are present.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  if(EXISTS "${PROJECT_SOURCE_DIR}/ui/tests")
+    add_test(NAME ui_api
+      COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ui/tests
+      WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(ui_api PROPERTIES
+      ENVIRONMENT "DELTA_BINARY=$<TARGET_FILE:delta>")
+  endif()
+  if(EXISTS "${PROJECT_SOURCE_DIR}/tools/ui/run_validation_cases.py"
+     AND EXISTS "${PROJECT_SOURCE_DIR}/examples/validation")
+    add_test(NAME ui_validation
+      COMMAND ${Python3_EXECUTABLE} tools/ui/run_validation_cases.py
+              --binary $<TARGET_FILE:delta> --cases examples/validation
+      WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(ui_validation PROPERTIES
+      ENVIRONMENT "DELTA_BINARY=$<TARGET_FILE:delta>")
+  endif()
+endif()
+
 # --- Thesis reference implementation ------------------------------------------
 # A second implementation of the grid hierarchy and the contact law, as they
 # were measured in docs/RESULTS.md. The morphologies that delta ships now live
@@ -473,3 +522,29 @@ if(DELTA_BUILD_AMREX_CONTACT)
     message(STATUS "thesis tests skipped: no AMReX install found")
   endif()
 endif()
+
+# --- Install rules -----------------------------------------------------------
+include(GNUInstallDirs)
+install(TARGETS delta delta2d delta2d_core delta3d_core delta2d_io
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/src/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/delta"
+        FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
+if(EXISTS "${PROJECT_SOURCE_DIR}/CMakePresets.json")
+  install(FILES "${PROJECT_SOURCE_DIR}/CMakePresets.json"
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/delta")
+endif()
+if(EXISTS "${PROJECT_SOURCE_DIR}/ui")
+  install(DIRECTORY "${PROJECT_SOURCE_DIR}/ui/"
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/delta/ui")
+endif()
+foreach(DELTA_UI_LAUNCHER
+    "${PROJECT_SOURCE_DIR}/tools/ui/delta-ui"
+    "${PROJECT_SOURCE_DIR}/ui/delta-ui"
+    "${PROJECT_SOURCE_DIR}/ui/bin/delta-ui")
+  if(EXISTS "${DELTA_UI_LAUNCHER}")
+    install(PROGRAMS "${DELTA_UI_LAUNCHER}" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+  endif()
+endforeach()

@@ -108,7 +108,8 @@ bool delta::core::io::hasVtkWriter()
 
 #ifdef DELTA_HAVE_VTK
 void delta::core::io::writeVTU(const std::string& path, const std::string& name,
-                               int step, const FrameStaging& buffer)
+                               int step, const FrameStaging& buffer,
+                               double timeScale)
 {
   buffer.validate();
 
@@ -143,15 +144,16 @@ void delta::core::io::writeVTU(const std::string& path, const std::string& name,
   if (!writer->Write())
     throw std::runtime_error("writeVTU: failed to write '" + filename + "'");
 
-  writePVD(path, name);
+  writePVD(path, name, timeScale);
 }
 #else
 void delta::core::io::writeVTU(const std::string& path, const std::string& name,
-                               int step, const FrameStaging& buffer)
+                               int step, const FrameStaging& buffer,
+                               double timeScale)
 {
   /* Without VTK the only emitter is the ascii one. Fall back rather than
    * producing no file, so a caller that just wants output still gets it. */
-  writeVTUAscii(path, name, step, buffer);
+  writeVTUAscii(path, name, step, buffer, timeScale);
 }
 #endif
 
@@ -197,7 +199,8 @@ void writeDataArray(std::ostream& os, const char* type, const char* name,
 }  // namespace
 
 void delta::core::io::writeVTUAscii(const std::string& path, const std::string& name,
-                                    int step, const FrameStaging& buffer)
+                                    int step, const FrameStaging& buffer,
+                                    double timeScale)
 {
   buffer.validate();
 
@@ -271,10 +274,11 @@ void delta::core::io::writeVTUAscii(const std::string& path, const std::string& 
   if (os.fail())
     throw std::runtime_error("writeVTUAscii: failed writing '" + filename + "'");
 
-  writePVD(path, name);
+  writePVD(path, name, timeScale);
 }
 
-void delta::core::io::writePVD(const std::string& path, const std::string& name)
+void delta::core::io::writePVD(const std::string& path, const std::string& name,
+                               double timeScale)
 {
   const std::string prefix = name + "_";
   const std::string suffix = ".vtu";
@@ -307,7 +311,8 @@ void delta::core::io::writePVD(const std::string& path, const std::string& name)
          "  <Collection>\n";
   char timestep[64];
   for (size_t i = 0; i < frames.size(); ++i) {
-    std::snprintf(timestep, sizeof(timestep), "%.6g", double(frames[i].first));
+    std::snprintf(timestep, sizeof(timestep), "%.12g",
+                  double(frames[i].first) * timeScale);
     pvd << "    <DataSet timestep=\"" << timestep
         << "\" group=\"\" part=\"0\" file=\"" << frames[i].second << "\"/>\n";
   }
