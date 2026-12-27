@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .security import SecurityError, safe_join
+
 
 def _lookup(summary: Dict[str, Any], run_dir: Optional[Path], path: str) -> Tuple[bool, Any]:
     path = path.strip()
@@ -73,8 +75,10 @@ def evaluate_expected(expected: Dict[str, Any], summary: Dict[str, Any],
 
 
 def load_case(case_dir: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    scenario = json.loads((case_dir / "case.json").read_text(encoding="utf-8"))
-    expected = json.loads((case_dir / "expected.json").read_text(encoding="utf-8"))
+    scenario_path = safe_join(case_dir, "case.json")
+    expected_path = safe_join(case_dir, "expected.json")
+    scenario = json.loads(scenario_path.read_text(encoding="utf-8"))
+    expected = json.loads(expected_path.read_text(encoding="utf-8"))
     return scenario, expected
 
 
@@ -85,12 +89,25 @@ def run_validation(jobs: Any, cases_root: Path, names: Optional[List[str]] = Non
     results = []
     if not cases_root.is_dir():
         return results
-    for case_dir in sorted(p for p in cases_root.iterdir() if p.is_dir()):
-        if names and case_dir.name not in names:
+    root = cases_root.resolve()
+    for entry in sorted(cases_root.iterdir(), key=lambda p: p.name):
+        try:
+            case_dir = entry.resolve()
+            case_dir.relative_to(root)
+        except (OSError, ValueError):
+            continue  # skip directories/symlinks escaping the cases root
+        if not case_dir.is_dir():
             continue
-        if not (case_dir / "case.json").is_file() or not (case_dir / "expected.json").is_file():
+        name = entry.name
+        if names and name not in names:
             continue
-        name = case_dir.name
+        try:
+            cp = safe_join(case_dir, "case.json")
+            ep = safe_join(case_dir, "expected.json")
+        except SecurityError:
+            continue
+        if not cp.is_file() or not ep.is_file():
+            continue
         try:
             scenario, expected = load_case(case_dir)
             run_id = jobs.create_run(scenario, scenario_name=f"validation:{name}",

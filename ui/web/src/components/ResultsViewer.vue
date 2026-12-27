@@ -6,6 +6,7 @@ import { getJson, api } from '../api.js';
 import { toastError } from '../toast.js';
 import { parseVtu } from '../vtu.js';
 import { fmtNum, fmtVec } from '../scenario.js';
+import { displayContacts as groupContacts } from '../ui-utils.js';
 
 const state = inject('state');
 const host = ref(null);
@@ -141,22 +142,7 @@ function build() {
   }
 }
 
-function displayContacts() {
-  // Serial logs may carry both endpoint copies of a pair (negated normal).
-  // Collapse duplicates for display while keeping every manifold point.
-  const seen = new Set();
-  const out = [];
-  for (const c of contactLog.value?.contacts || []) {
-    const a = Math.min(Number(c.a ?? 0), Number(c.b ?? 0));
-    const b = Math.max(Number(c.a ?? 0), Number(c.b ?? 0));
-    const pos = (c.position || [0, 0, 0]).map((x) => Math.round(Number(x) * 1e6)).join(',');
-    const key = `${a}:${b}:${pos}:${c.manifoldId ?? 0}:${Math.round(Number(c.depth ?? 0) * 1e6)}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(c);
-  }
-  return out;
-}
+const displayContacts = () => groupContacts(contactLog.value);
 
 function drawContacts() {
   disposeObj(cpoints);

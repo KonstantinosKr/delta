@@ -970,10 +970,6 @@ void convertMbfcpToScenarioJson(const std::string& inputPath,
   /* Material contact fields are not wired in delta (contact parameters are
    * global under `contact`), so only id+density are emitted here. Legacy
    * young modulus maps to the global calibrated stiffness input when set. */
-  if (legacy.bulk.young > 0.0) {
-    root["contact"]["youngModulus"] = static_cast<double>(legacy.bulk.young);
-    root["contact"]["characteristicSize"] = 1.0;
-  }
   root["materials"].push_back(material);
 
   root["bodies"] = Json::array();

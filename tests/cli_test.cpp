@@ -142,6 +142,8 @@ int main(int argc, const char** argv)
       return 1;
     }
     CHECK(exists("cli_test_tmp/out/nested/deep/geometry_0.vtu"));
+    CHECK(slurp("cli_test_tmp/out/nested/deep/geometry_0.vtu").find(
+              "Name=\"body_id\"") != std::string::npos);
     CHECK(exists("cli_test_tmp/out/nested/deep/geometry_1.vtu"));
     CHECK(exists("cli_test_tmp/out/nested/deep/geometry_2.vtu"));
     CHECK(exists("cli_test_tmp/out/nested/deep/geometry.pvd"));

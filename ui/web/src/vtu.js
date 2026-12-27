@@ -6,7 +6,9 @@ function section(doc, tag) {
 function arrays(parent) {
   const out = {};
   if (!parent) return out;
-  for (const el of parent.getElementsByTagName('DataArray')) {
+  const elements = parent.getElementsByTagName('DataArray');
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i];
     const fmt = el.getAttribute('format') || 'ascii';
     if (fmt !== 'ascii') throw new Error(`Unsupported VTU DataArray format "${fmt}" (ASCII required)`);
     const txt = el.textContent.trim();

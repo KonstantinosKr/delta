@@ -911,6 +911,8 @@ Tools:
 | `scenario_io` | `tests/scenario_io_test.cpp` | scenario JSON loader/validation, lattice/jitter determinism, `.mbfcp` conversion, physical PVD timestep and writer directory creation |
 | `contact_log` | `tests/contact_log_test.cpp` | serial active-collision snapshot, canonical endpoint copy, contact-log schema and `supported:false` output |
 | `cli` | `tests/cli_test.cpp` | end-to-end `delta`/`delta2d` CLI contract: overrides, recursive output dirs, frames/PVD/summary/contact logs, converter, failure summary, strict flags |
+| `ui_api` | `ui/tests/test_server.py` (+ `fake_delta.py`; node tests when installed) | HTTP API shapes, scenarios/templates CRUD, uploads/path sandboxing, job queue/cancel/progress, calibration/validation/report, frontend pure unit tests |
+| `ui_validation` | `tools/ui/run_validation_cases.py` + `examples/validation` | real-binary validation cases: sphere pile and two-sphere contact checks |
 
 AMReX-only tests (when `DELTA_USE_AMREX=ON`): `grid_modes`,
 `dem_phase1_amrex` (MPI gated). Opt-in thesis reference:

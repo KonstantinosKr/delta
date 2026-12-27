@@ -3,6 +3,7 @@ import { ref, inject, onMounted, onUnmounted, watch } from 'vue';
 import { getJson, sendJson } from '../api.js';
 import { toast, toastError } from '../toast.js';
 import { fmtNum } from '../scenario.js';
+import { progressPercent } from '../ui-utils.js';
 
 const state = inject('state');
 const go = inject('go');
@@ -42,15 +43,8 @@ onMounted(poll);
 onUnmounted(() => clearTimeout(timer));
 watch(() => state.runId, (v) => (input.value = v));
 
-const progress = () => {
-  const r = run.value;
-  if (!r) return 0;
-  if (r.status === 'succeeded') return 100;
-  const steps = r.summary?.steps;
-  const p = r.progress;
-  if (typeof p === 'number') return Math.min(100, Math.max(0, p));
-  return steps && r.files?.frames?.length ? Math.min(99, (100 * r.files.frames.length) / (r.summary.frameCount || r.files.frames.length + 1)) : 0;
-};
+const progress = () => progressPercent(run.value);
+
 const metrics = ['particles', 'obstacles', 'contacts', 'maxForce', 'maxVelocity', 'finite', 'wallTimeSeconds', 'frameCount', 'backend', 'steps'];
 </script>
 

@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .security import safe_join
+
 _FRAME_RE = re.compile(r"geometry_(\d+)\.vtu$")
 
 
@@ -117,19 +119,15 @@ def extract_metric(metric: str, summary: Dict[str, Any], frames_dir: Path,
     raise ValueError(f"unsupported frame metric '{metric}'")
 
 
-def _calibration_dir(workspace: Path, template: str) -> Path:
-    if "/" in template:
-        if ".." in template or "\\" in template:
-            raise ValueError("invalid template name")
-        cand = (workspace / "examples" / template).resolve()
-    else:
-        cand = (workspace / "examples" / "calibration" / template).resolve()
-    ws = workspace.resolve()
-    try:
-        cand.relative_to(ws)
-    except ValueError as exc:
-        raise ValueError("template escapes workspace") from exc
-    if not (cand / "scenario.json").is_file():
+def _calibration_dir(workspace: Path, template: str,
+                     examples_dir: Optional[Path] = None) -> Path:
+    if "\\" in template or ".." in template.split("/"):
+        raise ValueError("invalid template name")
+    root = (Path(examples_dir) if examples_dir else (workspace / "examples")).resolve()
+    rel = template if "/" in template else ("calibration/" + template)
+    cand = safe_join(root, rel)
+    scenario_path = safe_join(cand, "scenario.json")
+    if not scenario_path.is_file():
         raise KeyError(template)
     return cand
 
@@ -137,12 +135,12 @@ def _calibration_dir(workspace: Path, template: str) -> Path:
 def fit(jobs: Any, workspace: Path, template: str, metric: Optional[str] = None,
         vary: Optional[str] = None, bounds: Optional[List[float]] = None,
         samples: Optional[int] = None, target: Optional[float] = None,
-        body_id: Optional[int] = None, timeout: Optional[float] = None) -> Dict[str, Any]:
-    ws = Path(workspace).resolve()
-    cdir = _calibration_dir(ws, template)
-    scenario = json.loads((cdir / "scenario.json").read_text(encoding="utf-8"))
+        body_id: Optional[int] = None, timeout: Optional[float] = None,
+        examples_dir: Optional[Path] = None) -> Dict[str, Any]:
+    cdir = _calibration_dir(Path(workspace), template, examples_dir)
+    scenario = json.loads(safe_join(cdir, "scenario.json").read_text(encoding="utf-8"))
     meta: Dict[str, Any] = {}
-    meta_path = cdir / "calibration.json"
+    meta_path = safe_join(cdir, "calibration.json")
     if meta_path.is_file():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
     metric = metric or meta.get("metric", "summary.maxForce")

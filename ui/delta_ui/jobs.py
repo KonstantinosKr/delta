@@ -115,7 +115,9 @@ class JobManager:
         if extra_asset_root is not None:
             scenario = self._rebase_assets(scenario, Path(extra_asset_root))
         scenario = apply_overrides(scenario, overrides)
-        scenario = resolve_scenario_assets(self.workspace, scenario)
+        scenario = resolve_scenario_assets(
+            self.workspace, scenario,
+            [Path(extra_asset_root)] if extra_asset_root is not None else None)
         validate_scenario(scenario)
 
         with self._lock:

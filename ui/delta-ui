@@ -13,7 +13,11 @@ if [ -d "$DIR/../share/delta/ui/delta_ui" ]; then
   fi
   case " $* " in
     *" --workspace "*|*" --workspace="*) ;;
-    *) set -- --workspace "$DIR/../share/delta" "$@" ;;
+    *)
+      WS="${DELTA_UI_WORKSPACE:-${XDG_DATA_HOME:-$HOME/.local/share}/delta-ui}"
+      mkdir -p "$WS" 2>/dev/null || WS="$PWD"
+      set -- --workspace "$WS" "$@"
+      ;;
   esac
 else
   UIROOT="$DIR"
