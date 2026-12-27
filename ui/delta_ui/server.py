@@ -23,7 +23,7 @@ from .scenarios import (
     template_by_name,
     validate_scenario,
 )
-from .security import SecurityError, safe_join, sanitize_name, atomic_write_text
+from .security import SecurityError, safe_join, sanitize_name, atomic_write_text, workspace_dir
 
 MAX_JSON_BODY = 4 * 1024 * 1024
 MAX_UPLOAD_BODY = 50 * 1024 * 1024
@@ -199,6 +199,10 @@ class UIRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/templates":
             self._json(200, app.templates())
             return
+        m = re.fullmatch(r"/api/templates/(.+)", path)
+        if m:
+            self._json(200, template_by_name(app.workspace, m.group(1), app.examples_dir))
+            return
         if path == "/api/scenarios":
             self._json(200, {"scenarios": list_saved_scenarios(app.workspace)})
             return
@@ -223,6 +227,7 @@ class UIRequestHandler(BaseHTTPRequestHandler):
             if sp.is_file():
                 scenario = json.loads(sp.read_text(encoding="utf-8"))
             html = report.generate_report(info, scenario, run_id)
+            atomic_write_text(rdir / "report.html", html)
             self._send_bytes(200, html.encode("utf-8"), "text/html; charset=utf-8")
             return
         m = re.fullmatch(r"/api/runs/([^/]+)/files/(.+)", path)
@@ -231,6 +236,8 @@ class UIRequestHandler(BaseHTTPRequestHandler):
             # ensure run exists (KeyError -> 404)
             app.jobs.get_run_info(run_id)
             target = safe_join(app.jobs.run_dir(run_id), rel)
+            if Path(rel).as_posix() == "report.html" and not target.is_file():
+                app.jobs.ensure_report(run_id)
             self._serve_file(target)
             return
         if path.startswith("/api/"):
@@ -302,9 +309,8 @@ class UIRequestHandler(BaseHTTPRequestHandler):
         data = self._read_body(MAX_UPLOAD_BODY)
         if not data:
             raise ApiError(400, "empty upload body")
-        assets = app.workspace / "assets"
-        assets.mkdir(parents=True, exist_ok=True)
-        target = safe_join(assets, name)
+        workspace_dir(app.workspace, "assets")
+        target = safe_join(app.workspace, "assets", name)
         target.write_bytes(data)
         self._json(200, {"ok": True, "path": "assets/" + name, "bytes": len(data)})
 

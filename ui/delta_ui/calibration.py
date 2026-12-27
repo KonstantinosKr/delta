@@ -101,13 +101,13 @@ def extract_metric(metric: str, summary: Dict[str, Any], frames_dir: Path,
         vy0 = float(velocities[0][1])
         if abs(vy0) < 1e-15:
             return 0.0
-        for vel in velocities[1:]:
-            vy = float(vel[1])
-            if vy0 < 0 and vy > 0:
-                return vy / abs(vy0)
-            if vy0 > 0 and vy < 0:
-                return abs(vy) / abs(vy0)
-        return 0.0
+        if vy0 < 0:
+            upward = [float(v[1]) for v in velocities[1:] if float(v[1]) > 0]
+        else:
+            upward = [abs(float(v[1])) for v in velocities[1:] if float(v[1]) < 0]
+        if not upward:
+            return 0.0
+        return max(upward) / abs(vy0)
     raise ValueError(f"unsupported frame metric '{metric}'")
 
 

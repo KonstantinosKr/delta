@@ -2,6 +2,7 @@
 """Tiny contract-conforming fake `delta` binary used by UI server unit tests."""
 import json
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -57,6 +58,8 @@ def main(argv):
         return 2
     scenario = json.loads(Path(input_file).read_text(encoding="utf-8"))
     ui = scenario.get("ui") if isinstance(scenario.get("ui"), dict) else {}
+    if ui.get("fakeIgnoreSigterm"):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if ui.get("fakeSleep"):
         time.sleep(float(ui["fakeSleep"]))
     if os.environ.get("UI_FAKE_FAIL") == "1" or ui.get("fakeFail"):

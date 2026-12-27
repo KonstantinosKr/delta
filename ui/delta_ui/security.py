@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 from pathlib import Path
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -43,6 +45,14 @@ def safe_join(root: Path, *parts: str) -> Path:
     return resolved
 
 
+def workspace_dir(workspace: Path, *parts: str) -> Path:
+    """Resolve and create a directory under workspace, rejecting symlink escapes."""
+    ws = Path(workspace).resolve()
+    target = safe_join(ws, *parts)
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 def ensure_dir(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -50,6 +60,14 @@ def ensure_dir(path: Path) -> Path:
 
 def atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
