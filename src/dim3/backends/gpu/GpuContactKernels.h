@@ -3,7 +3,7 @@
  *
  * Implements fixed-capacity GJK/EPA for convex vertex sets and triangles,
  * sphere-sphere contacts, triangle-triangle brute-force pairs, and a fixed-size
- * face-face manifold builder. No heap allocation or STL containers: all local
+ * face-face manifold builder (including per-pair mesh face clustering). No heap allocation or STL containers: all local
  * state lives in fixed arrays so the same code runs under OpenMP target offload
  * and on the host fallback path.
  */
@@ -17,7 +17,7 @@
 namespace delta {
 namespace gpu {
 
-static const int kGpuMaxContactsPerPair = 8;
+static const int kGpuMaxContactsPerPair = 32;
 
 struct GpuNarrowContact
 {
@@ -1571,6 +1571,305 @@ inline void hardenTriangleNormal(const GpuParticle& a, const GpuParticle& b,
 	for (int d = 0; d < 3; ++d) {out[d] = fallback.v[d];}
 }
 
+static const int kGpuMeshMaxClusters = 8;
+static const int kGpuMeshMaxClusterVerts = 64;
+static const int kGpuMeshMaxFacePairs = 8;
+static const int kGpuMeshMaxStoredContacts = 64;
+
+struct MeshCluster
+{
+	V3 normal;
+	V3 point;
+	int minTri;
+	int nv;
+	V3 verts[kGpuMeshMaxClusterVerts];
+};
+
+struct MeshFacePair
+{
+	int ca;
+	int cb;
+	int first;
+};
+
+struct MeshFaceGroupOut
+{
+	int first;
+	int count;
+	GpuNarrowContact pts[4];
+};
+
+inline bool worldTriRawNormal(const GpuParticle& p, const GpuPoint* geom, int tri,
+                              V3 v[3], V3& n)
+{
+	worldTriVerts(p, geom, tri, v);
+	n = cross3v(sub3(v[1], v[0]), sub3(v[2], v[0]));
+	const double l = lenv3(n);
+	if (!(l > 1e-300)) {return false;}
+	n = mul3(n, 1.0 / l);
+	return true;
+}
+
+inline int addTriangleCluster(const GpuParticle& p, const GpuPoint* geom, int tri,
+                              const V3& n, const V3 v[3], MeshCluster* clusters,
+                              int& clusterCount, double planeTol, double dedupeTol)
+{
+	(void)p;
+	for (int c = 0; c < clusterCount; ++c)
+	{
+		MeshCluster& cl = clusters[c];
+		if (dfabs(dot3v(n, cl.normal)) < 0.999) {continue;}
+		if (dfabs(dot3v(sub3(v[0], cl.point), cl.normal)) > planeTol) {continue;}
+		int newIdx[3] = {-1, -1, -1};
+		int newCount = 0;
+		for (int k = 0; k < 3; ++k)
+		{
+			bool found = false;
+			for (int j = 0; j < cl.nv && !found; ++j)
+				if (len2v3(sub3(cl.verts[j], v[k])) <= dedupeTol * dedupeTol)
+					found = true;
+			for (int j = 0; j < newCount && !found; ++j)
+				if (len2v3(sub3(v[newIdx[j]], v[k])) <= dedupeTol * dedupeTol)
+					found = true;
+			if (!found)
+			{
+				if (cl.nv + newCount >= kGpuMeshMaxClusterVerts) {return -1;}
+				newIdx[newCount++] = k;
+			}
+		}
+		for (int j = 0; j < newCount; ++j)
+			cl.verts[cl.nv++] = v[newIdx[j]];
+		if (tri < cl.minTri) {cl.minTri = tri;}
+		return c;
+	}
+	if (clusterCount >= kGpuMeshMaxClusters) {return -1;}
+	MeshCluster& cl = clusters[clusterCount];
+	cl.normal = n;
+	cl.point = v[0];
+	cl.minTri = tri;
+	cl.nv = 0;
+	for (int k = 0; k < 3; ++k)
+	{
+		bool dup = false;
+		for (int j = 0; j < cl.nv; ++j)
+			if (len2v3(sub3(cl.verts[j], v[k])) <= dedupeTol * dedupeTol)
+				{dup = true; break;}
+		if (!dup)
+		{
+			if (cl.nv >= kGpuMeshMaxClusterVerts) {return -1;}
+			cl.verts[cl.nv++] = v[k];
+		}
+	}
+	clusterCount++;
+	return clusterCount - 1;
+}
+
+/* Build serial-equivalent mesh-pair contacts: candidate coplanar face
+ * clusters are clipped into up-to-4-point manifolds; remaining triangle
+ * contacts pass through as classified single points. Fixed caps fail closed
+ * to single contacts (no partial clipped polygons). */
+inline int buildMeshPairContacts(const GpuParticle& a, const GpuParticle& b,
+                                 const GpuPoint* geom, double epsSum,
+                                 GpuNarrowContact* out, int maxOut)
+{
+	MeshCluster clA[kGpuMeshMaxClusters];
+	MeshCluster clB[kGpuMeshMaxClusters];
+	int nclA = 0, nclB = 0;
+	MeshFacePair facePairs[kGpuMeshMaxFacePairs];
+	int nFacePairs = 0;
+	GpuNarrowContact stored[kGpuMeshMaxStoredContacts];
+	unsigned char consumed[kGpuMeshMaxStoredContacts];
+	int storedCa[kGpuMeshMaxStoredContacts];
+	int storedCb[kGpuMeshMaxStoredContacts];
+	int ns = 0;
+	for (int k = 0; k < kGpuMeshMaxStoredContacts; ++k)
+	{
+		consumed[k] = 0;
+		storedCa[k] = -1;
+		storedCb[k] = -1;
+	}
+
+	const double scale = dmax(bodyScaleOf(a, geom), bodyScaleOf(b, geom));
+	const double planeTol = 1e-4 * scale;
+	const double dedupeTol = 1e-6 * scale;
+	const int ntA = a.triCount / 3;
+	const int ntB = b.triCount / 3;
+	int contactIndex = 0;
+
+	for (int ta = 0; ta < ntA; ++ta)
+	{
+		SupportBody sa;
+		sa.p = &a; sa.geom = geom; sa.offset = a.triOffset + 3 * ta; sa.count = 3;
+		for (int tb = 0; tb < ntB; ++tb)
+		{
+			SupportBody sb;
+			sb.p = &b; sb.geom = geom; sb.offset = b.triOffset + 3 * tb; sb.count = 3;
+			const DeviceConvexContact r = convexContactDevice(sa, sb);
+			if (!(r.intersecting || r.distance <= epsSum)) {continue;}
+			const int thisIndex = contactIndex++;
+
+			V3 va[3], vb[3], na, nb;
+			const bool hasA = worldTriRawNormal(a, geom, ta, va, na);
+			const bool hasB = worldTriRawNormal(b, geom, tb, vb, nb);
+			double hardened[3];
+			hardenTriangleNormal(a, b, geom, ta, tb,
+			                     r.intersecting ? 0.0 : r.distance,
+			                     r.normal, hardened);
+			V3 cn = mk3(hardened[0], hardened[1], hardened[2]);
+			const double cnLen = lenv3(cn);
+			if (cnLen > 0.0) {cn = mul3(cn, 1.0 / cnLen);}
+
+			int ca = -1;
+			int cb = -1;
+			if (hasA && hasB &&
+			    dfabs(dot3v(na, nb)) >= 0.95 &&
+			    (cnLen == 0.0 ||
+			     (dfabs(dot3v(cn, na)) >= 0.95 && dfabs(dot3v(cn, nb)) >= 0.95)))
+			{
+				ca = addTriangleCluster(a, geom, ta, na, va, clA, nclA,
+				                        planeTol, dedupeTol);
+				cb = addTriangleCluster(b, geom, tb, nb, vb, clB, nclB,
+				                        planeTol, dedupeTol);
+				if (ca >= 0 && cb >= 0)
+				{
+					int found = -1;
+					for (int f = 0; f < nFacePairs; ++f)
+						if (facePairs[f].ca == ca && facePairs[f].cb == cb)
+							{found = f; break;}
+					if (found < 0)
+					{
+						if (nFacePairs >= kGpuMeshMaxFacePairs)
+						{
+							ca = -1; cb = -1;
+						}
+						else
+						{
+							facePairs[nFacePairs].ca = ca;
+							facePairs[nFacePairs].cb = cb;
+							facePairs[nFacePairs].first = thisIndex;
+							nFacePairs++;
+						}
+					}
+				}
+				else
+				{
+					ca = -1; cb = -1;
+				}
+			}
+
+			if (ns >= kGpuMeshMaxStoredContacts)
+			{
+				continue; /* truncated: caps are explicit and fail closed */
+			}
+			GpuNarrowContact& c = stored[ns];
+			for (int d = 0; d < 3; ++d)
+			{
+				c.P[d] = r.pointA.v[d];
+				c.Q[d] = r.pointB.v[d];
+				c.normal[d] = hardened[d];
+			}
+			c.depth = 0.0;
+			c.featureTypeA = FeatureNone;
+			c.featureIndexA = -1;
+			c.triangleA = ta;
+			c.featureTypeB = FeatureNone;
+			c.featureIndexB = -1;
+			c.triangleB = tb;
+			classifyTriFeature(a, geom, ta, r.pointA, c.featureTypeA, c.featureIndexA);
+			classifyTriFeature(b, geom, tb, r.pointB, c.featureTypeB, c.featureIndexB);
+			c.manifoldCount = 1;
+			storedCa[ns] = ca;
+			storedCb[ns] = cb;
+			consumed[ns] = 0;
+			ns++;
+		}
+	}
+
+	/* Build any valid face-pair manifolds; failed groups leave their contacts
+	 * unconsumed so they fall back to classified single contacts. */
+	MeshFaceGroupOut groups[kGpuMeshMaxFacePairs];
+	int nGroups = 0;
+	for (int f = 0; f < nFacePairs; ++f)
+	{
+		const MeshCluster& ca = clA[facePairs[f].ca];
+		const MeshCluster& cb = clB[facePairs[f].cb];
+		V3 polyA[64], polyB[64];
+		double areaA = 0.0, areaB = 0.0;
+		const int npA = hullPointsOnPlaneV(ca.verts, ca.nv, ca.normal, ca.point,
+		                                   scale, polyA, areaA);
+		const int npB = hullPointsOnPlaneV(cb.verts, cb.nv, cb.normal, cb.point,
+		                                   scale, polyB, areaB);
+		if (npA < 3 || npB < 3 ||
+		    areaA <= 1e-18 * scale * scale || areaB <= 1e-18 * scale * scale)
+			continue;
+		V3 normalA = unitv3(ca.normal);
+		V3 normalB = unitv3(cb.normal);
+		const V3 sep = sub3(mk3(b.com[0], b.com[1], b.com[2]),
+		                    mk3(a.com[0], a.com[1], a.com[2]));
+		if (len2v3(sep) > 0.0)
+		{
+			const V3 sepU = unitv3(sep);
+			if (dot3v(normalA, sepU) < 0.0) {normalA = neg3(normalA);}
+			if (dot3v(normalB, sepU) > 0.0) {normalB = neg3(normalB);}
+		}
+		if (dfabs(dot3v(normalA, normalB)) < 0.95) {continue;}
+		ManifoldPoint mps[4];
+		V3 outN;
+		int nmp = 0;
+		if (!buildFaceManifoldDevice(polyA, npA, normalA, polyB, npB, normalB,
+		                             areaA, areaB, a.globalId, b.globalId,
+		                             normalB, -1.0, scale, mps, nmp, outN))
+			continue;
+		if (nmp <= 0) {continue;}
+		MeshFaceGroupOut& go = groups[nGroups++];
+		go.first = facePairs[f].first;
+		go.count = nmp < 4 ? nmp : 4;
+		for (int k = 0; k < go.count; ++k)
+		{
+			GpuNarrowContact& c = go.pts[k];
+			for (int d = 0; d < 3; ++d)
+			{
+				c.P[d] = mps[k].P.v[d];
+				c.Q[d] = mps[k].Q.v[d];
+				c.normal[d] = mps[k].normal.v[d];
+			}
+			c.depth = mps[k].depth;
+			c.featureTypeA = FeatureFace;
+			c.featureIndexA = ca.minTri;
+			c.triangleA = ca.minTri;
+			c.featureTypeB = FeatureFace;
+			c.featureIndexB = cb.minTri;
+			c.triangleB = cb.minTri;
+			c.manifoldCount = go.count;
+		}
+		for (int sidx = 0; sidx < ns; ++sidx)
+			if (storedCa[sidx] == facePairs[f].ca &&
+			    storedCb[sidx] == facePairs[f].cb)
+				consumed[sidx] = 1;
+	}
+
+	/* Merge manifold groups and singles in first-contact order. Groups are
+	 * discovered in increasing first-contact order, matching serial stable
+	 * sorting by Group::first. */
+	int outCount = 0;
+	int gi = 0;
+	for (int sidx = 0; sidx < ns; ++sidx)
+	{
+		/* stored index == contact order until the explicit storage cap */
+		if (gi < nGroups && groups[gi].first == sidx)
+		{
+			if (outCount + groups[gi].count > maxOut) {return outCount;}
+			for (int k = 0; k < groups[gi].count; ++k)
+				out[outCount++] = groups[gi].pts[k];
+			gi++;
+		}
+		if (consumed[sidx]) {continue;}
+		if (outCount >= maxOut) {return outCount;}
+		out[outCount++] = stored[sidx];
+	}
+	return outCount;
+}
+
 /* model: 0 sphere, 1 convex, 2 brute-force triangle path. */
 inline int narrowPhasePair(const GpuParticle& a, const GpuParticle& b,
                            const GpuPoint* geom, int model, double epsSum,
@@ -1602,45 +1901,10 @@ inline int narrowPhasePair(const GpuParticle& a, const GpuParticle& b,
 		return count;
 	}
 
-	/* Triangle-soup brute force: every triangle pair whose GJK/EPA distance is
-	 * inside the combined epsilon margin contributes one zero-depth contact.
-	 * shortcut: no per-triangle AABB/BVH pruning on device; add a device BVH or
-	 * sorted AABB sweep when non-convex mesh triangle counts grow. */
-	int count = 0;
-	const int ntA = a.triCount / 3;
-	const int ntB = b.triCount / 3;
-	for (int ta = 0; ta < ntA; ++ta)
-	{
-		SupportBody sa;
-		sa.p = &a; sa.geom = geom; sa.offset = a.triOffset + 3 * ta; sa.count = 3;
-		for (int tb = 0; tb < ntB; ++tb)
-		{
-			SupportBody sb;
-			sb.p = &b; sb.geom = geom; sb.offset = b.triOffset + 3 * tb; sb.count = 3;
-			const DeviceConvexContact r = convexContactDevice(sa, sb);
-			if (!(r.intersecting || r.distance <= epsSum)) {continue;}
-			if (count >= maxOut) {return count;}
-			GpuNarrowContact& c = out[count];
-			for (int d = 0; d < 3; ++d)
-			{
-				c.P[d] = r.pointA.v[d];
-				c.Q[d] = r.pointB.v[d];
-			}
-			double hardened[3];
-			hardenTriangleNormal(a, b, geom, ta, tb,
-			                     r.intersecting ? 0.0 : r.distance,
-			                     r.normal, hardened);
-			for (int d = 0; d < 3; ++d) {c.normal[d] = hardened[d];}
-			c.depth = 0.0; /* serial triangle-contact policy: zero depth */
-			c.featureTypeA = FeatureNone; c.featureIndexA = -1; c.triangleA = ta;
-			c.featureTypeB = FeatureNone; c.featureIndexB = -1; c.triangleB = tb;
-			classifyTriFeature(a, geom, ta, r.pointA, c.featureTypeA, c.featureIndexA);
-			classifyTriFeature(b, geom, tb, r.pointB, c.featureTypeB, c.featureIndexB);
-				c.manifoldCount = 1;
-			count++;
-		}
-	}
-	return count;
+	/* Triangle-soup mesh path with per-pair face clustering + manifold clipping
+	 * matching serial buildMeshManifoldsImpl. shortcut: no per-triangle
+	 * AABB/BVH pruning on device; add a device BVH/AABB sweep for large meshes. */
+	return buildMeshPairContacts(a, b, geom, epsSum, out, maxOut);
 }
 
 }  // namespace device

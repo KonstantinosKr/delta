@@ -519,6 +519,8 @@ int main()
     pa.triOffset = 0; pa.triCount = 3;
     pb.triOffset = 3; pb.triCount = 3;
     pa.epsilon = pb.epsilon = 0.001;
+    pa.com[2] = 0.0; pb.com[2] = 1.0;
+    pa.globalId = 0; pb.globalId = 1;
     delta::gpu::GpuPoint triGeom[6];
     const double triA[3][3] = {{0.0,0.0,0.0},{0.2,0.0,0.0},{0.0,0.2,0.0}};
     const double triB[3][3] = {{0.0,0.0,0.0005},{0.2,0.0,0.0005},{0.0,0.2,0.0005}};
@@ -527,18 +529,21 @@ int main()
       for (int d = 0; d < 3; ++d)
       {
         triGeom[i].p[d] = triA[i][d];
-        triGeom[3 + i].p[d] = triB[i][d];
+        triGeom[3 + i].p[d] = triB[i][d] - (d == 2 ? pb.com[2] : 0.0);
       }
     }
-    delta::gpu::GpuNarrowContact out[4];
+    delta::gpu::GpuNarrowContact out[8];
     const int hit = delta::gpu::device::narrowPhasePair(
-      pa, pb, triGeom, 2, pa.epsilon + pb.epsilon, out, 4);
-    CHECK(hit == 1);
-    CHECK_NEAR(out[0].normal[2], -1.0, 1e-6); /* B(+z) -> A(0) */
-    CHECK_NEAR(out[0].depth, 0.0, 1e-12);
-    triGeom[3].p[2] = triGeom[4].p[2] = triGeom[5].p[2] = 0.1;
+      pa, pb, triGeom, 2, pa.epsilon + pb.epsilon, out, 8);
+    CHECK(hit >= 1);
+    for (int k = 0; k < hit; ++k)
+    {
+      CHECK_NEAR(out[k].normal[2], -1.0, 1e-6); /* B(+z) -> A(0) */
+      CHECK_NEAR(out[k].depth, 0.0, 1e-12);
+    }
+    triGeom[3].p[2] = triGeom[4].p[2] = triGeom[5].p[2] = 0.1 - pb.com[2];
     const int miss = delta::gpu::device::narrowPhasePair(
-      pa, pb, triGeom, 2, pa.epsilon + pb.epsilon, out, 4);
+      pa, pb, triGeom, 2, pa.epsilon + pb.epsilon, out, 8);
     CHECK(miss == 0);
     std::printf("gpu_offload: device GJK/EPA + triangle-triangle narrowphase OK\n");
   }
@@ -614,8 +619,8 @@ int main()
         checkFinite(got[i]);
       }
     }
-    std::printf("gpu_offload: triangle-soup BruteForce path OK "
-                "(capped point contacts=%zu; serial manifold cache=%zu)\n",
+    std::printf("gpu_offload: crowded triangle-soup cap boundary OK "
+                "(gpu=%zu serial=%zu; explicit fixed cap)\n",
                 gpu.contactCount(), serial.getContactCache().size());
   }
 
@@ -743,6 +748,50 @@ int main()
     CHECK(gpu.contactPairCount() > 0);
     CHECK(gpu.contactCount() > 1152);
     std::printf("gpu_offload: contact-buffer capacity growth OK (contacts=%zu)\n",
+                gpu.contactCount());
+  }
+
+  /* ---- 6i. Triangle-soup face manifold parity (two single triangles) ----- */
+  {
+    std::vector<iREAL> xsA = {-0.05, 0.05, 0.0};
+    std::vector<iREAL> ysA = {-0.05, -0.05, 0.05};
+    std::vector<iREAL> zsA = {0.0, 0.0, 0.0};
+    std::vector<iREAL> xsB = xsA, ysB = ysA, zsB = zsA;
+    delta::geometry::mesh::Mesh meshA(xsA, ysA, zsA);
+    delta::geometry::mesh::Mesh meshB(xsB, ysB, zsB);
+    std::vector<Object> objects;
+    objects.push_back(Object("mesh", 0, &meshA, {{0.5, 0.5, 0.5}},
+                             MaterialType::WOOD, false, true, false, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    objects.push_back(Object("mesh", 1, &meshB, {{0.5, 0.5, 0.499}},
+                             MaterialType::WOOD, false, true, false, 0.002,
+                             {{0.0, 0.0, 0.0}}, {{0.0, 0.0, 0.0}}));
+    for (std::size_t i = 0; i < objects.size(); ++i)
+    {
+      objects[i].setMass(1.0);
+      iREAL ii[9] = {1,0,0,0,1,0,0,0,1};
+      iREAL cc[3] = {0.5, 0.5, objects[i].getCentre()[2]};
+      objects[i].setInertia(ii);
+      objects[i].setInverse(ii);
+      objects[i].setCentreOfMass(cc);
+    }
+    auto meta = baseMeta(1.0e-5, false);
+    meta.modelScheme = delta::core::data::Meta::CollisionModel::BruteForce;
+    delta::core::Engine serial(objects, boundary, meta);
+    delta::gpu::GpuDemEngine gpu(objects, boundary, meta);
+    bool sawManifold = false;
+    for (int step = 0; step < 2; ++step)
+    {
+      serial.iterate();
+      gpu.step();
+      CHECK(serial.getContactPairs().size() == 1);
+      CHECK(serial.getContactPairs().size() == gpu.contactPairCount());
+      CHECK(gpu.contactCount() == serial.getContactCache().size());
+      if (gpu.contactCount() > 1) {sawManifold = true;}
+      compareRecords(serial.getParticleRecords(), gpu.getParticleRecords(), 1e-8);
+    }
+    CHECK(sawManifold);
+    std::printf("gpu_offload: triangle-soup face manifold parity OK (contacts=%zu)\n",
                 gpu.contactCount());
   }
 

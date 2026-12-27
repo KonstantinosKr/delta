@@ -7,7 +7,8 @@ Updates are summarised per week (newest first).
 - **2026-12-27:** GPU offload extended beyond spheres — `--backend gpu` now
   supports `--collision-model convex` (device GJK/EPA plus fixed-size face
   manifolds for up to four contact points) and `--collision-model bruteforce`
-  (triangle-soup GJK/EPA, up to 8 point contacts per pair), with device-local
+  (triangle-soup GJK/EPA with per-pair coplanar face clustering and manifold
+  clipping, explicit fixed cap of 32 stored contacts per pair), with device-local
   mesh/hull geometry, multi-contact persistent friction history and full mesh
   inertia/torque updates. Sphere model remains sphere-only and mixed sphere/mesh
   scenes are rejected; GPU mesh-model auto scenarios use the two-granulate

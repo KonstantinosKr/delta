@@ -6,7 +6,7 @@ below.
 
 ## Summary
 
-- **Scope:** 56 files changed, +11132 / -463 lines across contact laws,
+- **Scope:** 56 files changed, +11448 / -463 lines across contact laws,
   backends, core geometry/IO, apps, tests, build scripts and documentation.
 - **Branch theme:** contact methodology phases 0–5, AMReX MPI multi-rank
   support, and an optional OpenMP-target GPU backend extended to convex GJK/EPA and triangle-soup contacts.
@@ -20,13 +20,13 @@ below.
 | Area | Files | Added | Removed |
 |---|---:|---:|---:|
 | `src/dim3/contact` | 13 | 2141 | 209 |
-| `src/dim3/backends/gpu` | 4 | 3336 | 0 |
+| `src/dim3/backends/gpu` | 4 | 3600 | 0 |
 | `src/dim3/backends/amrex` | 5 | 313 | 84 |
 | `src/dim3/backends/serial` | 2 | 229 | 26 |
 | `src/core, geometry, world` | 9 | 262 | 29 |
 | `apps/dem3d` | 2 | 140 | 13 |
-| `tests/` | 11 | 3989 | 4 |
-| `docs/`, `README.md` | 8 | 576 | 85 |
+| `tests/` | 11 | 4038 | 4 |
+| `docs/`, `README.md` | 8 | 579 | 85 |
 | `CMakeLists.txt`, `tools/` | 2 | 146 | 13 |
 
 ### Contact laws and manifolds
@@ -133,12 +133,13 @@ below.
   coefficients unless a physical input is set.
 - **GPU backend limits:** `sphere` model is sphere-sphere only; `convex` uses
   device GJK/EPA + face manifolds for convex meshes and triangle-soup GJK/EPA
-  fallback otherwise; `bruteforce` uses triangle-soup GJK/EPA point contacts
-  capped at 8 per pair (no device mesh-manifold clustering). Mixed sphere/mesh
+  fallback otherwise; `bruteforce` uses triangle-soup GJK/EPA with per-pair
+  coplanar face clustering/manifold clipping and an explicit fixed cap of 32
+  contacts per pair. Mixed sphere/mesh
   scenes are rejected, mesh pairs sharing a nonzero global ID are skipped
   (serial seam guard), and oversized support/clip/EPA buffers fail closed.
   Broadphase is an explicit `O(N²)` pair scan; contacts have an initial
-  `min(pairCount*8, max(1024, n*64))` capacity and grow automatically on
+  `min(pairCount*32, max(1024, n*64))` capacity and grow automatically on
   overflow.
 
 ## Scenario comparison: current vs master

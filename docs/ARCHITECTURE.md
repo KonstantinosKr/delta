@@ -631,9 +631,11 @@ names fail configure). With the option OFF the GPU sources are filtered out of
   extraction matching serial `extractSupportFeature()`, 2D convex hull,
   Sutherland-Hodgman clipping, up to 4 points). For `--collision-model convex`,
   convex mesh pairs use GJK/EPA + face manifolds and non-convex pairs fall back
-  to triangle-soup GJK/EPA; `--collision-model bruteforce` uses triangle-soup
-  GJK/EPA with up to 8 point contacts per pair (no device mesh-manifold
-  clustering; serial may emit more manifold contacts). Mesh bodies also carry
+  to triangle-soup GJK/EPA; `--collision-model bruteforce` also uses
+  triangle-soup GJK/EPA with per-pair coplanar face clustering and the same
+  manifold clipping (matching serial `buildMeshManifoldsImpl`), with an explicit
+  fixed cap of 32 contacts per pair (crowded mesh pairs fail closed/truncate
+  beyond that cap). Mesh bodies also carry
   `TriangleA/B`/feature metadata for persistent history matching, use the full
   inertia tensor in the angular update, and skip mesh pairs sharing a nonzero
   global ID (convex-decomposition seam guard, matching serial).
@@ -645,13 +647,13 @@ names fail configure). With the option OFF the GPU sources are filtered out of
   `contactCount()` is the raw contact-point count (including manifold points).
 - Limitations: mixed sphere/mesh scenes are rejected; `--collision-model
   sphere` remains sphere-sphere only. The triangle-soup path has no device
-  AABB/BVH pruning, has no serial-equivalent mesh manifold clustering, and the
-  per-pair contact cap is 8; convex face manifolds cover convex mesh pairs only.
+  AABB/BVH pruning and has a fixed cap of 32 contacts per pair; convex face
+  manifolds cover convex mesh pairs only.
   Oversized support/clip/EPA fixed buffers fail closed (single-contact fallback
   or best current EPA face) rather than truncating silently. Broadphase is
   brute-force `O(N^2)` on device and AMReX grid modes / `--dt-source grid` are
   not implemented. Contacts have an initial capacity
-  `min(pairCount*8, max(1024, n*64))` and grow automatically if a pass exceeds
+  `min(pairCount*32, max(1024, n*64))` and grow automatically if a pass exceeds
   it. Runtime has been validated only on the OpenMP host fallback path (`OMP_TARGET_OFFLOAD=disabled`)
   in this no-GPU container; the ON build compiles target regions for
   `nvptx-none`, but no hardware GPU timing or device execution has been
